@@ -112,7 +112,11 @@ class TSKFileEntry(file_entry.FileEntry):
     )
 
     _ATTRIBUTE_TYPE_CLASS_MAPPINGS = {
-        pytsk3.TSK_FS_ATTR_TYPE_HFS_EXT_ATTR: tsk_attribute.TSKExtendedAttribute
+        pytsk3.TSK_FS_ATTR_TYPE_HFS_EXT_ATTR: tsk_attribute.TSKExtendedAttribute,
+        pytsk3.TSK_FS_ATTR_TYPE_NTFS_FNAME: tsk_attribute.TSKFileNameNTFSAttribute,
+        pytsk3.TSK_FS_ATTR_TYPE_NTFS_SI: (
+            tsk_attribute.TSKStandardInformationNTFSAttribute
+        ),
     }
 
     def __init__(
@@ -355,11 +359,17 @@ class TSKFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
+            # Note that the inode of this directory is the parent inode of its
+            # sub file entries, which allows them to open their parent by inode
+            # instead of by location.
+            parent_inode = getattr(self._tsk_file.info.meta, "addr", None)
+
             for path_spec, tsk_file in self._directory.GetEntriesWithTSKFile():
                 yield TSKFileEntry(
                     self._resolver_context,
                     self._file_system,
                     path_spec,
+                    parent_inode=parent_inode,
                     tsk_file=tsk_file,
                 )
 
@@ -598,13 +608,16 @@ class TSKFileEntry(file_entry.FileEntry):
         if data_stream_name and data_stream_name not in data_stream_names:
             return None
 
-        path_spec = copy.deepcopy(self.path_spec)
+        path_spec = self.path_spec
         if data_stream_name:
             # For HFS DECOMP fork name is exposed however libtsk 4.6.0 seems to handle
             # these differently when opened and the correct behavior seems to be
             # treating this as the default (nameless) fork instead. For context libtsk
             # 4.5.0 is unable to read the data steam and yields an error.
             if not self._file_system.IsHFS() or data_stream_name != "DECOMP":
+                # Make sure to make the changes on a shallow copy of the path
+                # specification, so we do not alter self.path_spec.
+                path_spec = copy.copy(path_spec)
                 setattr(path_spec, "data_stream", data_stream_name)
 
         return resolver.Resolver.OpenFileObject(
