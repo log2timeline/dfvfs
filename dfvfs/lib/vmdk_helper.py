@@ -6,7 +6,6 @@ from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver
 
-
 # Maximum number of parent images in a chain of differential images.
 MAXIMUM_PARENT_DEPTH = 32
 
