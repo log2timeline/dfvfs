@@ -99,6 +99,7 @@ assert_availability_binary mkfs.xfs
 assert_availability_binary mkntfs
 assert_availability_binary pvcreate
 assert_availability_binary qemu-img
+assert_availability_binary setfattr
 assert_availability_binary vgchange
 assert_availability_binary vgcreate
 assert_availability_binary zip
@@ -170,6 +171,22 @@ mkntfs -F -q -L "ntfs_test" -s ${SECTOR_SIZE} ${IMAGE_FILE}
 sudo mount -o loop,rw "${IMAGE_FILE}" "${MOUNT_POINT}"
 
 create_test_file_entries "${MOUNT_POINT}"
+
+sudo umount "${MOUNT_POINT}"
+
+# Create test image with a NTFS file system with an object identifier
+IMAGE_FILE="test_data/ntfs_object_id.raw"
+
+dd if=/dev/zero of="${IMAGE_FILE}" bs=${SECTOR_SIZE} count=$(( IMAGE_SIZE / SECTOR_SIZE )) 2> /dev/null
+
+mkntfs -F -q -L "ntfs_test" -s ${SECTOR_SIZE} ${IMAGE_FILE}
+
+sudo mount -o loop,rw "${IMAGE_FILE}" "${MOUNT_POINT}"
+
+create_test_file_entries "${MOUNT_POINT}"
+
+# Note that ntfs-3g expects the object identifier as a little-endian GUID.
+setfattr -n "system.ntfs_object_id" -v 0xa5b1d07a381df34b9c8e5f3a2b6c1e01 "${MOUNT_POINT}/a_directory/a_file"
 
 sudo umount "${MOUNT_POINT}"
 

@@ -1964,6 +1964,18 @@ class TSKFileEntryTestNTFS(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(test_attribute.name, "a_file")
 
+        test_attribute = file_entry._attributes[2]
+        self.assertIsInstance(
+            test_attribute, tsk_attribute.TSKSecurityDescriptorNTFSAttribute
+        )
+        self.assertEqual(
+            test_attribute.attribute_type, pytsk3.TSK_FS_ATTR_TYPE_NTFS_SEC
+        )
+        self.assertEqual(
+            test_attribute.type_indicator,
+            definitions.ATTRIBUTE_TYPE_NTFS_SECURITY_DESCRIPTOR,
+        )
+
     def testGetDataStreams(self):
         """Tests the _GetDataStreams function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
