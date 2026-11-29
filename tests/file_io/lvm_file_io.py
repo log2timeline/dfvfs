@@ -61,6 +61,16 @@ class LVMFileTest(shared_test_lib.BaseTestCase):
         self.assertEqual(file_object.get_size(), 4194304)
 
         path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{UbmaM4-4OCn-m0mb-uw5D-kCjp-2hi1-M6kWCX}",
+            parent=self._raw_path_spec,
+        )
+        file_object = lvm_file_io.LVMFile(self._resolver_context, path_spec)
+
+        file_object.Open()
+        self.assertEqual(file_object.get_size(), 4194304)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_LVM, location="/lvm0", parent=self._raw_path_spec
         )
         file_object = lvm_file_io.LVMFile(self._resolver_context, path_spec)
@@ -70,6 +80,16 @@ class LVMFileTest(shared_test_lib.BaseTestCase):
 
         path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_LVM, location="/lvm9", parent=self._raw_path_spec
+        )
+        file_object = lvm_file_io.LVMFile(self._resolver_context, path_spec)
+
+        with self.assertRaises(errors.PathSpecError):
+            file_object.Open()
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{bogus}",
+            parent=self._raw_path_spec,
         )
         file_object = lvm_file_io.LVMFile(self._resolver_context, path_spec)
 

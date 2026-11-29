@@ -2,7 +2,6 @@
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
-from dfvfs.lib import lvm_helper
 from dfvfs.vfs import file_entry
 from dfvfs.vfs import lvm_directory
 
@@ -19,6 +18,7 @@ class LVMFileEntry(file_entry.FileEntry):
         path_spec,
         is_root=False,
         is_virtual=False,
+        volume_index=None,
         vslvm_logical_volume=None,
     ):
         """Initializes a file entry.
@@ -30,6 +30,7 @@ class LVMFileEntry(file_entry.FileEntry):
           is_root (Optional[bool]): True if the file entry is the root file entry
               of the corresponding file system.
           is_virtual (Optional[bool]): True if the file entry is a virtual file
+          volume_index (Optional[int]): volume index or None.
           vslvm_logical_volume (Optional[pyvslvm.logical_volume]): a LVM logical
               volume.
 
@@ -52,6 +53,7 @@ class LVMFileEntry(file_entry.FileEntry):
             is_virtual=is_virtual,
         )
         self._name = None
+        self._volume_index = volume_index
         self._vslvm_logical_volume = vslvm_logical_volume
 
         if self._is_virtual:
@@ -81,7 +83,12 @@ class LVMFileEntry(file_entry.FileEntry):
 
         if self._directory:
             for path_spec in self._directory.entries:
-                yield LVMFileEntry(self._resolver_context, self._file_system, path_spec)
+                yield LVMFileEntry(
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    volume_index=path_spec.volume_index,
+                )
 
     # TODO: implement creation_time property after implementing
     # vslvm_logical_volume.get_creation_time_as_integer()
@@ -90,16 +97,17 @@ class LVMFileEntry(file_entry.FileEntry):
     def name(self):
         """str: name of the file entry, without the full path."""
         if self._name is None:
-            location = getattr(self.path_spec, "location", None)
-            if location is not None:
-                self._name = self._file_system.BasenamePath(location)
+            self._name = ""
+
+            # Prefer generating the name seeing that the LVM back-end supports
+            # aliases, such as "/lvm1" and "/lvm{ID}".
+            if self._volume_index is not None:
+                lvm_volume_index = self._volume_index + 1
+                self._name = f"lvm{lvm_volume_index:d}"
             else:
-                volume_index = getattr(self.path_spec, "volume_index", None)
-                if volume_index is not None:
-                    lvm_volume_index = volume_index + 1
-                    self._name = f"lvm{lvm_volume_index:d}"
-                else:
-                    self._name = ""
+                location = getattr(self.path_spec, "location", None)
+                if location is not None:
+                    self._name = self._file_system.BasenamePath(location)
 
         return self._name
 
@@ -125,8 +133,7 @@ class LVMFileEntry(file_entry.FileEntry):
         Returns:
           LVMFileEntry: parent file entry or None if not available.
         """
-        volume_index = lvm_helper.LVMPathSpecGetVolumeIndex(self.path_spec)
-        if volume_index is None:
+        if self._volume_index is None:
             return None
 
         return self._file_system.GetRootFileEntry()

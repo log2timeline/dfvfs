@@ -108,14 +108,6 @@ dfvfs.lib.luksde\_helper module
    :show-inheritance:
    :undoc-members:
 
-dfvfs.lib.lvm\_helper module
-----------------------------
-
-.. automodule:: dfvfs.lib.lvm_helper
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 dfvfs.lib.raw\_helper module
 ----------------------------
 
