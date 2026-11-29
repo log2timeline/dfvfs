@@ -222,6 +222,19 @@ class FileEntry:
         """
 
     @property
+    def name_aliases(self):
+        """Retrieves the name aliases.
+
+        A name alias is an alternative name of the file entry in the same parent
+        directory, such as the short (8.3) name of a file entry with a long name.
+        A name alias is not considered a hard link.
+
+        Returns:
+          list[str]: name aliases of the file entry, without the full path.
+        """
+        return []
+
+    @property
     def number_of_attributes(self):
         """Retrieves the number of attributes.
 

@@ -33,6 +33,15 @@ class NTFSFileEntry(file_entry.FileEntry):
 
     _FILE_REFERENCE_MFT_ENTRY_BITMASK = 0xFFFFFFFFFFFF
 
+    # The $FILE_NAME attribute name space of the name alias, where a name in
+    # the Windows (long) name space has a name alias in the DOS (short) name
+    # space and vice versa. Names in the POSIX name space or in the combined
+    # Windows and DOS name space have no name alias.
+    _NAME_ALIAS_NAME_SPACES = {
+        1: 2,
+        2: 1,
+    }
+
     def __init__(
         self,
         resolver_context,
@@ -238,6 +247,43 @@ class NTFSFileEntry(file_entry.FileEntry):
             return self._fsntfs_file_entry.get_name_by_attribute_index(mft_attribute)
 
         return self._fsntfs_file_entry.get_name()
+
+    @property
+    def name_aliases(self):
+        """Retrieves the name aliases.
+
+        Returns:
+          list[str]: name aliases, such as the short (8.3) name of a long name.
+        """
+        if self._is_root:
+            return []
+
+        mft_attribute = getattr(self.path_spec, "mft_attribute", None)
+        if mft_attribute is None:
+            mft_attribute = self._fsntfs_file_entry.name_attribute_index
+        if mft_attribute is None:
+            return []
+
+        fsntfs_attribute = self._fsntfs_file_entry.get_attribute(mft_attribute)
+        if fsntfs_attribute.attribute_type != 0x00000030:
+            return []
+
+        alias_name_space = self._NAME_ALIAS_NAME_SPACES.get(fsntfs_attribute.name_space)
+        if alias_name_space is None:
+            return []
+
+        parent_file_reference = fsntfs_attribute.parent_file_reference
+
+        name_aliases = []
+        for fsntfs_attribute in self._fsntfs_file_entry.attributes:
+            if (
+                fsntfs_attribute.attribute_type == 0x00000030
+                and fsntfs_attribute.name_space == alias_name_space
+                and fsntfs_attribute.parent_file_reference == parent_file_reference
+            ):
+                name_aliases.append(fsntfs_attribute.name)
+
+        return name_aliases
 
     @property
     def size(self):
