@@ -186,6 +186,7 @@ create_test_file_entries "${MOUNT_POINT}"
 
 # Note that ntfs-3g only allows a short name to be set on a file entry without hard links.
 setfattr -n "system.ntfs_dos_name" -v "A_DIRE~1" "${MOUNT_POINT}/a_directory"
+# typos:ignore
 setfattr -n "system.ntfs_dos_name" -v "ANOTHE~1" "${MOUNT_POINT}/a_directory/another_file"
 setfattr -n "system.ntfs_dos_name" -v "PASSWO~1.TXT" "${MOUNT_POINT}/passwords.txt"
 

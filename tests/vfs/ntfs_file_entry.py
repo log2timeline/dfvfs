@@ -959,6 +959,7 @@ class NTFSFileEntryWithShortNamesTest(shared_test_lib.BaseTestCase):
         file_entry = self._GetFileEntryByLocation("\\A_DIRE~1")
         self.assertEqual(file_entry.name_aliases, ["a_directory"])
 
+        # typos:ignore
         file_entry = self._GetFileEntryByLocation("\\A_DIRE~1\\ANOTHE~1")
         self.assertEqual(file_entry.name_aliases, ["another_file"])
 
