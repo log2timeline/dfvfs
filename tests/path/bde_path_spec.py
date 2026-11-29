@@ -17,6 +17,10 @@ class BDEPathSpecTest(test_lib.PathSpecTestCase):
 
         self.assertIsNotNone(path_spec)
 
+        path_spec = bde_path_spec.BDEPathSpec(location="/bde1", parent=self._path_spec)
+
+        self.assertIsNotNone(path_spec)
+
         with self.assertRaises(ValueError):
             bde_path_spec.BDEPathSpec(parent=None)
 
@@ -30,6 +34,16 @@ class BDEPathSpecTest(test_lib.PathSpecTestCase):
         self.assertIsNotNone(path_spec)
 
         expected_comparable = "\n".join(["type: TEST", "type: BDE", ""])
+
+        self.assertEqual(path_spec.comparable, expected_comparable)
+
+        path_spec = bde_path_spec.BDEPathSpec(location="/bde1", parent=self._path_spec)
+
+        self.assertIsNotNone(path_spec)
+
+        expected_comparable = "\n".join(
+            ["type: TEST", "type: BDE, location: /bde1", ""]
+        )
 
         self.assertEqual(path_spec.comparable, expected_comparable)
 

@@ -1,5 +1,8 @@
 """Helper function for BitLocker Drive Encryption (BDE) support."""
 
+_BDE_LOCATION_PREFIX = "/bde"
+_BDE_LOCATION_PREFIX_LENGTH = len(_BDE_LOCATION_PREFIX)
+
 
 def BDEOpenVolume(bde_volume, path_spec, file_object, key_chain):
     """Opens the BDE volume using the path specification.
@@ -53,3 +56,38 @@ def BDEUnlockVolume(bde_volume, path_spec, key_chain):
         is_locked = not bde_volume.unlock()
 
     return not is_locked
+
+
+def BDEVolumeMatchesPathSpec(bde_volume, path_spec):
+    """Determines if a BDE volume matches the path specification.
+
+    BDE path specifications without a location refer to the BDE volume. A BDE
+    path specification location can be "/bde1" or "/bde{GUID}", where GUID
+    is the volume identifier of the BDE volume.
+
+    Args:
+      bde_volume (pybde.volume): BDE volume.
+      path_spec (PathSpec): path specification.
+
+    Returns:
+      bool: True if the BDE volume matches the path specification.
+    """
+    location = getattr(path_spec, "location", None)
+    if location is None:
+        return True
+
+    if not location.startswith(_BDE_LOCATION_PREFIX):
+        return False
+
+    location_suffix = location[_BDE_LOCATION_PREFIX_LENGTH:]
+    if location_suffix == "1":
+        return True
+
+    if (
+        len(location_suffix) > 2
+        and location_suffix[0] == "{"
+        and location_suffix[-1] == "}"
+    ):
+        return bde_volume.identifier == location_suffix[1:-1]
+
+    return False

@@ -52,6 +52,38 @@ class BDEFileSystemTest(shared_test_lib.BaseTestCase):
         result = file_system.FileEntryExistsByPathSpec(self._bde_path_spec)
         self.assertTrue(result)
 
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde1",
+            parent=self._bde_path_spec.parent,
+        )
+        result = file_system.FileEntryExistsByPathSpec(path_spec)
+        self.assertTrue(result)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde{b1454b16-2fe6-4668-a9fa-ad1e84ba88db}",
+            parent=self._bde_path_spec.parent,
+        )
+        result = file_system.FileEntryExistsByPathSpec(path_spec)
+        self.assertTrue(result)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde{00000000-0000-0000-0000-000000000000}",
+            parent=self._bde_path_spec.parent,
+        )
+        result = file_system.FileEntryExistsByPathSpec(path_spec)
+        self.assertFalse(result)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde2",
+            parent=self._bde_path_spec.parent,
+        )
+        result = file_system.FileEntryExistsByPathSpec(path_spec)
+        self.assertFalse(result)
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = bde_file_system.BDEFileSystem(
@@ -64,6 +96,23 @@ class BDEFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetFileEntryByPathSpec(self._bde_path_spec)
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde{b1454b16-2fe6-4668-a9fa-ad1e84ba88db}",
+            parent=self._bde_path_spec.parent,
+        )
+        file_entry = file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(file_entry.name, "")
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde{00000000-0000-0000-0000-000000000000}",
+            parent=self._bde_path_spec.parent,
+        )
+        file_entry = file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNone(file_entry)
 
     def testGetRootFileEntry(self):
         """Test the get root file entry functionality."""
