@@ -364,12 +364,13 @@ class TSKFileEntry(file_entry.FileEntry):
             # instead of by location.
             parent_inode = getattr(self._tsk_file.info.meta, "addr", None)
 
-            for path_spec in self._directory.entries:
+            for path_spec, tsk_file in self._directory.GetEntriesWithTSKFile():
                 yield TSKFileEntry(
                     self._resolver_context,
                     self._file_system,
                     path_spec,
                     parent_inode=parent_inode,
+                    tsk_file=tsk_file,
                 )
 
     def _GetTimeValue(self, name):
