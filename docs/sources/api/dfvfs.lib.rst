@@ -124,6 +124,14 @@ dfvfs.lib.raw\_helper module
    :show-inheritance:
    :undoc-members:
 
+dfvfs.lib.sgzipfile module
+--------------------------
+
+.. automodule:: dfvfs.lib.sgzipfile
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 dfvfs.lib.sqlite\_database module
 ---------------------------------
 

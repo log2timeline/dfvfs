@@ -99,6 +99,7 @@ try:
 except ImportError:
     pass
 
+from dfvfs.resolver_helpers import sgzip_resolver_helper
 from dfvfs.resolver_helpers import sqlite_blob_resolver_helper
 from dfvfs.resolver_helpers import tar_resolver_helper
 
