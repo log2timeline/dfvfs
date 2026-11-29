@@ -31,6 +31,7 @@ class Base64DecoderTestCase(test_lib.DecoderTestCase):
 
         decoded_data, remaining_data = decoder.Decode(b"AQIDBA")
         self.assertEqual(decoded_data, b"\x01\x02\x03")
+        # typos:ignore
         self.assertEqual(remaining_data, b"BA")
 
         decoded_data, remaining_data = decoder.Decode(b"BAUGBwg=")
