@@ -63,6 +63,7 @@ class EncodedStream(file_io.FileIO):
 
         self._decoder = self._GetDecoder()
         self._decoded_data = b""
+        self._encoded_data = b""
 
         encoded_data_offset = 0
         encoded_data_size = self._file_object.get_size()
@@ -108,6 +109,7 @@ class EncodedStream(file_io.FileIO):
 
         self._decoder = self._GetDecoder()
         self._decoded_data = b""
+        self._encoded_data = b""
 
         encoded_data_offset = 0
         encoded_data_size = self._file_object.get_size()
@@ -133,6 +135,9 @@ class EncodedStream(file_io.FileIO):
 
         Returns:
           int: number of bytes of encoded data read.
+
+        Raises:
+          BackEndError: if the encoded stream cannot be decoded.
         """
         encoded_data = self._file_object.read(read_size)
 
@@ -144,6 +149,15 @@ class EncodedStream(file_io.FileIO):
             self._encoded_data
         )
         self._decoded_data_size = len(self._decoded_data)
+
+        if (
+            self._encoded_data
+            and self._file_object.get_offset() >= self._file_object.get_size()
+        ):
+            raise errors.BackEndError(
+                "Unable to decode stream with error: incomplete encoded data at "
+                "end of stream."
+            )
 
         return read_count
 
