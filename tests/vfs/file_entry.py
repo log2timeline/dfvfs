@@ -178,6 +178,14 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNone(test_file_entry.name)
 
+    def testNameAliases(self):
+        """Tests the name_aliases property."""
+        test_file_entry = TestFileEntry(
+            self._resolver_context, self._file_system, self._path_spec
+        )
+
+        self.assertEqual(test_file_entry.name_aliases, [])
+
     def testNumberOfAttributes(self):
         """Tests the number_of_attributes property."""
         test_file_entry = TestFileEntry(
