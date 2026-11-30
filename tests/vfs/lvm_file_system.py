@@ -98,6 +98,13 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertTrue(file_system.FileEntryExistsByPathSpec(path_spec))
 
         path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{UbmaM4-4OCn-m0mb-uw5D-kCjp-2hi1-M6kWCX}",
+            parent=self._raw_path_spec,
+        )
+        self.assertTrue(file_system.FileEntryExistsByPathSpec(path_spec))
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_LVM, parent=self._raw_path_spec, volume_index=9
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
@@ -109,6 +116,13 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
 
         path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_LVM, location="/lvm9", parent=self._raw_path_spec
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{bogus}",
+            parent=self._raw_path_spec,
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
@@ -146,6 +160,16 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertEqual(file_entry.name, "lvm1")
 
         path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{UbmaM4-4OCn-m0mb-uw5D-kCjp-2hi1-M6kWCX}",
+            parent=self._raw_path_spec,
+        )
+        file_entry = file_system.GetFileEntryByPathSpec(path_spec)
+
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(file_entry.name, "lvm2")
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_LVM, parent=self._raw_path_spec, volume_index=9
         )
         file_entry = file_system.GetFileEntryByPathSpec(path_spec)
@@ -166,6 +190,15 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNone(file_entry)
 
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{bogus}",
+            parent=self._raw_path_spec,
+        )
+        file_entry = file_system.GetFileEntryByPathSpec(path_spec)
+
+        self.assertIsNone(file_entry)
+
     def testGetRootFileEntry(self):
         """Test the get root file entry functionality."""
         file_system = lvm_file_system.LVMFileSystem(
@@ -179,6 +212,99 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
+
+    def testGetVolumeIndexByPathSpec(self):
+        """Tests the GetVolumeIndexByPathSpec function."""
+        file_system = lvm_file_system.LVMFileSystem(
+            self._resolver_context, self._lvm_path_spec
+        )
+        self.assertIsNotNone(file_system)
+
+        file_system.Open()
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, parent=self._raw_path_spec
+        )
+
+        self.assertIsNotNone(path_spec)
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertIsNone(volume_index)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, location="/lvm2", parent=self._raw_path_spec
+        )
+
+        self.assertIsNotNone(path_spec)
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertEqual(volume_index, 1)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{EMfcGR-KAOf-VrvI-yqth-fmz0-Ylmx-xepAJq}",
+            parent=self._raw_path_spec,
+        )
+
+        self.assertIsNotNone(path_spec)
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertEqual(volume_index, 0)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{UbmaM4-4OCn-m0mb-uw5D-kCjp-2hi1-M6kWCX}",
+            parent=self._raw_path_spec,
+        )
+
+        self.assertIsNotNone(path_spec)
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertEqual(volume_index, 1)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, parent=self._raw_path_spec, volume_index=1
+        )
+
+        self.assertIsNotNone(path_spec)
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertEqual(volume_index, 1)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm2",
+            parent=self._raw_path_spec,
+            volume_index=1,
+        )
+
+        self.assertIsNotNone(path_spec)
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertEqual(volume_index, 1)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, location="/lvm", parent=self._raw_path_spec
+        )
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertIsNone(volume_index)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, location="/lvm0", parent=self._raw_path_spec
+        )
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertIsNone(volume_index)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{bogus}",
+            parent=self._raw_path_spec,
+        )
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertIsNone(volume_index)
 
 
 if __name__ == "__main__":
