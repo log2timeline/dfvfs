@@ -20,6 +20,14 @@ dfvfs.volume.apm\_volume\_system module
    :show-inheritance:
    :undoc-members:
 
+dfvfs.volume.bde\_volume\_system module
+---------------------------------------
+
+.. automodule:: dfvfs.volume.bde_volume_system
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 dfvfs.volume.cs\_volume\_system module
 --------------------------------------
 

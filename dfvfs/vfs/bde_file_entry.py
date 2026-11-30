@@ -55,6 +55,14 @@ class BDEFileEntry(root_only_file_entry.RootOnlyFileEntry):
         """int: size of the file entry in bytes or None if not available."""
         return self._bde_volume.get_size()
 
+    def GetBDEVolume(self):
+        """Retrieves the BDE volume.
+
+        Returns:
+          pybde.volume: BDE volume.
+        """
+        return self._bde_volume
+
     def IsLocked(self):
         """Determines if the file entry is locked.
 
