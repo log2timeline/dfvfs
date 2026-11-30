@@ -356,6 +356,22 @@ class HFSFileEntryTest(shared_test_lib.BaseTestCase):
         extents = file_entry.GetExtents()
         self.assertEqual(len(extents), 0)
 
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            identifier=self._IDENTIFIER_A_LINK,
+            location="/a_link",
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+
+        extents = file_entry.GetExtents()
+        self.assertEqual(len(extents), 1)
+
+        self.assertEqual(extents[0].extent_type, definitions.EXTENT_TYPE_SYMBOLIC_LINK)
+        self.assertEqual(extents[0].offset, 1134592)
+        self.assertEqual(extents[0].size, 4096)
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(

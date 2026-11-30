@@ -236,7 +236,13 @@ class EXTFileEntry(file_entry.FileEntry):
         Returns:
           list[Extent]: the extents.
         """
-        if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
+        if self.entry_type == definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            allocated_extent_type = definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+        elif self.entry_type == definitions.FILE_ENTRY_TYPE_FILE:
+            allocated_extent_type = definitions.EXTENT_TYPE_DATA
+        elif self.entry_type == definitions.FILE_ENTRY_TYPE_LINK:
+            allocated_extent_type = definitions.EXTENT_TYPE_SYMBOLIC_LINK
+        else:
             return []
 
         extents = []
@@ -248,7 +254,7 @@ class EXTFileEntry(file_entry.FileEntry):
             if extent_flags & 0x1:
                 extent_type = definitions.EXTENT_TYPE_SPARSE
             else:
-                extent_type = definitions.EXTENT_TYPE_DATA
+                extent_type = allocated_extent_type
 
             data_stream_extent = extent.Extent(
                 extent_type=extent_type, offset=extent_offset, size=extent_size
