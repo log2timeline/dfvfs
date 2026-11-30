@@ -22,8 +22,12 @@ class GzipAnalyzerHelper(analyzer_helper.AnalyzerHelper):
         """
         format_specification = specification.FormatSpecification(self.type_indicator)
 
-        # GZIP file signature.
-        format_specification.AddNewSignature(b"\x1f\x8b", offset=0)
+        # GZIP file signature, deflate compression method and flags without any
+        # of the reserved flags (0xe0) set.
+        for flags in range(0x20):
+            format_specification.AddNewSignature(
+                b"".join([b"\x1f\x8b\x08", bytes([flags])]), offset=0
+            )
 
         return format_specification
 
