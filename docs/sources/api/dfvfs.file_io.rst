@@ -220,6 +220,14 @@ dfvfs.file\_io.raw\_file\_io module
    :show-inheritance:
    :undoc-members:
 
+dfvfs.file\_io.sgzip\_file\_io module
+-------------------------------------
+
+.. automodule:: dfvfs.file_io.sgzip_file_io
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 dfvfs.file\_io.sqlite\_blob\_file\_io module
 --------------------------------------------
 

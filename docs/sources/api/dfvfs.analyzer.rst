@@ -172,6 +172,14 @@ dfvfs.analyzer.qcow\_analyzer\_helper module
    :show-inheritance:
    :undoc-members:
 
+dfvfs.analyzer.sgzip\_analyzer\_helper module
+---------------------------------------------
+
+.. automodule:: dfvfs.analyzer.sgzip_analyzer_helper
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 dfvfs.analyzer.specification module
 -----------------------------------
 

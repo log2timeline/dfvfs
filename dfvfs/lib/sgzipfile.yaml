@@ -1,0 +1,65 @@
+# dtFabric format specification.
+---
+name: sgzip
+type: format
+description: Seekable GZIP (SGZIP) storage media image format
+urls: ["https://forensics.wiki/sgzip"]
+---
+name: byte
+type: integer
+attributes:
+  format: unsigned
+  size: 1
+  units: bytes
+---
+name: uint32le
+type: integer
+attributes:
+  byte_order: little-endian
+  format: unsigned
+  size: 4
+  units: bytes
+---
+name: uint64le
+type: integer
+attributes:
+  byte_order: little-endian
+  format: unsigned
+  size: 8
+  units: bytes
+---
+name: sgzip_file_header
+type: structure
+description: SGZIP file header
+attributes:
+  byte_order: little-endian
+members:
+- name: signature
+  type: stream
+  element_data_type: byte
+  number_of_elements: 3
+- name: block_size
+  data_type: uint32le
+- name: compression_method
+  type: stream
+  element_data_type: byte
+  number_of_elements: 4
+---
+name: sgzip_index_footer
+type: structure
+description: SGZIP index footer
+attributes:
+  byte_order: little-endian
+members:
+- name: number_of_index_entries
+  data_type: uint32le
+- name: signature
+  type: stream
+  element_data_type: byte
+  number_of_elements: 6
+---
+name: sgzip_index
+type: sequence
+description: SGZIP index
+element_data_type: uint64le
+number_of_elements: number_of_index_entries
