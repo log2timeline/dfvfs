@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using the SleuthKit (TSK)."""
 
+import gc
+import os
 import unittest
 
 import pytsk3
@@ -9,6 +11,7 @@ from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
 from dfvfs.vfs import tsk_attribute
 from dfvfs.vfs import tsk_file_entry
 from dfvfs.vfs import tsk_file_system
@@ -1942,8 +1945,24 @@ class TSKFileEntryTestNTFS(shared_test_lib.BaseTestCase):
         self.assertEqual(len(file_entry._attributes), 4)
 
         test_attribute = file_entry._attributes[0]
-        self.assertIsInstance(test_attribute, tsk_attribute.TSKAttribute)
+        self.assertIsInstance(
+            test_attribute, tsk_attribute.TSKStandardInformationNTFSAttribute
+        )
         self.assertEqual(test_attribute.attribute_type, pytsk3.TSK_FS_ATTR_TYPE_NTFS_SI)
+        self.assertEqual(
+            test_attribute.type_indicator,
+            definitions.ATTRIBUTE_TYPE_NTFS_STANDARD_INFORMATION,
+        )
+
+        test_attribute = file_entry._attributes[1]
+        self.assertIsInstance(test_attribute, tsk_attribute.TSKFileNameNTFSAttribute)
+        self.assertEqual(
+            test_attribute.attribute_type, pytsk3.TSK_FS_ATTR_TYPE_NTFS_FNAME
+        )
+        self.assertEqual(
+            test_attribute.type_indicator, definitions.ATTRIBUTE_TYPE_NTFS_FILE_NAME
+        )
+        self.assertEqual(test_attribute.name, "a_file")
 
     def testGetDataStreams(self):
         """Tests the _GetDataStreams function."""
@@ -2230,6 +2249,50 @@ class TSKFileEntryTestNTFS(shared_test_lib.BaseTestCase):
 
         extents = file_entry.GetExtents()
         self.assertEqual(len(extents), 0)
+
+    def testGetFileObjectPathSpec(self):
+        """Tests the path specification used by the GetFileObject function."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            inode=10,
+            location="/$UpCase",
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+        original_comparable = file_entry.path_spec.comparable
+
+        opened_path_specs = []
+        original_function = resolver.Resolver.__dict__["OpenFileObject"]
+
+        def OpenFileObject(cls, path_spec_object, resolver_context=None):
+            """Records the path specification and opens the file object."""
+            opened_path_specs.append(path_spec_object)
+            return original_function.__func__(
+                cls, path_spec_object, resolver_context=resolver_context
+            )
+
+        resolver.Resolver.OpenFileObject = classmethod(OpenFileObject)
+        try:
+            # The default data stream does not need a copy of the path specification.
+            file_object = file_entry.GetFileObject()
+            self.assertIsNotNone(file_object)
+            self.assertIs(opened_path_specs[0], file_entry.path_spec)
+            number_of_calls = len(opened_path_specs)
+
+            # A named data stream is opened using a shallow copy.
+            file_object = file_entry.GetFileObject(data_stream_name="$Info")
+            self.assertIsNotNone(file_object)
+            self.assertIsNot(opened_path_specs[number_of_calls], file_entry.path_spec)
+            self.assertIs(
+                opened_path_specs[number_of_calls].parent, file_entry.path_spec.parent
+            )
+            self.assertEqual(opened_path_specs[number_of_calls].data_stream, "$Info")
+        finally:
+            resolver.Resolver.OpenFileObject = original_function
+
+        self.assertEqual(file_entry.path_spec.comparable, original_comparable)
+        self.assertIsNone(getattr(file_entry.path_spec, "data_stream", None))
 
     def testGetFileObject(self):
         """Tests the GetFileObject function."""
@@ -2741,6 +2804,241 @@ class TSKFileEntryTestUfs1(shared_test_lib.BaseTestCase):
 
         data_stream = file_entry.GetDataStream("")
         self.assertIsNotNone(data_stream)
+
+
+class TSKFileEntryParentInodeTest(shared_test_lib.BaseTestCase):
+    """Tests that sub file entries open their parent by inode."""
+
+    # pylint: disable=protected-access
+
+    _TEST_FILES = ["ext2.raw", "fat12.raw", "hfsplus.raw", "ntfs.raw"]
+
+    def _OpenFileSystem(self, resolver_context, test_file):
+        """Opens a TSK file system.
+
+        Args:
+          resolver_context (Context): resolver context.
+          test_file (str): name of the test file.
+
+        Returns:
+          TSKFileSystem: file system or None if the test file does not exist.
+        """
+        test_path = self._GetTestFilePath([test_file])
+        if not os.path.exists(test_path):
+            return None
+
+        test_os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        raw_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_RAW, parent=test_os_path_spec
+        )
+        tsk_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/", parent=raw_path_spec
+        )
+
+        file_system = tsk_file_system.TSKFileSystem(resolver_context, tsk_path_spec)
+        file_system.Open()
+        return file_system
+
+    def _WalkFileEntries(self, file_entry):
+        """Walks a file entry tree.
+
+        Args:
+          file_entry (TSKFileEntry): file entry.
+
+        Yields:
+          tuple[TSKFileEntry, TSKFileEntry]: file entry and its parent file entry
+              as enumerated.
+        """
+        for sub_file_entry in file_entry.sub_file_entries:
+            yield file_entry, sub_file_entry
+            yield from self._WalkFileEntries(sub_file_entry)
+
+    def testGetParentFileEntry(self):
+        """Tests GetParentFileEntry opens the parent by inode."""
+        for test_file in self._TEST_FILES:
+            resolver_context = context.Context()
+            file_system = self._OpenFileSystem(resolver_context, test_file)
+            if not file_system:
+                continue
+
+            try:
+                root_file_entry = file_system.GetRootFileEntry()
+
+                walked_entries = list(self._WalkFileEntries(root_file_entry))
+                self.assertNotEqual(len(walked_entries), 0, test_file)
+
+                calls = []
+                original_function = file_system.GetTSKFileByPathSpec
+
+                def RecordingFunction(path_spec, original=original_function):
+                    # pylint: disable=cell-var-from-loop
+                    calls.append(path_spec)
+                    return original(path_spec)
+
+                setattr(file_system, "GetTSKFileByPathSpec", RecordingFunction)
+
+                for expected_parent, file_entry in walked_entries:
+                    del calls[:]
+                    name = f"{test_file:s}: {file_entry.path_spec.location:s}"
+
+                    parent_file_entry = file_entry.GetParentFileEntry()
+                    self.assertIsNotNone(parent_file_entry, name)
+
+                    # The parent must have been opened by inode, not by location.
+                    self.assertEqual(len(calls), 1, name)
+                    self.assertIsNotNone(calls[0].inode, name)
+
+                    self.assertEqual(
+                        parent_file_entry._tsk_file.info.meta.addr,
+                        expected_parent._tsk_file.info.meta.addr,
+                        name,
+                    )
+                    self.assertEqual(
+                        parent_file_entry.path_spec.location,
+                        expected_parent.path_spec.location,
+                        name,
+                    )
+                    self.assertEqual(parent_file_entry.name, expected_parent.name, name)
+                    self.assertEqual(
+                        parent_file_entry.IsRoot(), expected_parent.IsRoot(), name
+                    )
+
+            finally:
+                resolver_context.Empty()
+
+
+class TSKFileEntrySubFileEntriesTest(shared_test_lib.BaseTestCase):
+    """Tests that sub file entries reuse the TSK file of the directory listing."""
+
+    # pylint: disable=protected-access
+
+    _TEST_FILES = ["ext2.raw", "fat12.raw", "hfsplus.raw", "ntfs.raw"]
+
+    def _OpenFileSystem(self, resolver_context, test_file):
+        """Opens a TSK file system.
+
+        Args:
+          resolver_context (Context): resolver context.
+          test_file (str): name of the test file.
+
+        Returns:
+          TSKFileSystem: file system or None if the test file does not exist.
+        """
+        test_path = self._GetTestFilePath([test_file])
+        if not os.path.exists(test_path):
+            return None
+
+        test_os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        raw_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_RAW, parent=test_os_path_spec
+        )
+        tsk_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/", parent=raw_path_spec
+        )
+
+        file_system = tsk_file_system.TSKFileSystem(resolver_context, tsk_path_spec)
+        file_system.Open()
+        return file_system
+
+    def _WalkFileEntries(self, file_entry):
+        """Walks a file entry tree.
+
+        Args:
+          file_entry (TSKFileEntry): file entry.
+
+        Yields:
+          TSKFileEntry: file entries of the tree below the file entry.
+        """
+        for sub_file_entry in file_entry.sub_file_entries:
+            yield sub_file_entry
+            yield from self._WalkFileEntries(sub_file_entry)
+
+    def testSubFileEntriesDoNotReopenFiles(self):
+        """Tests sub file entries are created without opening the files again."""
+        for test_file in self._TEST_FILES:
+            resolver_context = context.Context()
+            file_system = self._OpenFileSystem(resolver_context, test_file)
+            if not file_system:
+                continue
+
+            try:
+                root_file_entry = file_system.GetRootFileEntry()
+
+                calls = []
+                original_function = file_system.GetTSKFileByPathSpec
+
+                def CountingFunction(path_spec, original=original_function):
+                    # pylint: disable=cell-var-from-loop
+                    calls.append(path_spec)
+                    return original(path_spec)
+
+                setattr(file_system, "GetTSKFileByPathSpec", CountingFunction)
+
+                sub_file_entries = list(root_file_entry.sub_file_entries)
+                self.assertNotEqual(len(sub_file_entries), 0, test_file)
+                self.assertEqual(len(calls), 0, test_file)
+
+            finally:
+                resolver_context.Empty()
+
+    def testSubFileEntriesMatchOpenedFileEntries(self):
+        """Tests sub file entries are identical to separately opened file entries."""
+        for test_file in self._TEST_FILES:
+            resolver_context = context.Context()
+            file_system = self._OpenFileSystem(resolver_context, test_file)
+            if not file_system:
+                continue
+
+            try:
+                root_file_entry = file_system.GetRootFileEntry()
+
+                # Keep all file entries alive after their directories have been
+                # fully enumerated to test the lifetime of the TSK files.
+                file_entries = list(self._WalkFileEntries(root_file_entry))
+                gc.collect()
+
+                self.assertNotEqual(len(file_entries), 0, test_file)
+
+                for file_entry in file_entries:
+                    expected = tsk_file_entry.TSKFileEntry(
+                        resolver_context,
+                        file_system,
+                        file_entry.path_spec,
+                        tsk_file=file_system.GetTSKFileByPathSpec(file_entry.path_spec),
+                    )
+                    name = f"{test_file:s}: {file_entry.path_spec.location:s}"
+
+                    self.assertEqual(file_entry.name, expected.name, name)
+                    self.assertEqual(file_entry.entry_type, expected.entry_type, name)
+                    self.assertEqual(file_entry.size, expected.size, name)
+                    self.assertEqual(
+                        file_entry._tsk_file.info.meta.addr,
+                        expected._tsk_file.info.meta.addr,
+                        name,
+                    )
+                    self.assertEqual(
+                        file_entry.modification_time, expected.modification_time, name
+                    )
+                    self.assertEqual(
+                        [data_stream.name for data_stream in file_entry.data_streams],
+                        [data_stream.name for data_stream in expected.data_streams],
+                        name,
+                    )
+                    self.assertEqual(
+                        [
+                            attribute.attribute_type
+                            for attribute in file_entry.attributes
+                        ],
+                        [attribute.attribute_type for attribute in expected.attributes],
+                        name,
+                    )
+
+            finally:
+                resolver_context.Empty()
 
 
 if __name__ == "__main__":
