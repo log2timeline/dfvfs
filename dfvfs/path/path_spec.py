@@ -14,31 +14,6 @@ _COMPARABLE_CACHE_NAME = "_comparable_cache"
 _MUTATION_EPOCH = [0]
 
 
-def _CachedComparable(comparable_function):
-    """Wraps a comparable property getter to cache the result per instance.
-
-    Args:
-      comparable_function (function): comparable property getter.
-
-    Returns:
-      function: comparable property getter that caches its result.
-    """
-
-    @functools.wraps(comparable_function)
-    def GetCachedComparable(path_spec):
-        """Retrieves the cached comparable representation."""
-        cache = path_spec.__dict__.get(_COMPARABLE_CACHE_NAME, None)
-        if cache and cache[0] == _MUTATION_EPOCH[0]:
-            return cache[1]
-
-        comparable = comparable_function(path_spec)
-        path_spec.__dict__[_COMPARABLE_CACHE_NAME] = (_MUTATION_EPOCH[0], comparable)
-        return comparable
-
-    GetCachedComparable.is_cached_comparable = True
-    return GetCachedComparable
-
-
 class PathSpec:
     """Path specification interface.
 
@@ -59,7 +34,7 @@ class PathSpec:
             comparable_property.fget, "is_cached_comparable", False
         ):
             cls.comparable = property(
-                _CachedComparable(comparable_property.fget),
+                PathSpec._CachedComparable(comparable_property.fget),
                 doc=comparable_property.__doc__,
             )
 
@@ -102,6 +77,34 @@ class PathSpec:
             _MUTATION_EPOCH[0] += 1
             del self.__dict__[_COMPARABLE_CACHE_NAME]
         super().__setattr__(name, value)
+
+    @staticmethod
+    def _CachedComparable(comparable_function):
+        """Wraps a comparable property getter to cache the result per instance.
+
+        Args:
+          comparable_function (function): comparable property getter.
+
+        Returns:
+          function: comparable property getter that caches its result.
+        """
+
+        @functools.wraps(comparable_function)
+        def GetCachedComparable(path_spec):
+            """Retrieves the cached comparable representation."""
+            cache = path_spec.__dict__.get(_COMPARABLE_CACHE_NAME, None)
+            if cache and cache[0] == _MUTATION_EPOCH[0]:
+                return cache[1]
+
+            comparable = comparable_function(path_spec)
+            path_spec.__dict__[_COMPARABLE_CACHE_NAME] = (
+                _MUTATION_EPOCH[0],
+                comparable,
+            )
+            return comparable
+
+        GetCachedComparable.is_cached_comparable = True
+        return GetCachedComparable
 
     def _GetComparable(self, sub_comparable_string=""):
         """Retrieves the comparable representation.
