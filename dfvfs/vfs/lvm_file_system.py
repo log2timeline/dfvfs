@@ -4,7 +4,6 @@ import pyvslvm
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
-from dfvfs.lib import lvm_helper
 from dfvfs.path import lvm_path_spec
 from dfvfs.resolver import resolver
 from dfvfs.vfs import file_system
@@ -15,6 +14,8 @@ class LVMFileSystem(file_system.FileSystem):
     """File system that uses pyvslvm."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_LVM
+
+    _LVM_LOCATION_PREFIX = "/lvm"
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file system.
@@ -78,7 +79,7 @@ class LVMFileSystem(file_system.FileSystem):
         Returns:
           bool: True if the file entry exists.
         """
-        volume_index = lvm_helper.LVMPathSpecGetVolumeIndex(path_spec)
+        volume_index = self.GetVolumeIndexByPathSpec(path_spec)
 
         # The virtual root file has no corresponding volume index but
         # should have a location.
@@ -97,7 +98,7 @@ class LVMFileSystem(file_system.FileSystem):
         Returns:
           LVMFileEntry: a file entry or None if not available.
         """
-        volume_index = lvm_helper.LVMPathSpecGetVolumeIndex(path_spec)
+        volume_index = self.GetVolumeIndexByPathSpec(path_spec)
 
         # The virtual root file has no corresponding volume index but
         # should have a location.
@@ -116,7 +117,9 @@ class LVMFileSystem(file_system.FileSystem):
         ):
             return None
 
-        return lvm_file_entry.LVMFileEntry(self._resolver_context, self, path_spec)
+        return lvm_file_entry.LVMFileEntry(
+            self._resolver_context, self, path_spec, volume_index=volume_index
+        )
 
     def GetLVMLogicalVolumeByPathSpec(self, path_spec):
         """Retrieves a LVM logical volume for a path specification.
@@ -127,7 +130,7 @@ class LVMFileSystem(file_system.FileSystem):
         Returns:
           pyvslvm.logical_volume: a LVM logical volume or None if not available.
         """
-        volume_index = lvm_helper.LVMPathSpecGetVolumeIndex(path_spec)
+        volume_index = self.GetVolumeIndexByPathSpec(path_spec)
         if volume_index is None:
             return None
 
@@ -151,3 +154,41 @@ class LVMFileSystem(file_system.FileSystem):
             location=self.LOCATION_ROOT, parent=self._path_spec.parent
         )
         return self.GetFileEntryByPathSpec(path_spec)
+
+    def GetVolumeIndexByPathSpec(self, path_spec):
+        """Retrieves the volume index for a path specification.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          int: volume index or None if the index cannot be determined.
+        """
+        volume_index = getattr(path_spec, "volume_index", None)
+        if volume_index is not None:
+            return volume_index
+
+        location = getattr(path_spec, "location", None)
+        if location is None or location[:4] != self._LVM_LOCATION_PREFIX:
+            return None
+
+        volume_index = None
+
+        if len(location) > 5 and location[4] == "{" and location[-1] == "}":
+            for index, vslvm_logical_volume in enumerate(
+                self._vslvm_volume_group.logical_volumes
+            ):
+                if vslvm_logical_volume.identifier == location[5:-1]:
+                    volume_index = index
+                    break
+
+        else:
+            try:
+                volume_index = int(location[4:], 10) - 1
+            except (TypeError, ValueError):
+                pass
+
+        if volume_index is None or volume_index < 0:
+            volume_index = None
+
+        return volume_index
