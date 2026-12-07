@@ -9,6 +9,7 @@ class BDEPathSpec(path_spec.PathSpec):
     """BDE path specification.
 
     Attributes:
+      location (str): location.
       password (str): password.
       recovery_password (str): recovery password.
       startup_key (str): name of the startup key file.
@@ -18,6 +19,7 @@ class BDEPathSpec(path_spec.PathSpec):
 
     def __init__(
         self,
+        location=None,
         password=None,
         parent=None,
         recovery_password=None,
@@ -29,6 +31,7 @@ class BDEPathSpec(path_spec.PathSpec):
         Note that the BDE path specification must have a parent.
 
         Args:
+          location (Optional[str]): location, such as "/bde1" or "/bde{GUID}".
           password (Optional[str]): password.
           parent (Optional[PathSpec]): parent path specification.
           recovery_password (Optional[str]): recovery password.
@@ -41,6 +44,7 @@ class BDEPathSpec(path_spec.PathSpec):
             raise ValueError("Missing parent value.")
 
         super().__init__(parent=parent, **kwargs)
+        self.location = location
         self.password = password
         self.recovery_password = recovery_password
         self.startup_key = startup_key
@@ -50,6 +54,8 @@ class BDEPathSpec(path_spec.PathSpec):
         """str: comparable representation of the path specification."""
         string_parts = []
 
+        if self.location is not None:
+            string_parts.append(f"location: {self.location:s}")
         if self.password:
             string_parts.append(f"password: {self.password:s}")
         if self.recovery_password:

@@ -36,6 +36,13 @@ class BDEFile(file_object_io.FileObjectIO):
         bde_helper.BDEOpenVolume(
             bde_volume, path_spec, file_object, resolver.Resolver.key_chain
         )
+
+        if not bde_helper.BDEVolumeMatchesPathSpec(bde_volume, path_spec):
+            bde_volume.close()
+            raise errors.PathSpecError(
+                "Path specification location does not match BDE volume."
+            )
+
         return bde_volume
 
     @property

@@ -3,6 +3,7 @@
 
 import unittest
 
+from dfvfs.file_io import bde_file_io
 from dfvfs.file_io import tsk_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
@@ -97,6 +98,61 @@ class BDEFileWithKeyChainTest(test_lib.FAT12ImageFileTestCase):
         file_object = tsk_file_io.TSKFile(self._resolver_context, path_spec)
 
         self._TestRead(file_object)
+
+
+class BDEFileWithLocationTest(test_lib.FAT12ImageFileTestCase):
+    """Tests the BitLocker Drive Encryption (BDE) file-like object.
+
+    The BDE volume is referred to by a volume identifier based location.
+    """
+
+    _BDE_PASSWORD = "bde-TEST"
+
+    _IDENTIFIER_PASSWORDS_TXT = 8
+
+    def setUp(self):
+        """Sets up the needed objects used throughout the test."""
+        super().setUp()
+        self._resolver_context = context.Context()
+        test_path = self._GetTestFilePath(["bdetogo.raw"])
+        self._SkipIfPathNotExists(test_path)
+
+        self._os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+
+    def tearDown(self):
+        """Cleans up the needed objects used throughout the test."""
+        self._resolver_context.Empty()
+
+    def testOpenCloseLocation(self):
+        """Test the open and close functionality using a location."""
+        bde_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde{b1454b16-2fe6-4668-a9fa-ad1e84ba88db}",
+            parent=self._os_path_spec,
+            password=self._BDE_PASSWORD,
+        )
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/passwords.txt",
+            parent=bde_path_spec,
+        )
+        file_object = tsk_file_io.TSKFile(self._resolver_context, path_spec)
+
+        self._TestOpenCloseLocation(file_object)
+
+        # Try open with a path specification that has a non-matching location.
+        bde_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde{00000000-0000-0000-0000-000000000000}",
+            parent=self._os_path_spec,
+            password=self._BDE_PASSWORD,
+        )
+        file_object = bde_file_io.BDEFile(self._resolver_context, bde_path_spec)
+
+        with self.assertRaises(errors.PathSpecError):
+            file_object.Open()
 
 
 class BDEFileWithPathSpecCredentialsTest(test_lib.FAT12ImageFileTestCase):
