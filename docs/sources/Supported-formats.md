@@ -12,6 +12,7 @@ The information below is based of version 20230503
 * Parallels Hard Disk image format version 2 (Requires: [libphdi/pyphdi](https://github.com/libyal/libphdi))
 * QCOW version 1, 2, 3 (Requires: [libqcow/pyqcow](https://github.com/libyal/libqcow))
   * currently no differential image support
+* Seekable GZIP (SGZIP) image format as used by PyFlag
 * Storage Media device (Requires: [libsmdev/pysmdev](https://github.com/libyal/libsmdev))
 * (split) Storage Media RAW (Requires: [libsmraw/pysmraw](https://github.com/libyal/libsmraw))
 * VHD and VHDX (Requires: [libvhdi/pyvhdi](https://github.com/libyal/libvhdi))

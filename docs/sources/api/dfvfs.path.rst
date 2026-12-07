@@ -244,6 +244,14 @@ dfvfs.path.raw\_path\_spec module
    :show-inheritance:
    :undoc-members:
 
+dfvfs.path.sgzip\_path\_spec module
+-----------------------------------
+
+.. automodule:: dfvfs.path.sgzip_path_spec
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 dfvfs.path.sqlite\_blob\_path\_spec module
 ------------------------------------------
 
