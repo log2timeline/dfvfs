@@ -6,13 +6,16 @@ import unittest
 from dfvfs.analyzer import analyzer
 from dfvfs.analyzer import analyzer_helper
 from dfvfs.analyzer import specification
+from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
+from dfvfs.path import fake_path_spec
 from dfvfs.path import gzip_path_spec
 from dfvfs.path import os_path_spec
 from dfvfs.path import qcow_path_spec
 from dfvfs.path import raw_path_spec
 from dfvfs.path import tsk_partition_path_spec
 from dfvfs.path import vshadow_path_spec
+from dfvfs.resolver import context
 
 from tests import test_lib as shared_test_lib
 
@@ -124,6 +127,33 @@ class AnalyzerTest(shared_test_lib.BaseTestCase):
         expected_type_indicators = [definitions.TYPE_INDICATOR_GZIP]
         type_indicators = analyzer.Analyzer.GetCompressedStreamTypeIndicators(path_spec)
         self.assertEqual(type_indicators, expected_type_indicators)
+
+    def testGetCompressedStreamTypeIndicatorsGZIPUnsupported(self):
+        """Tests the GetCompressedStreamTypeIndicators function on non-gzip data."""
+        test_data_values = [
+            # Data with a gzip signature and an unsupported compression method.
+            (
+                b"\x1f\x8b\x0b\x81\x34\x45\xcf\x01\x00\x00\x00\x00\xbd\x19"
+                b"\x2f\xb3\x46\x9f\xce\x01\x00\x00\x00\x00\x00\x00\x00\x00"
+            ),
+            # Data with a gzip signature and reserved flags set.
+            (
+                b"\x1f\x8b\x08\xe0\x00\x00\x00\x00\x00\x03\x03\x00\x00\x00"
+                b"\x00\x00\x00\x00\x00\x00"
+            ),
+        ]
+
+        for test_data in test_data_values:
+            resolver_context = context.Context()
+            path_spec = fake_path_spec.FakePathSpec(location="/test.gz")
+            file_object = fake_file_io.FakeFile(resolver_context, path_spec, test_data)
+            file_object.Open()
+            resolver_context.CacheFileObject(path_spec, file_object)
+
+            type_indicators = analyzer.Analyzer.GetCompressedStreamTypeIndicators(
+                path_spec, resolver_context=resolver_context
+            )
+            self.assertEqual(type_indicators, [])
 
     def testGetCompressedStreamTypeIndicatorsXZ(self):
         """Tests the GetCompressedStreamTypeIndicators function on a .xz file."""
