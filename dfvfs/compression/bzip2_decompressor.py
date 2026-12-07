@@ -21,6 +21,10 @@ class BZIP2Decompressor(decompressor.Decompressor):
     def Decompress(self, compressed_data):
         """Decompresses the compressed data.
 
+        The uncompressed data contains all the data that can be decompressed from
+        the compressed data, such that the data of a truncated stream is returned
+        even when no more compressed data follows.
+
         Args:
           compressed_data (bytes): compressed data.
 
@@ -31,7 +35,20 @@ class BZIP2Decompressor(decompressor.Decompressor):
           BackEndError: if the BZIP2 compressed stream cannot be decompressed.
         """
         try:
-            uncompressed_data = self._bz2_decompressor.decompress(compressed_data)
+            uncompressed_data_parts = [
+                self._bz2_decompressor.decompress(compressed_data)
+            ]
+
+            # bz2 can retain uncompressed data when all the compressed data was
+            # consumed, which is only returned by a subsequent call.
+            while not self._bz2_decompressor.eof:
+                uncompressed_data_part = self._bz2_decompressor.decompress(b"")
+                if not uncompressed_data_part:
+                    break
+
+                uncompressed_data_parts.append(uncompressed_data_part)
+
+            uncompressed_data = b"".join(uncompressed_data_parts)
             remaining_compressed_data = getattr(
                 self._bz2_decompressor, "unused_data", b""
             )
