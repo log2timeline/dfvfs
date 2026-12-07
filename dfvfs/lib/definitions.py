@@ -27,7 +27,9 @@ ENCRYPTION_MODE_OFB = "ofb"
 # The extent types.
 EXTENT_TYPE_COMPRESSED = "compressed"
 EXTENT_TYPE_DATA = "data"
+EXTENT_TYPE_DIRECTORY_ENTRIES = "directory_entries"
 EXTENT_TYPE_SPARSE = "sparse"
+EXTENT_TYPE_SYMBOLIC_LINK = "symbolic_link"
 
 # The type indicator definitions.
 TYPE_INDICATOR_APFS = "APFS"

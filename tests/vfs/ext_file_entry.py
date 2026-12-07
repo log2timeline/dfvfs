@@ -183,6 +183,25 @@ class EXTFileEntryTestWithEXT2(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
 
         extents = file_entry.GetExtents()
+        self.assertEqual(len(extents), 1)
+
+        self.assertEqual(
+            extents[0].extent_type, definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+        )
+        self.assertEqual(extents[0].offset, 166912)
+        self.assertEqual(extents[0].size, 1024)
+
+        # The symbolic link target is stored inline and has no extents.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_EXT,
+            inode=self._INODE_A_LINK,
+            location="/a_link",
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+
+        extents = file_entry.GetExtents()
         self.assertEqual(len(extents), 0)
 
     def testGetFileEntryByPathSpec(self):
@@ -507,6 +526,25 @@ class EXTFileEntryTestWithEXT4(shared_test_lib.BaseTestCase):
             definitions.TYPE_INDICATOR_EXT,
             inode=self._INODE_A_DIRECTORY,
             location="/a_directory",
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+
+        extents = file_entry.GetExtents()
+        self.assertEqual(len(extents), 1)
+
+        self.assertEqual(
+            extents[0].extent_type, definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+        )
+        self.assertEqual(extents[0].offset, 1361920)
+        self.assertEqual(extents[0].size, 1024)
+
+        # The symbolic link target is stored inline and has no extents.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_EXT,
+            inode=self._INODE_A_LINK,
+            location="/a_link",
             parent=self._raw_path_spec,
         )
         file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
