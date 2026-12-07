@@ -3,7 +3,10 @@
 
 import unittest
 
+import pyfwnt
 import pytsk3
+
+from dfdatetime import interface as dfdatetime_interface
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
@@ -132,6 +135,9 @@ class TSKNTFSAttributeTestCase(shared_test_lib.BaseTestCase):
 
     # pylint: disable=protected-access
 
+    # Path segments of the test file.
+    _TEST_FILE = ["ntfs.raw"]
+
     # MFT entry and location (without leading path segment separator) of
     # the test file entries.
     _TEST_FILE_ENTRIES = [
@@ -147,7 +153,7 @@ class TSKNTFSAttributeTestCase(shared_test_lib.BaseTestCase):
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
-        test_path = self._GetTestFilePath(["ntfs.raw"])
+        test_path = self._GetTestFilePath(self._TEST_FILE)
         self._SkipIfPathNotExists(test_path)
 
         test_os_path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -176,6 +182,59 @@ class TSKNTFSAttributeTestCase(shared_test_lib.BaseTestCase):
     def tearDown(self):
         """Cleans up the needed objects used throughout the test."""
         self._resolver_context.Empty()
+
+    def _GetAccessControlListValues(self, access_control_list):
+        """Retrieves comparable values of an access control list.
+
+        Args:
+          access_control_list (pyfwnt.access_control_list): access control list.
+
+        Returns:
+          list[tuple[int, int, int, str]]: type, flags, access mask and security
+              identifier of the access control entries or None if not set.
+        """
+        if access_control_list is None:
+            return None
+
+        access_control_entries = []
+        for entry_index in range(access_control_list.number_of_entries):
+            access_control_entry = access_control_list.get_entry(entry_index)
+            security_identifier = access_control_entry.security_identifier
+            if security_identifier is not None:
+                security_identifier = security_identifier.string
+
+            access_control_entries.append(
+                (
+                    access_control_entry.type,
+                    access_control_entry.flags,
+                    access_control_entry.access_mask,
+                    security_identifier,
+                )
+            )
+
+        return access_control_entries
+
+    def _GetComparableValue(self, value):
+        """Retrieves a comparable value of an attribute property.
+
+        Args:
+          value (object): value of the attribute property.
+
+        Returns:
+          object: comparable value.
+        """
+        if isinstance(value, dfdatetime_interface.DateTimeValues):
+            return value.timestamp
+
+        if isinstance(value, pyfwnt.security_descriptor):
+            return (
+                value.owner.string,
+                value.group.string,
+                self._GetAccessControlListValues(value.discretionary_acl),
+                self._GetAccessControlListValues(value.system_acl),
+            )
+
+        return value
 
     def _GetAttributes(self, mft_entry, path_segments, type_indicator):
         """Retrieves the TSK and NTFS back-end attributes of a file entry.
@@ -237,12 +296,12 @@ class TSKNTFSAttributeTestCase(shared_test_lib.BaseTestCase):
                 tsk_attributes, ntfs_attributes
             ):
                 for property_name in property_names:
-                    tsk_value = getattr(tsk_attribute_object, property_name)
-                    ntfs_value = getattr(ntfs_attribute_object, property_name)
-                    if property_name.endswith("_time"):
-                        tsk_value = tsk_value.timestamp
-                        ntfs_value = ntfs_value.timestamp
-
+                    tsk_value = self._GetComparableValue(
+                        getattr(tsk_attribute_object, property_name)
+                    )
+                    ntfs_value = self._GetComparableValue(
+                        getattr(ntfs_attribute_object, property_name)
+                    )
                     self.assertEqual(
                         tsk_value,
                         ntfs_value,
@@ -288,6 +347,115 @@ class TSKFileNameNTFSAttributeTest(TSKNTFSAttributeTestCase):
         """Tests that the attributes match the NTFS back-end."""
         self._TestAttributesMatchNTFSBackEnd(
             definitions.ATTRIBUTE_TYPE_NTFS_FILE_NAME, self._PROPERTY_NAMES
+        )
+
+
+class TSKObjectIdentifierNTFSAttributeTest(TSKNTFSAttributeTestCase):
+    """Tests the TSK NTFS $OBJECT_ID attribute."""
+
+    _TEST_FILE = ["ntfs_object_id.raw"]
+
+    _TEST_FILE_ENTRIES = [(65, ["a_directory", "a_file"])]
+
+    _PROPERTY_NAMES = ["droid_file_identifier"]
+
+    def testAttributeValues(self):
+        """Tests the attribute values."""
+        tsk_attributes, _ = self._GetAttributes(
+            65, ["a_directory", "a_file"], definitions.ATTRIBUTE_TYPE_NTFS_OBJECT_ID
+        )
+        self.assertEqual(len(tsk_attributes), 1)
+
+        test_attribute = tsk_attributes[0]
+        self.assertIsInstance(
+            test_attribute, tsk_attribute.TSKObjectIdentifierNTFSAttribute
+        )
+        self.assertEqual(
+            test_attribute.attribute_type, pytsk3.TSK_FS_ATTR_TYPE_NTFS_OBJID
+        )
+        self.assertEqual(
+            test_attribute.droid_file_identifier,
+            "7ad0b1a5-1d38-4bf3-9c8e-5f3a2b6c1e01",
+        )
+
+        tsk_attributes, _ = self._GetAttributes(
+            66, ["passwords.txt"], definitions.ATTRIBUTE_TYPE_NTFS_OBJECT_ID
+        )
+        self.assertEqual(len(tsk_attributes), 0)
+
+    def testAttributesMatchNTFSBackEnd(self):
+        """Tests that the attributes match the NTFS back-end."""
+        self._TestAttributesMatchNTFSBackEnd(
+            definitions.ATTRIBUTE_TYPE_NTFS_OBJECT_ID, self._PROPERTY_NAMES
+        )
+
+
+class TSKSecurityDescriptorNTFSAttributeTest(TSKNTFSAttributeTestCase):
+    """Tests the TSK NTFS $SECURITY_DESCRIPTOR attribute."""
+
+    # $MFT and $Secure do not have a $SECURITY_DESCRIPTOR attribute.
+    _TEST_FILE_ENTRIES = [
+        (5, []),
+        (64, ["a_directory"]),
+        (65, ["a_directory", "a_file"]),
+        (66, ["passwords.txt"]),
+        (67, ["a_directory", "another_file"]),
+    ]
+
+    _PROPERTY_NAMES = ["security_descriptor"]
+
+    def testAttributeValues(self):
+        """Tests the attribute values."""
+        tsk_attributes, _ = self._GetAttributes(
+            65,
+            ["a_directory", "a_file"],
+            definitions.ATTRIBUTE_TYPE_NTFS_SECURITY_DESCRIPTOR,
+        )
+        self.assertEqual(len(tsk_attributes), 1)
+
+        test_attribute = tsk_attributes[0]
+        self.assertIsInstance(
+            test_attribute, tsk_attribute.TSKSecurityDescriptorNTFSAttribute
+        )
+        self.assertEqual(
+            test_attribute.attribute_type, pytsk3.TSK_FS_ATTR_TYPE_NTFS_SEC
+        )
+
+        security_descriptor = test_attribute.security_descriptor
+        self.assertIsNotNone(security_descriptor)
+
+        security_identifier = security_descriptor.owner
+        self.assertIsNotNone(security_identifier)
+        self.assertEqual(security_identifier.string, "S-1-5-32-544")
+
+        security_identifier = security_descriptor.group
+        self.assertIsNotNone(security_identifier)
+        self.assertEqual(security_identifier.string, "S-1-5-32-544")
+
+        access_control_list = security_descriptor.system_acl
+        self.assertIsNone(access_control_list)
+
+        access_control_list = security_descriptor.discretionary_acl
+        self.assertIsNotNone(access_control_list)
+        self.assertEqual(access_control_list.number_of_entries, 1)
+
+        access_control_entry = access_control_list.get_entry(0)
+        self.assertIsNotNone(access_control_entry)
+
+        self.assertEqual(access_control_entry.type, 0)
+        self.assertEqual(access_control_entry.flags, 3)
+        self.assertEqual(access_control_entry.access_mask, 0x1F01FF)
+
+        # $MFT does not have a $SECURITY_DESCRIPTOR attribute.
+        tsk_attributes, _ = self._GetAttributes(
+            0, ["$MFT"], definitions.ATTRIBUTE_TYPE_NTFS_SECURITY_DESCRIPTOR
+        )
+        self.assertEqual(len(tsk_attributes), 0)
+
+    def testAttributesMatchNTFSBackEnd(self):
+        """Tests that the attributes match the NTFS back-end."""
+        self._TestAttributesMatchNTFSBackEnd(
+            definitions.ATTRIBUTE_TYPE_NTFS_SECURITY_DESCRIPTOR, self._PROPERTY_NAMES
         )
 
 
