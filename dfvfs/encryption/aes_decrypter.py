@@ -20,6 +20,8 @@ class AESDecrypter(decrypter.Decrypter):
         [definitions.ENCRYPTION_MODE_CBC, definitions.ENCRYPTION_MODE_ECB]
     )
 
+    _KEY_SIZES = frozenset([16, 24, 32])
+
     def __init__(
         self, cipher_mode=None, initialization_vector=None, key=None, **kwargs
     ):
@@ -32,10 +34,14 @@ class AESDecrypter(decrypter.Decrypter):
           kwargs (dict): keyword arguments depending on the decrypter.
 
         Raises:
-          ValueError: when key is not set or the cipher mode is not supported.
+          ValueError: when key is not set or supported, or the cipher mode is
+              not supported.
         """
         if not key:
             raise ValueError("Missing key.")
+
+        if len(key) not in self._KEY_SIZES:
+            raise ValueError("Unsupported key size.")
 
         if cipher_mode not in self._ENCRYPTION_MODES:
             raise ValueError(f"Unsupported cipher mode: {cipher_mode!s}")

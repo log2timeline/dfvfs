@@ -21,6 +21,13 @@ class TSKTime(dfdatetime_interface.DateTimeValues):
     _100_NANOSECONDS_PER_SECOND = 10000000
     _NANOSECONDS_PER_SECOND = 1000000000
 
+    # Sleuthkit 4.2.0 switched from 100 nanoseconds granularity to
+    # 1 nanosecond granularity.
+    if pytsk3.TSK_VERSION_NUM >= 0x040200FF:
+        _DEFAULT_PRECISION = dfdatetime_definitions.PRECISION_1_NANOSECOND
+    else:
+        _DEFAULT_PRECISION = dfdatetime_definitions.PRECISION_100_NANOSECONDS
+
     def __init__(
         self,
         fraction_of_second=None,
@@ -41,17 +48,11 @@ class TSKTime(dfdatetime_interface.DateTimeValues):
               from UTC or None if not set.
           timestamp (Optional[int]): POSIX timestamp.
         """
-        # Sleuthkit 4.2.0 switched from 100 nanoseconds granularity to
-        # 1 nanosecond granularity.
-        if pytsk3.TSK_VERSION_NUM >= 0x040200FF:
-            granularity = dfdatetime_definitions.PRECISION_1_NANOSECOND
-        else:
-            granularity = dfdatetime_definitions.PRECISION_100_NANOSECONDS
-
         super().__init__(
-            precision=precision or granularity, time_zone_offset=time_zone_offset
+            precision=precision or self._DEFAULT_PRECISION,
+            time_zone_offset=time_zone_offset,
         )
-        self._granularity = granularity
+        self._granularity = self._DEFAULT_PRECISION
         self._timestamp = timestamp
         self.fraction_of_second = fraction_of_second
 
