@@ -156,6 +156,14 @@ dfvfs.lib.tsk\_time module
    :show-inheritance:
    :undoc-members:
 
+dfvfs.lib.vmdk\_helper module
+-----------------------------
+
+.. automodule:: dfvfs.lib.vmdk_helper
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 dfvfs.lib.vshadow\_helper module
 --------------------------------
 
