@@ -126,6 +126,8 @@ class GzipMember(data_format.DataFormat):
     _FLAG_FNAME = 0x08
     _FLAG_FCOMMENT = 0x10
 
+    _FLAGS_RESERVED = 0xE0
+
     # The maximum size of the uncompressed data cache.
     _UNCOMPRESSED_DATA_CACHE_SIZE = 2 * 1024 * 1024
 
@@ -328,6 +330,11 @@ class GzipMember(data_format.DataFormat):
                     f"Unsupported compression method: "
                     f"{member_header.compression_method:d}."
                 )
+            )
+
+        if member_header.flags & self._FLAGS_RESERVED:
+            raise errors.FileFormatError(
+                f"Unsupported flags: 0x{member_header.flags:02x}."
             )
 
         self.modification_time = member_header.modification_time
