@@ -16,6 +16,7 @@ class KeramicsPathSpecTest(test_lib.PathSpecTestCase):
         path_spec = keramics_path_spec.KeramicsPathSpec(location="/test", parent=None)
 
         self.assertIsNotNone(path_spec)
+        self.assertTrue(path_spec.IsFileSystem())
 
         with self.assertRaises(ValueError):
             keramics_path_spec.KeramicsPathSpec(parent=None)
@@ -28,6 +29,7 @@ class KeramicsPathSpecTest(test_lib.PathSpecTestCase):
         path_spec = keramics_path_spec.KeramicsPathSpec(location="/test", parent=None)
 
         self.assertIsNotNone(path_spec)
+        self.assertTrue(path_spec.IsFileSystem())
 
         expected_comparable = "\n".join(["type: KERAMICS, location: /test", ""])
 
