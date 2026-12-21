@@ -15,7 +15,6 @@
 /build/
 /dist/
 /MANIFEST
-/MANIFEST.test_data
 /dfvfs.egg-info
 
 # Code review files
