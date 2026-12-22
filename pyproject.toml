@@ -46,10 +46,16 @@ dependencies = [
     "libvsgpt-python >= 20211115",
     "libvshadow-python >= 20160109",
     "libvslvm-python >= 20160109",
-    "pykeramics >= 0.0.1",
     "pytsk3 >= 20260715",
+]
+
+[project.optional-dependencies]
+all = [
+    "pykeramics >= 0.0.1",
     "xattr >= 0.7.2 ; platform_system != \"Windows\"",
 ]
+keramics = ["pykeramics >= 0.0.1"]
+xattr = ["xattr >= 0.7.2 ; platform_system != \"Windows\""]
 
 [project.urls]
 Documentation = "https://dfvfs.readthedocs.io/en/latest"
