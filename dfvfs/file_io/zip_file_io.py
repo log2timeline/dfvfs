@@ -1,7 +1,8 @@
 """The ZIP extracted file-like object implementation."""
 
-import io
+import lzma
 import os
+import struct
 import zipfile
 import zlib
 
@@ -12,16 +13,30 @@ from dfvfs.resolver import resolver
 class ZipFile(file_io.FileIO):
     """File input/output (IO) object using zipfile."""
 
-    # The size of the uncompressed data buffer.
-    _UNCOMPRESSED_DATA_BUFFER_SIZE = 64 * 1024
+    # Maximum LZMA dictionary size allowed for ZIP_LZMA entries (256 MiB).
+    _MAXIMUM_LZMA_DICTIONARY_SIZE = 256 * 1024 * 1024
+
+    # Maximum uncompressed size allowed for compressed ZIP entries (1 GiB).
+    _MAXIMUM_UNCOMPRESSED_SIZE = 1024 * 1024 * 1024
 
     # Exceptions raised by zipfile when decompressing corrupted data.
-    _READ_EXCEPTIONS = (EOFError, zipfile.BadZipFile, zlib.error)
+    _READ_EXCEPTIONS = (
+        EOFError,
+        ValueError,
+        lzma.LZMAError,
+        zipfile.BadZipFile,
+        zlib.error,
+    )
 
     # Exceptions raised by zipfile when opening an entry, where RuntimeError
     # is raised for an encrypted entry and NotImplementedError for an
     # unsupported compression method.
-    _OPEN_EXCEPTIONS = (NotImplementedError, RuntimeError, zipfile.BadZipFile)
+    _OPEN_EXCEPTIONS = (
+        NotImplementedError,
+        RuntimeError,
+        ValueError,
+        zipfile.BadZipFile,
+    )
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
@@ -31,56 +46,12 @@ class ZipFile(file_io.FileIO):
           path_spec (PathSpec): a path specification.
         """
         super().__init__(resolver_context, path_spec)
-        self._compressed_data = b""
         self._current_offset = 0
         self._file_system = None
-        self._is_seekable = False
-        self._realign_offset = True
-        self._uncompressed_data = b""
-        self._uncompressed_data_offset = 0
-        self._uncompressed_data_size = 0
         self._uncompressed_stream_size = None
         self._zip_ext_file = None
         self._zip_file = None
         self._zip_info = None
-
-    def _AlignUncompressedDataOffset(self, uncompressed_data_offset):
-        """Aligns the compressed file with the uncompressed data offset.
-
-        Args:
-          uncompressed_data_offset (int): uncompressed data offset.
-
-        Raises:
-          OSError: if the ZIP file could not be opened.
-        """
-        if self._zip_ext_file:
-            self._zip_ext_file.close()
-            self._zip_ext_file = None
-
-        try:
-            # The open can fail if the file path in the local file header
-            # does not use the same path segment separator as the corresponding
-            # entry in the central directory, if the entry is encrypted or if
-            # the compression method is not supported.
-            self._zip_ext_file = self._zip_file.open(self._zip_info, "r")
-        except self._OPEN_EXCEPTIONS as exception:
-            raise OSError(f"Unable to open ZIP file with error: {exception!s}")
-
-        self._uncompressed_data = b""
-        self._uncompressed_data_size = 0
-        self._uncompressed_data_offset = 0
-
-        while uncompressed_data_offset > 0:
-            self._uncompressed_data = self._zip_ext_file.read(
-                self._UNCOMPRESSED_DATA_BUFFER_SIZE
-            )
-            self._uncompressed_data_size = len(self._uncompressed_data)
-
-            if uncompressed_data_offset < self._uncompressed_data_size:
-                self._uncompressed_data_offset = uncompressed_data_offset
-                break
-
-            uncompressed_data_offset -= self._uncompressed_data_size
 
     def _Close(self):
         """Closes the file-like object."""
@@ -90,7 +61,6 @@ class ZipFile(file_io.FileIO):
 
         self._zip_file = None
         self._zip_info = None
-
         self._file_system = None
 
     def _Open(self):
@@ -114,6 +84,36 @@ class ZipFile(file_io.FileIO):
         zip_file = file_system.GetZipFile()
         zip_info = file_entry.GetZipInfo()
 
+        if (
+            zip_info.compress_type != zipfile.ZIP_STORED
+            and zip_info.file_size > self._MAXIMUM_UNCOMPRESSED_SIZE
+        ):
+            raise OSError(
+                f"Compressed ZIP entry size exceeds maximum: "
+                f"{self._MAXIMUM_UNCOMPRESSED_SIZE:d}."
+            )
+
+        if zip_info.compress_type == zipfile.ZIP_LZMA and zip_file.fp is not None:
+            zip_file.fp.seek(zip_info.header_offset + 26, os.SEEK_SET)
+            local_header_lengths = zip_file.fp.read(4)
+            if len(local_header_lengths) == 4:
+                name_length, extra_length = struct.unpack("<HH", local_header_lengths)
+                zip_file.fp.seek(
+                    zip_info.header_offset + 30 + name_length + extra_length,
+                    os.SEEK_SET,
+                )
+                lzma_header = zip_file.fp.read(9)
+                if len(lzma_header) == 9:
+                    _, properties_size = struct.unpack("<HH", lzma_header[:4])
+                    if properties_size != 5:
+                        raise OSError("Invalid ZIP LZMA properties size.")
+                    dictionary_size = struct.unpack("<I", lzma_header[5:9])[0]
+                    if dictionary_size > self._MAXIMUM_LZMA_DICTIONARY_SIZE:
+                        raise OSError(
+                            f"ZIP LZMA dictionary size exceeds maximum: "
+                            f"{self._MAXIMUM_LZMA_DICTIONARY_SIZE:d}."
+                        )
+
         try:
             # The open can fail if the file path in the local file header
             # does not use the same path segment separator as the corresponding
@@ -129,80 +129,7 @@ class ZipFile(file_io.FileIO):
         self._zip_ext_file = zip_ext_file
 
         self._uncompressed_stream_size = self._zip_info.file_size
-
-        try:
-            # ZipExtFile in Python 3.6 does not support seek().
-            self._zip_ext_file.seek(0, os.SEEK_SET)
-            self._is_seekable = True
-        except io.UnsupportedOperation:
-            self._is_seekable = False
-
-    def _ReadNonSeekableZipExtFile(self, size):
-        """Reads a byte string from a non-seekable file-like object.
-
-        The function will read a byte string of the specified size or
-        all of the remaining data if no size was specified.
-
-        Args:
-          size (int): number of bytes to read, where None is all
-              remaining data.
-
-        Returns:
-          bytes: data read.
-
-        Raises:
-          OSError: if the read failed.
-        """
-        if self._current_offset > self._uncompressed_stream_size:
-            return b""
-
-        if size is None or self._current_offset + size > self._uncompressed_stream_size:
-            size = self._uncompressed_stream_size - self._current_offset
-
-        if self._realign_offset:
-            self._AlignUncompressedDataOffset(self._current_offset)
-            self._realign_offset = False
-
-        uncompressed_data = b""
-
-        # Read in full blocks of uncompressed data.
-        while self._uncompressed_data_offset + size > self._uncompressed_data_size:
-            uncompressed_data = b"".join(
-                [
-                    uncompressed_data,
-                    self._uncompressed_data[self._uncompressed_data_offset :],
-                ]
-            )
-            remaining_uncompressed_data_size = (
-                self._uncompressed_data_size - self._uncompressed_data_offset
-            )
-            self._current_offset += remaining_uncompressed_data_size
-            size -= remaining_uncompressed_data_size
-
-            self._uncompressed_data = self._zip_ext_file.read(
-                self._UNCOMPRESSED_DATA_BUFFER_SIZE
-            )
-            self._uncompressed_data_size = len(self._uncompressed_data)
-            self._uncompressed_data_offset = 0
-
-        # Read in partial block of uncompressed data.
-        if (
-            size > 0
-            and self._uncompressed_data_offset + size <= self._uncompressed_data_size
-        ):
-            slice_start_offset = self._uncompressed_data_offset
-            slice_end_offset = slice_start_offset + size
-
-            uncompressed_data = b"".join(
-                [
-                    uncompressed_data,
-                    self._uncompressed_data[slice_start_offset:slice_end_offset],
-                ]
-            )
-            self._uncompressed_data_offset += size
-            self._current_offset += size
-
-        return uncompressed_data
+        self._zip_ext_file.seek(0, os.SEEK_SET)
 
     # Note: that the following functions do not follow the style guide
     # because they are part of the file-like object interface.
@@ -227,13 +154,16 @@ class ZipFile(file_io.FileIO):
         if not self._is_open:
             raise OSError("Not opened.")
 
-        try:
-            if self._is_seekable:
-                uncompressed_data = self._zip_ext_file.read(size)
+        if size == 0 or self._current_offset >= self._uncompressed_stream_size:
+            return b""
 
-                self._current_offset += len(uncompressed_data)
-            else:
-                uncompressed_data = self._ReadNonSeekableZipExtFile(size)
+        remaining_size = self._uncompressed_stream_size - self._current_offset
+        if size is None or size < 0 or size > remaining_size:
+            size = remaining_size
+
+        try:
+            uncompressed_data = self._zip_ext_file.read(size)
+            self._current_offset += len(uncompressed_data)
         except self._READ_EXCEPTIONS as exception:
             raise OSError(f"Unable to read ZIP file with error: {exception!s}")
 
@@ -244,8 +174,8 @@ class ZipFile(file_io.FileIO):
 
         Args:
           offset (int): offset to seek to.
-          whence (Optional(int)): value that indicates whether offset is an absolute
-              or relative position within the file.
+          whence (Optional[int]): value that indicates whether offset is an
+              absolute or relative position within the file.
 
         Raises:
           OSError: if the seek failed.
@@ -263,14 +193,11 @@ class ZipFile(file_io.FileIO):
         if offset < 0:
             raise OSError("Invalid offset value less than zero.")
 
-        if self._is_seekable:
+        if offset < self._uncompressed_stream_size:
             try:
                 self._zip_ext_file.seek(offset, os.SEEK_SET)
             except self._READ_EXCEPTIONS as exception:
                 raise OSError(f"Unable to seek ZIP file with error: {exception!s}")
-
-        elif offset != self._current_offset:
-            self._realign_offset = True
 
         # ZipExtFile tell() is not POSIX compliant hence the current offset
         # is tracked separately.

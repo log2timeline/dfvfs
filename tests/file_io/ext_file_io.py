@@ -2,6 +2,7 @@
 """Tests for the Extended File System (EXT) file-like object."""
 
 import os
+import types
 import unittest
 
 from dfvfs.file_io import ext_file_io
@@ -9,6 +10,7 @@ from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
 
 from tests import test_lib as shared_test_lib
 
@@ -135,6 +137,50 @@ class EXTFileTest(shared_test_lib.BaseTestCase):
         self.assertEqual(read_buffer, expected_buffer)
 
         # TODO: add boundary scenarios.
+
+    def testClosedAndOpenErrors(self):
+        """Tests EXTFile error handling and closed-state operations."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_EXT,
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        closed_file = ext_file_io.EXTFile(self._resolver_context, path_spec)
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        path_spec.data_stream = "ads"
+        with self.assertRaises(errors.NotSupported):
+            ext_file_io.EXTFile(self._resolver_context, path_spec).Open()
+
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_EXT,
+            location="/missing.txt",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(OSError):
+            ext_file_io.EXTFile(self._resolver_context, missing_path_spec).Open()
+
+        original_open_file_system = resolver.Resolver.OpenFileSystem
+        resolver.Resolver.OpenFileSystem = classmethod(
+            lambda _cls, _path_spec, resolver_context=None: types.SimpleNamespace(
+                GetFileEntryByPathSpec=lambda _path_spec: types.SimpleNamespace(
+                    GetEXTFileEntry=lambda: None
+                )
+            )
+        )
+        try:
+            del path_spec.data_stream
+            with self.assertRaises(OSError):
+                ext_file_io.EXTFile(self._resolver_context, path_spec).Open()
+        finally:
+            resolver.Resolver.OpenFileSystem = original_open_file_system
 
 
 if __name__ == "__main__":

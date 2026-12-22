@@ -73,10 +73,10 @@ class FakeFile(file_io.FileIO):
                 f"zero."
             )
 
-        if self._file_data is None or self._current_offset >= self._size:
+        if self._current_offset >= self._size:
             return b""
 
-        if size is None:
+        if size is None or size < 0:
             size = self._size
         if self._current_offset + size > self._size:
             size = self._size - self._current_offset
