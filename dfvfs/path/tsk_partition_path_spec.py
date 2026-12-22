@@ -48,6 +48,17 @@ class TSKPartitionPathSpec(path_spec.PathSpec):
         self.sector_size = sector_size
         self.start_offset = start_offset
 
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (
+            self.type_indicator,
+            (self.location, self.part_index, self.sector_size, self.start_offset),
+        )
+
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""

@@ -67,6 +67,14 @@ class SQLiteBlobPathSpecTest(test_lib.PathSpecTestCase):
             sqlite_blob_path_spec.SQLiteBlobPathSpec(
                 table_name="test_table",
                 column_name="test_column",
+                row_condition=(),
+                parent=self._path_spec,
+            )
+
+        with self.assertRaises(ValueError):
+            sqlite_blob_path_spec.SQLiteBlobPathSpec(
+                table_name="test_table",
+                column_name="test_column",
                 row_index=0,
                 parent=self._path_spec,
                 bogus="BOGUS",
@@ -96,6 +104,24 @@ class SQLiteBlobPathSpecTest(test_lib.PathSpecTestCase):
 
         self.assertEqual(path_spec.comparable, expected_comparable)
 
+        # Typed row_condition values do not collide in equality or hash.
+        int_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
+            table_name="test_table",
+            column_name="test_column",
+            row_condition=("identifier", "==", 1),
+            parent=self._path_spec,
+        )
+        str_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
+            table_name="test_table",
+            column_name="test_column",
+            row_condition=("identifier", "==", "1"),
+            parent=self._path_spec,
+        )
+        self.assertNotEqual(int_spec, str_spec)
+        self.assertNotEqual(
+            int_spec.GetComparableTuple(), str_spec.GetComparableTuple()
+        )
+
         path_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
             table_name="test_table",
             column_name="test_column",
@@ -117,6 +143,24 @@ class SQLiteBlobPathSpecTest(test_lib.PathSpecTestCase):
         )
 
         self.assertEqual(path_spec.comparable, expected_comparable)
+
+        # Typed row_condition values do not collide in equality or hash.
+        int_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
+            table_name="test_table",
+            column_name="test_column",
+            row_condition=("identifier", "==", 1),
+            parent=self._path_spec,
+        )
+        str_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
+            table_name="test_table",
+            column_name="test_column",
+            row_condition=("identifier", "==", "1"),
+            parent=self._path_spec,
+        )
+        self.assertNotEqual(int_spec, str_spec)
+        self.assertNotEqual(
+            int_spec.GetComparableTuple(), str_spec.GetComparableTuple()
+        )
 
 
 if __name__ == "__main__":

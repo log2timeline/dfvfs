@@ -17,8 +17,16 @@ class MountPathSpecTest(test_lib.PathSpecTestCase):
 
         self.assertIsNotNone(path_spec)
 
+        path_spec_none_parent = mount_path_spec.MountPathSpec(
+            identifier="C", parent=None
+        )
+        self.assertIsNotNone(path_spec_none_parent)
+
         with self.assertRaises(ValueError):
             mount_path_spec.MountPathSpec()
+
+        with self.assertRaises(ValueError):
+            mount_path_spec.MountPathSpec(identifier="C", parent=path_spec)
 
     def testComparable(self):
         """Tests the path specification comparable property."""
