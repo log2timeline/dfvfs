@@ -1,8 +1,8 @@
 """The path specification key chain.
 
-The key chain is used to manage credentials for path specifications. E.g. BitLocker
-Drive Encryption (BDE) encrypted volumes can require a credential (e.g. password) to
-access the unencrypted data (unlock).
+The key chain is used to manage credentials for path specifications. For example,
+BitLocker Drive Encryption (BDE) encrypted volumes can require a credential (such as a
+password) to access the unencrypted data (unlock).
 """
 
 from dfvfs.credentials import manager
@@ -16,6 +16,22 @@ class KeyChain:
         super().__init__()
         self._credentials_per_path_spec = {}
 
+    def DeleteCredential(self, path_spec, identifier):
+        """Deletes a specific credential from the key chain.
+
+        Args:
+          path_spec (PathSpec): path specification.
+          identifier (str): credential identifier.
+        """
+        key = path_spec.GetComparableTuple()
+        credentials = self._credentials_per_path_spec.get(key)
+        if not credentials:
+            return
+
+        credentials.pop(identifier, None)
+        if not credentials:
+            self._credentials_per_path_spec.pop(key, None)
+
     def Empty(self):
         """Empties the key chain."""
         self._credentials_per_path_spec = {}
@@ -27,6 +43,9 @@ class KeyChain:
           path_spec (PathSpec): path specification to extract credentials from.
         """
         credentials = manager.CredentialsManager.GetCredentials(path_spec)
+        if not credentials:
+            return
+
         for identifier in credentials.CREDENTIALS:
             value = getattr(path_spec, identifier, None)
             if value is None:
@@ -45,7 +64,8 @@ class KeyChain:
           object: credential or None if the credential for the path specification
               is not set.
         """
-        credentials = self._credentials_per_path_spec.get(path_spec.comparable, {})
+        key = path_spec.GetComparableTuple()
+        credentials = self._credentials_per_path_spec.get(key, {})
         return credentials.get(identifier)
 
     def GetCredentials(self, path_spec):
@@ -57,7 +77,8 @@ class KeyChain:
         Returns:
           dict[str,object]: credentials for the path specification.
         """
-        return self._credentials_per_path_spec.get(path_spec.comparable, {})
+        key = path_spec.GetComparableTuple()
+        return dict(self._credentials_per_path_spec.get(key, {}))
 
     def SetCredential(self, path_spec, identifier, data):
         """Sets a specific credential for the path specification.
@@ -73,14 +94,17 @@ class KeyChain:
         """
         supported_credentials = manager.CredentialsManager.GetCredentials(path_spec)
 
-        if identifier not in supported_credentials.CREDENTIALS:
+        if not supported_credentials or identifier not in (
+            supported_credentials.CREDENTIALS
+        ):
             raise KeyError(
                 (
-                    f"Unsuppored credential: {identifier:s} for path specification "
+                    f"Unsupported credential: {identifier:s} for path specification "
                     f"type: {path_spec.type_indicator:s}"
                 )
             )
 
-        credentials = self._credentials_per_path_spec.get(path_spec.comparable, {})
+        key = path_spec.GetComparableTuple()
+        credentials = self._credentials_per_path_spec.get(key, {})
         credentials[identifier] = data
-        self._credentials_per_path_spec[path_spec.comparable] = credentials
+        self._credentials_per_path_spec[key] = credentials
