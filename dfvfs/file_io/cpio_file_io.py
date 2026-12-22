@@ -21,7 +21,6 @@ class CPIOFile(file_io.FileIO):
         self._cpio_archive_file_entry = None
         self._current_offset = 0
         self._file_system = None
-        self._size = 0
 
     def _Close(self):
         """Closes the file-like object."""
@@ -44,6 +43,9 @@ class CPIOFile(file_io.FileIO):
         file_entry = file_system.GetFileEntryByPathSpec(self._path_spec)
         if not file_entry:
             raise OSError("Unable to retrieve file entry.")
+
+        if not file_entry.IsFile():
+            raise OSError("Not a regular file.")
 
         self._file_system = file_system
         self._cpio_archive_file = self._file_system.GetCPIOArchiveFile()
@@ -74,13 +76,14 @@ class CPIOFile(file_io.FileIO):
         if not self._is_open:
             raise OSError("Not opened.")
 
-        if self._current_offset >= self._cpio_archive_file_entry.data_size:
+        if size == 0 or self._current_offset >= self._cpio_archive_file_entry.data_size:
             return b""
 
         file_offset = self._cpio_archive_file_entry.data_offset + self._current_offset
 
         read_size = self._cpio_archive_file_entry.data_size - self._current_offset
-        read_size = min(read_size, size)
+        if size is not None and size >= 0:
+            read_size = min(read_size, size)
 
         data = self._cpio_archive_file.ReadDataAtOffset(file_offset, read_size)
 
