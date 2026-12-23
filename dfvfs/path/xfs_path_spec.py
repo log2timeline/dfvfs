@@ -28,12 +28,20 @@ class XFSPathSpec(path_spec.PathSpec):
         Raises:
           ValueError: when parent or both inode and location are not set.
         """
-        if (not inode and not location) or not parent:
+        if (inode is None and not location) or not parent:
             raise ValueError("Missing inode and location, or parent value.")
 
         super().__init__(parent=parent, **kwargs)
         self.inode = inode
         self.location = location
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (self.type_indicator, (self.inode, self.location))
 
     @property
     def comparable(self):
