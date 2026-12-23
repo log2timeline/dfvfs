@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the attribute implementation using pytsk3."""
 
+import os
+import types
 import unittest
 
 import pyfwnt
@@ -128,6 +130,16 @@ class TSKExtendedAttributeTest(shared_test_lib.BaseTestCase):
             file_entry._tsk_file, pytsk_attribute
         )
         self.assertIsNotNone(test_attribute)
+
+        # Exercise real pytsk3 extended attribute IO including EOF and size=0.
+        data = test_attribute.read()
+        self.assertEqual(len(data), test_attribute.get_size())
+        self.assertEqual(test_attribute.read(), b"")
+        self.assertEqual(test_attribute.read(0), b"")
+        test_attribute.seek(0, os.SEEK_END)
+        self.assertEqual(test_attribute.read(), b"")
+        test_attribute.seek(0, os.SEEK_SET)
+        self.assertEqual(test_attribute.read(-1), data)
 
 
 class TSKNTFSAttributeTestCase(shared_test_lib.BaseTestCase):
@@ -462,6 +474,8 @@ class TSKSecurityDescriptorNTFSAttributeTest(TSKNTFSAttributeTestCase):
 class TSKStandardInformationNTFSAttributeTest(TSKNTFSAttributeTestCase):
     """Tests the TSK NTFS $STANDARD_INFORMATION attribute."""
 
+    # pylint: disable=protected-access
+
     _PROPERTY_NAMES = [
         "access_time",
         "creation_time",
@@ -516,6 +530,111 @@ class TSKStandardInformationNTFSAttributeTest(TSKNTFSAttributeTestCase):
         self._TestAttributesMatchNTFSBackEnd(
             definitions.ATTRIBUTE_TYPE_NTFS_STANDARD_INFORMATION, self._PROPERTY_NAMES
         )
+
+    def testTSKAttributeAndExtendedAttributeEdgeCases(self):
+        """Tests TSKExtendedAttribute IO, non-UTF8 names, and TSKNTFSAttribute
+        errors."""
+        # Missing tsk_file or tsk_attribute raises BackEndError.
+        dummy_attribute = types.SimpleNamespace(
+            info=types.SimpleNamespace(type=1, id=0, size=10, name=b"user.test")
+        )
+        with self.assertRaises(errors.BackEndError):
+            tsk_attribute.TSKAttribute(None, dummy_attribute)
+        with self.assertRaises(errors.BackEndError):
+            tsk_attribute.TSKAttribute(object(), None)
+
+        # TSKExtendedAttribute read, seek, get_offset, tell, get_size, seekable, name.
+        data = b"0123456789"
+
+        def _ReadRandom(offset, size, _attribute_type, _attribute_identifier):
+            """Returns a slice of test data."""
+            return data[offset : offset + size]
+
+        fake_file = types.SimpleNamespace(read_random=_ReadRandom)
+        extended_attribute = tsk_attribute.TSKExtendedAttribute(
+            fake_file, dummy_attribute
+        )
+        self.assertEqual(extended_attribute.name, "user.test")
+        self.assertEqual(extended_attribute.get_size(), 10)
+        self.assertEqual(extended_attribute.get_offset(), 0)
+        self.assertEqual(extended_attribute.tell(), 0)
+        self.assertTrue(extended_attribute.seekable())
+        self.assertEqual(extended_attribute.read(4), b"0123")
+        extended_attribute.seek(2, os.SEEK_CUR)
+        self.assertEqual(extended_attribute.read(2), b"67")
+        extended_attribute.seek(-3, os.SEEK_END)
+        self.assertEqual(extended_attribute.read(), b"789")
+        extended_attribute.seek(0, os.SEEK_SET)
+        self.assertEqual(extended_attribute.read(), data)
+
+        with self.assertRaises(OSError):
+            extended_attribute.seek(0, 99)
+        with self.assertRaises(OSError):
+            extended_attribute.seek(-1, os.SEEK_SET)
+
+        # Non-UTF8 name raises BackEndError; None name returns None.
+        test_attribute = types.SimpleNamespace(
+            info=types.SimpleNamespace(type=1, id=0, size=1, name=b"\xff\xfe")
+        )
+        with self.assertRaises(errors.BackEndError):
+            _ = tsk_attribute.TSKExtendedAttribute(fake_file, test_attribute).name
+
+        none_name_attribute = types.SimpleNamespace(
+            info=types.SimpleNamespace(type=1, id=0, size=1, name=None)
+        )
+        self.assertIsNone(
+            tsk_attribute.TSKExtendedAttribute(fake_file, none_name_attribute).name
+        )
+
+        # TSKNTFSAttribute base _GetDataTypeMap raises NotImplementedError;
+        # read_random OSError and short/corrupt data raise BackEndError.
+        with self.assertRaises(NotImplementedError):
+            tsk_attribute.TSKNTFSAttribute(fake_file, dummy_attribute)
+
+        def _FailReadRandom(*_args):
+            """Raises OSError."""
+            raise OSError("read error")
+
+        fail_file = types.SimpleNamespace(read_random=_FailReadRandom)
+        with self.assertRaises(errors.BackEndError):
+            tsk_attribute.TSKFileNameNTFSAttribute(fail_file, dummy_attribute)
+
+        short_file = types.SimpleNamespace(read_random=lambda *_args: b"\x00\x01")
+        with self.assertRaises(errors.BackEndError):
+            tsk_attribute.TSKFileNameNTFSAttribute(short_file, dummy_attribute)
+
+        # Unknown attribute size (None) returns b"" on read and OSError on SEEK_END.
+        unknown_size_attr = types.SimpleNamespace(
+            info=types.SimpleNamespace(type=1, id=0, size=None, name=b"user.none")
+        )
+        unknown_ext = tsk_attribute.TSKExtendedAttribute(fake_file, unknown_size_attr)
+        self.assertEqual(unknown_ext.read(), b"")
+        with self.assertRaises(OSError):
+            unknown_ext.seek(0, os.SEEK_END)
+
+        # Empty security descriptor attribute returns None instead of crashing.
+        empty_sec_file = types.SimpleNamespace(read_random=lambda *_args: b"")
+        empty_sec_attr = types.SimpleNamespace(
+            info=types.SimpleNamespace(type=0x50, id=0, size=0, name=None)
+        )
+        sec_descriptor_attr = tsk_attribute.TSKSecurityDescriptorNTFSAttribute(
+            empty_sec_file, empty_sec_attr
+        )
+        self.assertIsNone(sec_descriptor_attr.security_descriptor)
+
+        # Oversized NTFS attribute is rejected before allocating memory.
+        oversized_attr = types.SimpleNamespace(
+            info=types.SimpleNamespace(
+                type=0x50,
+                id=0,
+                size=tsk_attribute.TSKNTFSAttribute._MAXIMUM_ATTRIBUTE_SIZE + 1,
+                name=None,
+            )
+        )
+        with self.assertRaises(errors.BackEndError):
+            tsk_attribute.TSKSecurityDescriptorNTFSAttribute(
+                empty_sec_file, oversized_attr
+            )
 
 
 if __name__ == "__main__":

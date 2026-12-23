@@ -35,6 +35,9 @@ class GzipFileEntry(root_only_file_entry.RootOnlyFileEntry):
         if not gzip_file:
             raise errors.BackEndError("Missing gzip file.")
 
+        modification_times = list(gzip_file.modification_times)
+        uncompressed_data_size = gzip_file.uncompressed_data_size
+
         super().__init__(
             resolver_context,
             file_system,
@@ -43,18 +46,19 @@ class GzipFileEntry(root_only_file_entry.RootOnlyFileEntry):
             is_virtual=is_virtual,
         )
         self._gzip_file = gzip_file
+        self._modification_times = modification_times
+        self._size = uncompressed_data_size
         self.entry_type = definitions.FILE_ENTRY_TYPE_FILE
 
     @property
     def modification_time(self):
         """dfdatetime.DateTimeValues: modification time or None if not available."""
-        timestamps = self._gzip_file.modification_times
-        if not timestamps:
+        if not self._modification_times or not self._modification_times[0]:
             return None
 
-        return dfdatetime_posix_time.PosixTime(timestamp=timestamps[0])
+        return dfdatetime_posix_time.PosixTime(timestamp=self._modification_times[0])
 
     @property
     def size(self):
         """int: size of the file entry in bytes or None if not available."""
-        return self._gzip_file.uncompressed_data_size
+        return self._size

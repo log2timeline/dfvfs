@@ -2,12 +2,20 @@
 """Tests for the operating system file entry implementation."""
 
 import os
+import stat
 import tempfile
+import types
 import unittest
 
+import pysmdev
+
+from dfdatetime import posix_time as dfdatetime_posix_time
+
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.vfs import os_attribute
 from dfvfs.vfs import os_file_entry
 from dfvfs.vfs import os_file_system
 
@@ -143,6 +151,34 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "testdir_os")
 
+        # Non-normalized "." and ".." locations normalize before BasenamePath.
+        dot_path = os.path.join(self._os_path_spec.location, ".")
+        dot_entry = self._file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location=dot_path
+            )
+        )
+        self.assertIsNotNone(dot_entry)
+        self.assertEqual(dot_entry.name, "testdir_os")
+
+        dotdot_path = os.path.join(self._os_path_spec.location, "subdir1", "..")
+        dotdot_entry = self._file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location=dotdot_path
+            )
+        )
+        self.assertIsNotNone(dotdot_entry)
+        self.assertEqual(dotdot_entry.name, "testdir_os")
+
+        if os.path.sep == "/":
+            root_dot_entry = self._file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_OS, location="/."
+                )
+            )
+            self.assertIsNotNone(root_dot_entry)
+            self.assertEqual(root_dot_entry.name, "")
+
     def testSize(self):
         """Test the size property."""
         file_entry = os_file_entry.OSFileEntry(
@@ -198,6 +234,81 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
             self.assertIsNotNone(linked_file_entry)
             self.assertEqual(linked_file_entry.path_spec.location, target_path)
+
+            # Symlink traversing <dir_symlink>/.. resolves intermediate
+            # directory symlinks instead of collapsing lexically.
+            safe_dir = os.path.join(temp_path, "safe")
+            safe_inner = os.path.join(safe_dir, "inner")
+            os.makedirs(safe_inner)
+            safe_target = os.path.join(safe_dir, "target")
+            with open(safe_target, "wb") as file_object:
+                file_object.write(b"safe")
+
+            sub_dir = os.path.join(temp_path, "sub")
+            os.mkdir(sub_dir)
+            os.symlink(safe_inner, os.path.join(sub_dir, "deep"))
+            dotdot_link = os.path.join(sub_dir, "dotdot_link")
+            os.symlink("deep/../target", dotdot_link)
+            parent_dotdot_link = os.path.join(sub_dir, "parent_dotdot_link")
+            os.symlink("deep/..", parent_dotdot_link)
+
+            dotdot_entry = self._file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_OS, location=dotdot_link
+                )
+            )
+            self.assertEqual(dotdot_entry._GetLink(), safe_target)
+            dotdot_linked = dotdot_entry.GetLinkedFileEntry()
+            self.assertIsNotNone(dotdot_linked)
+            self.assertEqual(dotdot_linked.path_spec.location, safe_target)
+
+            parent_dotdot_entry = self._file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_OS, location=parent_dotdot_link
+                )
+            )
+            self.assertEqual(parent_dotdot_entry._GetLink(), safe_dir)
+
+            # Mounted symlink traversing <outside_dir_symlink>/.. cannot hide a
+            # mount escape behind lexical '..' collapse.
+            mount_root = os.path.join(temp_path, "mount_root")
+            outside_dir = os.path.join(temp_path, "outside")
+            outside_inner = os.path.join(outside_dir, "inner")
+            os.makedirs(os.path.join(mount_root, "sub"))
+            os.makedirs(outside_inner)
+            with open(os.path.join(outside_dir, "secret.txt"), "wb") as file_object:
+                file_object.write(b"secret")
+            os.symlink(outside_inner, os.path.join(mount_root, "sub", "escape"))
+            os.symlink(
+                "escape/../secret.txt",
+                os.path.join(mount_root, "sub", "escape_link"),
+            )
+
+            mount_target_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location=mount_root
+            )
+            self._resolver_context.RegisterMountPoint("SYM_MNT", mount_target_spec)
+            try:
+                mount_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_MOUNT, identifier="SYM_MNT"
+                )
+                mounted_sub_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_OS,
+                    location="/sub",
+                    parent=mount_spec,
+                )
+                mounted_sub_entry = self._file_system.GetFileEntryByPathSpec(
+                    mounted_sub_spec
+                )
+                self.assertIsNotNone(mounted_sub_entry)
+                mounted_link_entry = mounted_sub_entry.GetSubFileEntryByName(
+                    "escape_link"
+                )
+                self.assertIsNotNone(mounted_link_entry)
+                with self.assertRaises(errors.AccessError):
+                    mounted_link_entry.GetLinkedFileEntry()
+            finally:
+                self._resolver_context.DeregisterMountPoint("SYM_MNT")
 
     def testGetParentFileEntry(self):
         """Tests the GetParentFileEntry function."""
@@ -335,6 +446,231 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
         data_stream = file_entry.GetDataStream("bogus")
         self.assertIsNone(data_stream)
+
+    def testEntryTypesAndEdgeCases(self):
+        """Tests special entry types, timestamps, attributes, and edge cases."""
+        # Non-existent path triggers OSError from os.lstat -> _stat_info is None.
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/nonexistent_dfvfs_test_path"
+        )
+        missing_entry = os_file_entry.OSFileEntry(
+            self._resolver_context, self._file_system, missing_path_spec
+        )
+        self.assertIsNone(missing_entry.access_time)
+        self.assertIsNone(missing_entry.change_time)
+        self.assertIsNone(missing_entry.creation_time)
+        self.assertIsNone(missing_entry.modification_time)
+        self.assertIsNone(missing_entry.size)
+        self.assertIsNone(missing_entry._GetDirectory())
+
+        # Path spec with no location (also verifies xattr guard when location=None).
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/"
+        )
+        test_path_spec.location = None
+        test_file_entry = os_file_entry.OSFileEntry(
+            self._resolver_context, self._file_system, test_path_spec
+        )
+        self.assertEqual(list(test_file_entry.attributes), [])
+        self.assertEqual(test_file_entry._GetLink(), "")
+        self.assertIsNone(test_file_entry.GetLinkedFileEntry())
+        self.assertIsNone(test_file_entry.GetParentFileEntry())
+
+        # _GetLink catches OSError from os.readlink and returns "".
+        dangling_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/nonexistent_symlink_target"
+        )
+        dangling_entry = os_file_entry.OSFileEntry(
+            self._resolver_context, self._file_system, dangling_spec
+        )
+        dangling_entry.entry_type = definitions.FILE_ENTRY_TYPE_LINK
+        self.assertEqual(dangling_entry._GetLink(), "")
+
+        # Root and root-child parent file entry resolution.
+        root_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/"
+        )
+        root_entry = os_file_entry.OSFileEntry(
+            self._resolver_context, self._file_system, root_path_spec
+        )
+        self.assertIsNone(root_entry.GetParentFileEntry())
+
+        child_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/tmp"
+        )
+        child_entry = os_file_entry.OSFileEntry(
+            self._resolver_context, self._file_system, child_path_spec
+        )
+        parent_entry = child_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent_entry)
+        self.assertEqual(parent_entry.path_spec.location, root_path_spec.location)
+
+        # Special POSIX file types via synthetic os.lstat.
+        original_os_is_windows = os_file_entry.OSFileEntry._OS_IS_WINDOWS
+        os_file_entry.OSFileEntry._OS_IS_WINDOWS = False
+        try:
+            for mode, expected_type in (
+                (stat.S_IFCHR | 0o600, definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE),
+                (stat.S_IFBLK | 0o600, definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE),
+                (stat.S_IFIFO | 0o600, definitions.FILE_ENTRY_TYPE_PIPE),
+                (stat.S_IFSOCK | 0o600, definitions.FILE_ENTRY_TYPE_SOCKET),
+            ):
+                fake_stat = types.SimpleNamespace(
+                    st_mode=mode,
+                    st_atime=100,
+                    st_ctime=200,
+                    st_mtime=300,
+                    st_birthtime=50,
+                    st_size=0,
+                    st_gid=0,
+                    st_uid=0,
+                    st_ino=1,
+                    st_nlink=1,
+                )
+                original_lstat = os.lstat
+                original_islink = os.path.islink
+                os.lstat = lambda _path, stat_result=fake_stat: stat_result
+                os.path.islink = lambda _path: False
+                try:
+                    entry = os_file_entry.OSFileEntry(
+                        self._resolver_context, self._file_system, child_path_spec
+                    )
+                finally:
+                    os.lstat = original_lstat
+                    os.path.islink = original_islink
+                self.assertEqual(entry.entry_type, expected_type)
+                # Fallback timestamp branches without st_*_ns and with st_birthtime.
+                self.assertIsNotNone(entry.access_time)
+                self.assertIsNotNone(entry.change_time)
+                self.assertIsNotNone(entry.creation_time)
+                self.assertIsNotNone(entry.modification_time)
+        finally:
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_os_is_windows
+
+        # Windows device & timestamp branches.
+        def _RaiseNotADevice(_location):
+            """Raises OSError to simulate a non-device path."""
+            raise OSError("not a device")
+
+        original_os_is_windows = os_file_entry.OSFileEntry._OS_IS_WINDOWS
+        original_python_3_11 = os_file_entry.OSFileEntry._PY_3_11_AND_EARLIER
+        # pylint: disable=no-member
+        original_check_device = pysmdev.check_device
+        try:
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = True
+            pysmdev.check_device = lambda _location: True
+            windows_device = os_file_entry.OSFileEntry(
+                self._resolver_context, self._file_system, child_path_spec
+            )
+            self.assertEqual(
+                windows_device.entry_type, definitions.FILE_ENTRY_TYPE_DEVICE
+            )
+            self.assertIsNone(windows_device.size)
+
+            os_file_entry.OSFileEntry._PY_3_11_AND_EARLIER = True
+            pysmdev.check_device = _RaiseNotADevice
+            windows_entry = os_file_entry.OSFileEntry(
+                self._resolver_context, self._file_system, self._os_path_spec
+            )
+            self.assertIsNone(windows_entry.change_time)
+            self.assertIsNotNone(windows_entry.creation_time)
+            windows_entry._stat_info = types.SimpleNamespace(st_ctime=100)
+            self.assertIsNotNone(windows_entry.creation_time)
+
+            # Python 3.12+ / macOS / BSD creation_time preserves sub-second
+            # precision via st_birthtime_ns or float st_birthtime, handles
+            # pre-1970 fractional timestamps, and returns None for non-finite.
+            os_file_entry.OSFileEntry._PY_3_11_AND_EARLIER = False
+            windows_entry._stat_info = types.SimpleNamespace(
+                st_birthtime_ns=1700000000123456789, st_birthtime=1700000000.1234567
+            )
+            ns_creation = windows_entry.creation_time
+            self.assertIsInstance(
+                ns_creation, dfdatetime_posix_time.PosixTimeInNanoseconds
+            )
+            self.assertEqual(ns_creation.timestamp, 1700000000123456789)
+
+            windows_entry._stat_info = types.SimpleNamespace(st_birthtime=-0.5)
+            pre1970_creation = windows_entry.creation_time
+            self.assertIsInstance(
+                pre1970_creation, dfdatetime_posix_time.PosixTimeInNanoseconds
+            )
+            self.assertEqual(pre1970_creation.timestamp, -500000000)
+
+            windows_entry._stat_info = types.SimpleNamespace(st_birthtime=1700000000.0)
+            whole_creation = windows_entry.creation_time
+            self.assertIsInstance(whole_creation, dfdatetime_posix_time.PosixTime)
+            self.assertEqual(whole_creation.timestamp, 1700000000)
+
+            windows_entry._stat_info = types.SimpleNamespace(st_birthtime=float("nan"))
+            self.assertIsNone(windows_entry.creation_time)
+        finally:
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_os_is_windows
+            os_file_entry.OSFileEntry._PY_3_11_AND_EARLIER = original_python_3_11
+            pysmdev.check_device = original_check_device
+
+        # _GetAttributes with xattr bytes/str names, trailing-slash stripping,
+        # and OSError handling.
+        xattr_locations = []
+
+        def _ListExtendedAttributes(location, symlink=False):
+            """Records location and returns test xattr names."""
+            self.assertTrue(symlink)
+            xattr_locations.append(location)
+            return [b"user.a", "user.fail"]
+
+        def _GetExtendedAttribute(location, name, symlink=False):
+            """Returns a test xattr value or raises OSError."""
+            self.assertTrue(symlink)
+            xattr_locations.append(location)
+            if name == "user.a":
+                return b"val"
+            raise OSError("denied")
+
+        def _RaiseUnsupported(_location, symlink=False):
+            """Raises OSError to simulate unsupported xattr."""
+            self.assertTrue(symlink)
+            raise OSError("unsupported")
+
+        fake_xattr = types.SimpleNamespace(
+            listxattr=_ListExtendedAttributes,
+            getxattr=_GetExtendedAttribute,
+        )
+        fake_xattr_error = types.SimpleNamespace(listxattr=_RaiseUnsupported)
+
+        original_entry_xattr = os_file_entry.xattr
+        original_attribute_xattr = os_attribute.xattr
+        try:
+            os_file_entry.xattr = fake_xattr
+            os_attribute.xattr = fake_xattr
+            trailing_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS,
+                location=f"{self._os_path_spec.location:s}{os.path.sep:s}",
+            )
+            attribute_entry = os_file_entry.OSFileEntry(
+                self._resolver_context, self._file_system, trailing_spec
+            )
+            attributes = attribute_entry._GetAttributes()
+            self.assertEqual(len(attributes), 1)
+            self.assertEqual(attributes[0].name, "user.a")
+            # Trailing separator must be stripped before calling xattr.
+            self.assertEqual(
+                xattr_locations,
+                [
+                    self._os_path_spec.location,
+                    self._os_path_spec.location,
+                    self._os_path_spec.location,
+                ],
+            )
+
+            os_file_entry.xattr = fake_xattr_error
+            attribute_entry = os_file_entry.OSFileEntry(
+                self._resolver_context, self._file_system, self._os_path_spec
+            )
+            self.assertEqual(attribute_entry._GetAttributes(), [])
+        finally:
+            os_file_entry.xattr = original_entry_xattr
+            os_attribute.xattr = original_attribute_xattr
 
 
 if __name__ == "__main__":

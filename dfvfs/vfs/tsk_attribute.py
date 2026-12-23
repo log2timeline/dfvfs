@@ -96,8 +96,11 @@ class TSKExtendedAttribute(TSKAttribute):
         Raises:
           OSError: if the read failed.
         """
-        if size is None:
-            size = self._size
+        if self._size is None or self._current_offset >= self._size or size == 0:
+            return b""
+
+        if size is None or size < 0 or self._current_offset + size > self._size:
+            size = self._size - self._current_offset
 
         data = self._tsk_file.read_random(
             self._current_offset, size, self._attribute_type, self._identifier
@@ -119,7 +122,9 @@ class TSKExtendedAttribute(TSKAttribute):
         if whence == os.SEEK_CUR:
             offset += self._current_offset
         elif whence == os.SEEK_END:
-            offset = self._size - offset
+            if self._size is None:
+                raise OSError("Unknown attribute size.")
+            offset += self._size
         elif whence != os.SEEK_SET:
             raise OSError("Invalid whence")
 
@@ -187,6 +192,8 @@ class TSKNTFSAttribute(TSKAttribute):
         super().__init__(tsk_file, tsk_attribute)
         self._values = self._ReadValues()
 
+    _MAXIMUM_ATTRIBUTE_SIZE = 1024 * 1024
+
     def _GetDataTypeMap(self, data_size):
         """Retrieves the data type map of the attribute data.
 
@@ -211,6 +218,10 @@ class TSKNTFSAttribute(TSKAttribute):
         """
         identifier = getattr(self._tsk_attribute.info, "id", None)
         size = getattr(self._tsk_attribute.info, "size", None) or 0
+        if size < 0 or size > self._MAXIMUM_ATTRIBUTE_SIZE:
+            raise errors.BackEndError(
+                f"Attribute data size: {size:d} exceeds maximum allowed size."
+            )
 
         try:
             data = self._tsk_file.read_random(0, size, self._attribute_type, identifier)
@@ -340,7 +351,10 @@ class TSKSecurityDescriptorNTFSAttribute(TSKNTFSAttribute):
 
     @property
     def security_descriptor(self):
-        """pyfwnt.security_descriptor: security descriptor."""
+        """pyfwnt.security_descriptor: security descriptor or None if empty."""
+        if not self._values:
+            return None
+
         fwnt_security_descriptor = pyfwnt.security_descriptor()
         fwnt_security_descriptor.copy_from_byte_stream(self._values)
         return fwnt_security_descriptor

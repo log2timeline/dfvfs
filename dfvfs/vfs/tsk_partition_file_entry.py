@@ -84,9 +84,12 @@ class TSKPartitionFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
+            for path_spec, tsk_vs_part in self._directory.GetEntriesWithTSKVsPart():
                 yield TSKPartitionFileEntry(
-                    self._resolver_context, self._file_system, path_spec
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    tsk_vs_part=tsk_vs_part,
                 )
 
     @property
@@ -112,7 +115,9 @@ class TSKPartitionFileEntry(file_entry.FileEntry):
         if number_of_sectors is None:
             return None
 
-        bytes_per_sector = tsk_partition.TSKVolumeGetBytesPerSector(self._tsk_volume)
+        bytes_per_sector = getattr(
+            self.path_spec, "sector_size", None
+        ) or tsk_partition.TSKVolumeGetBytesPerSector(self._tsk_volume)
 
         return number_of_sectors * bytes_per_sector
 

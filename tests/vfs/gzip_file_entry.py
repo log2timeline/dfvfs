@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using gzip."""
 
+import gzip
 import unittest
 
+from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dfvfs.resolver import context
 from dfvfs.vfs import gzip_file_entry
 from dfvfs.vfs import gzip_file_system
@@ -53,6 +56,27 @@ class GZIPFileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
         self.assertIsNotNone(file_entry.modification_time)
+
+        # RFC 1952: MTIME == 0 means no timestamp is available (None).
+        zero_context = context.Context()
+        parent_spec = fake_path_spec.FakePathSpec(location="/zero_mtime.gz")
+        parent_file = fake_file_io.FakeFile(
+            zero_context, parent_spec, gzip.compress(b"hello", mtime=0)
+        )
+        parent_file.Open()
+        zero_context.CacheFileObject(parent_spec, parent_file)
+        zero_gzip_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_GZIP, parent=parent_spec
+        )
+        zero_fs = gzip_file_system.GzipFileSystem(zero_context, zero_gzip_spec)
+        zero_fs.Open()
+        try:
+            self.assertFalse(zero_fs.FileEntryExistsByPathSpec(parent_spec))
+            self.assertTrue(zero_fs.FileEntryExistsByPathSpec(zero_gzip_spec))
+            zero_entry = zero_fs.GetFileEntryByPathSpec(zero_gzip_spec)
+            self.assertIsNone(zero_entry.modification_time)
+        finally:
+            zero_context.Empty()
 
     def testSize(self):
         """Test the size property."""

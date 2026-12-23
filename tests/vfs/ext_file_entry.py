@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using pyfsext."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import ext_attribute
@@ -233,6 +235,18 @@ class EXTFileEntryTestWithEXT2(shared_test_lib.BaseTestCase):
 
         self.assertEqual(linked_file_entry.name, "another_file")
 
+        # Inode-only path specification with a relative link target cannot be
+        # resolved without a location and returns None.
+        inode_only_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_EXT,
+            inode=self._INODE_A_LINK,
+            parent=self._raw_path_spec,
+        )
+        inode_only_entry = self._file_system.GetFileEntryByPathSpec(inode_only_spec)
+        self.assertIsNotNone(inode_only_entry)
+        setattr(inode_only_entry, "_link", "relative_target")
+        self.assertIsNone(inode_only_entry.GetLinkedFileEntry())
+
     def testGetParentFileEntry(self):
         """Tests the GetParentFileEntry function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -345,6 +359,10 @@ class EXTFileEntryTestWithEXT2(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
 
         self.assertEqual(file_entry.number_of_sub_file_entries, 2)
+        for sub_file_entry in file_entry.sub_file_entries:
+            self.assertIsNone(sub_file_entry.path_spec.location)
+            sub_file_object = sub_file_entry.GetFileObject()
+            self.assertIsNotNone(sub_file_object)
 
     def testDataStreams(self):
         """Tests the data streams functionality."""
@@ -400,6 +418,8 @@ class EXTFileEntryTestWithEXT2(shared_test_lib.BaseTestCase):
 
 class EXTFileEntryTestWithEXT4(shared_test_lib.BaseTestCase):
     """Tests the EXT file entry on an ext4 image."""
+
+    # pylint: disable=protected-access
 
     _INODE_A_DIRECTORY = 12
     _INODE_A_FILE = 13
@@ -582,6 +602,18 @@ class EXTFileEntryTestWithEXT4(shared_test_lib.BaseTestCase):
 
         self.assertEqual(linked_file_entry.name, "another_file")
 
+        # Inode-only path specification with a relative link target cannot be
+        # resolved without a location and returns None.
+        inode_only_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_EXT,
+            inode=self._INODE_A_LINK,
+            parent=self._raw_path_spec,
+        )
+        inode_only_entry = self._file_system.GetFileEntryByPathSpec(inode_only_spec)
+        self.assertIsNotNone(inode_only_entry)
+        setattr(inode_only_entry, "_link", "relative_target")
+        self.assertIsNone(inode_only_entry.GetLinkedFileEntry())
+
     def testGetParentFileEntry(self):
         """Tests the GetParentFileEntry function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -694,6 +726,10 @@ class EXTFileEntryTestWithEXT4(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
 
         self.assertEqual(file_entry.number_of_sub_file_entries, 2)
+        for sub_file_entry in file_entry.sub_file_entries:
+            self.assertIsNone(sub_file_entry.path_spec.location)
+            sub_file_object = sub_file_entry.GetFileObject()
+            self.assertIsNotNone(sub_file_object)
 
     def testDataStreams(self):
         """Tests the data streams functionality."""
@@ -745,6 +781,66 @@ class EXTFileEntryTestWithEXT4(shared_test_lib.BaseTestCase):
         data_stream_name = ""
         data_stream = file_entry.GetDataStream(data_stream_name)
         self.assertIsNotNone(data_stream)
+
+    def testEdgeCasesAndSyntheticBranches(self):
+        """Tests EXTFileEntry error paths, deletion_time, sparse extents, and links."""
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_EXT,
+            location="/missing.txt",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            ext_file_entry.EXTFileEntry(
+                self._resolver_context, self._file_system, missing_path_spec
+            )
+
+        extents_data = [(0, 4096, 0x1)]
+        fake_ext = types.SimpleNamespace(
+            name="f",
+            file_mode=0x81A4,
+            symbolic_link_target=None,
+            get_creation_time_as_integer=lambda: 1000,
+            get_deletion_time_as_integer=lambda: 123456,
+            number_of_extents=1,
+            get_extent=extents_data.__getitem__,
+        )
+        valid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_EXT,
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        entry = ext_file_entry.EXTFileEntry(
+            self._resolver_context,
+            self._file_system,
+            valid_path_spec,
+            fsext_file_entry=fake_ext,
+        )
+        self.assertIsNone(entry._GetDirectory())
+        self.assertIsNotNone(entry.deletion_time)
+        self.assertIsNone(entry.GetLinkedFileEntry())
+        self.assertEqual(
+            entry.GetExtents()[0].extent_type, definitions.EXTENT_TYPE_SPARSE
+        )
+
+        # Non-file/dir/link entry type returns [] from GetExtents.
+        pipe_ext = types.SimpleNamespace(
+            name="p",
+            file_mode=0x11A4,
+            get_creation_time_as_integer=lambda: None,
+        )
+        pipe_entry = ext_file_entry.EXTFileEntry(
+            self._resolver_context,
+            self._file_system,
+            valid_path_spec,
+            fsext_file_entry=pipe_ext,
+        )
+        self.assertEqual(pipe_entry.GetExtents(), [])
+
+        # GetParentFileEntry on direct child of root returns root.
+        real_entry = self._file_system.GetFileEntryByPathSpec(valid_path_spec)
+        parent_entry = real_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent_entry)
+        self.assertTrue(parent_entry.IsRoot())
 
 
 if __name__ == "__main__":
