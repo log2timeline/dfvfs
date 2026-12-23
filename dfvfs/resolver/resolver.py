@@ -1,6 +1,7 @@
 """The path specification resolver."""
 
 import os
+import platform
 
 from dfvfs.credentials import keychain
 from dfvfs.lib import definitions
@@ -13,10 +14,72 @@ from dfvfs.resolver import context
 class Resolver:
     """Path specification resolver."""
 
+    _OS_IS_WINDOWS = platform.system() == "Windows"
     _resolver_context = context.Context()
     _resolver_helpers_manager = None
 
     key_chain = keychain.KeyChain()
+
+    @classmethod
+    def _StripWindowsExtendedPrefix(cls, path):
+        """Strips the Windows extended-length prefix from drive and UNC paths.
+
+        Args:
+          path (str): filesystem path.
+
+        Returns:
+          str: filesystem path without a leading '\\\\?\\' drive or UNC prefix.
+        """
+        if path.startswith("\\\\?\\UNC\\"):
+            return f"\\\\{path[8:]:s}"
+        if path.startswith("\\\\?\\") and len(path) >= 6 and path[5] == ":":
+            return path[4:]
+        return path
+
+    @classmethod
+    def _ResolveRealPath(cls, path):
+        """Resolves a path, following symlinks before applying '..' segments.
+
+        On Windows, os.path.realpath() calls normpath() first, which lexically
+        collapses '<symlink>/..' before resolving '<symlink>', and preserves
+        leading '\\\\?\\' prefixes returned by os.readlink(). Resolving
+        incrementally around '..' segments and stripping extended-length
+        prefixes preserves symlink traversal order and canonical path format.
+
+        Args:
+          path (str): filesystem path.
+
+        Returns:
+          str: resolved filesystem path.
+        """
+        if not cls._OS_IS_WINDOWS:
+            return os.path.realpath(path)
+
+        normalized_path = path
+        if os.path.altsep:
+            normalized_path = normalized_path.replace(os.path.altsep, os.path.sep)
+        normalized_path = cls._StripWindowsExtendedPrefix(normalized_path)
+
+        drive, tail = os.path.splitdrive(normalized_path)
+        if tail.startswith(os.path.sep):
+            current_path = (
+                f"{drive:s}{os.path.sep:s}" if drive else os.path.realpath(os.path.sep)
+            )
+            tail = tail.lstrip(os.path.sep)
+        elif drive:
+            current_path = os.path.realpath(f"{drive:s}.")
+        else:
+            current_path = os.path.realpath(".")
+
+        for component in tail.split(os.path.sep):
+            if not component or component == ".":
+                continue
+            if component == "..":
+                current_path = os.path.dirname(os.path.realpath(current_path))
+            else:
+                current_path = os.path.join(current_path, component)
+
+        return cls._StripWindowsExtendedPrefix(os.path.realpath(current_path))
 
     @classmethod
     def _GetResolverHelper(cls, type_indicator):
@@ -140,9 +203,9 @@ class Resolver:
             if mount_path and mount_path[-1] == os.path.sep:
                 mount_path = mount_path[:-1]
 
-            resolved_mount_path = os.path.realpath(mount_path_spec.location)
+            resolved_mount_path = cls._ResolveRealPath(mount_path_spec.location)
             joined_location = "".join([mount_path, location])
-            resolved_location = os.path.realpath(joined_location)
+            resolved_location = cls._ResolveRealPath(joined_location)
 
             try:
                 common_path = os.path.commonpath(
@@ -156,35 +219,30 @@ class Resolver:
                     f"Location: {path_spec_object.location:s} outside mount point."
                 )
 
-            stripped_location = location.rstrip(os.path.sep)
-            stripped_joined_location = joined_location.rstrip(os.path.sep)
-            if (
-                stripped_location
-                and stripped_joined_location
-                and os.path.islink(stripped_joined_location)
-            ):
+            separators = os.path.sep + (os.path.altsep or "")
+            stripped_location = location.rstrip(separators)
+            stripped_joined_location = joined_location.rstrip(separators)
+            target_location = resolved_location
+            if stripped_location and stripped_joined_location:
                 joined_parent, link_name = os.path.split(stripped_joined_location)
-                if not link_name or link_name in (".", ".."):
-                    raise errors.AccessError(
-                        f"Location: {path_spec_object.location:s} outside mount point."
-                    )
+                if link_name and link_name not in (".", ".."):
+                    resolved_parent = cls._ResolveRealPath(joined_parent or os.path.sep)
+                    candidate_link = os.path.join(resolved_parent, link_name)
+                    if os.path.islink(candidate_link):
+                        try:
+                            parent_common_path = os.path.commonpath(
+                                [resolved_mount_path, resolved_parent]
+                            )
+                        except ValueError:
+                            parent_common_path = ""
 
-                resolved_parent = os.path.realpath(joined_parent or os.path.sep)
-                try:
-                    parent_common_path = os.path.commonpath(
-                        [resolved_mount_path, resolved_parent]
-                    )
-                except ValueError:
-                    parent_common_path = ""
+                        if parent_common_path != resolved_mount_path:
+                            raise errors.AccessError(
+                                f"Location: {path_spec_object.location:s} outside "
+                                f"mount point."
+                            )
 
-                if parent_common_path != resolved_mount_path:
-                    raise errors.AccessError(
-                        f"Location: {path_spec_object.location:s} outside mount point."
-                    )
-
-                target_location = os.path.join(resolved_parent, link_name)
-            else:
-                target_location = resolved_location
+                        target_location = candidate_link
 
             return os_path_spec.OSPathSpec(location=target_location)
 

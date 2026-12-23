@@ -1,15 +1,17 @@
-"""The SQlite blob file-like object."""
+"""The SQLite blob file-like object."""
 
 import os
 
 from dfvfs.file_io import file_io
 from dfvfs.lib import errors
-from dfvfs.lib import sqlite_database
 from dfvfs.resolver import resolver
 
 
 class SQLiteBlobFile(file_io.FileIO):
     """File input/output (IO) object using sqlite."""
+
+    # Maximum BLOB byte size loaded eagerly into memory (256 MiB).
+    _MAXIMUM_BLOB_SIZE = 256 * 1024 * 1024
 
     _OPERATORS = frozenset(["==", "=", "IS"])
 
@@ -24,17 +26,18 @@ class SQLiteBlobFile(file_io.FileIO):
         self._blob = None
         self._current_offset = 0
         self._database_object = None
+        self._file_system = None
         self._number_of_rows = None
         self._size = 0
         self._table_name = None
 
     def _Close(self):
         """Closes the file-like object."""
-        if self._database_object:
-            self._database_object.Close()
-
         self._blob = None
         self._current_offset = 0
+        self._database_object = None
+        self._file_system = None
+        self._number_of_rows = None
         self._size = 0
         self._table_name = None
 
@@ -50,12 +53,12 @@ class SQLiteBlobFile(file_io.FileIO):
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
         table_name = getattr(self._path_spec, "table_name", None)
-        if table_name is None:
-            raise errors.PathSpecError("Path specification missing table name.")
+        if not isinstance(table_name, str) or not table_name:
+            raise errors.PathSpecError("Path specification missing valid table name.")
 
         column_name = getattr(self._path_spec, "column_name", None)
-        if column_name is None:
-            raise errors.PathSpecError("Path specification missing column name.")
+        if not isinstance(column_name, str) or not column_name:
+            raise errors.PathSpecError("Path specification missing valid column name.")
 
         row_condition = getattr(self._path_spec, "row_condition", None)
         if row_condition:
@@ -66,8 +69,13 @@ class SQLiteBlobFile(file_io.FileIO):
                 )
 
         row_index = getattr(self._path_spec, "row_index", None)
-        if row_index is not None and not isinstance(row_index, int):
+        if row_index is not None and (
+            isinstance(row_index, bool) or not isinstance(row_index, int)
+        ):
             raise errors.PathSpecError("Unsupported row_index not of integer type.")
+
+        if row_index is not None and row_index < 0:
+            raise errors.PathSpecError("Unsupported negative row_index.")
 
         if not row_condition and row_index is None:
             raise errors.PathSpecError(
@@ -77,11 +85,21 @@ class SQLiteBlobFile(file_io.FileIO):
         if self._database_object:
             raise OSError("Database file already set.")
 
-        file_object = resolver.Resolver.OpenFileObject(
-            self._path_spec.parent, resolver_context=self._resolver_context
+        file_system = resolver.Resolver.OpenFileSystem(
+            self._path_spec, resolver_context=self._resolver_context
         )
-        database_object = sqlite_database.SQLiteDatabaseFile()
-        database_object.Open(file_object)
+        database_object = file_system.GetDatabaseFile()
+
+        blob_size = file_system.GetBlobSizeByPathSpec(
+            self._path_spec,
+            exact_utf16_size=False,
+            maximum_size=self._MAXIMUM_BLOB_SIZE,
+        )
+        if blob_size is not None and blob_size > self._MAXIMUM_BLOB_SIZE:
+            raise OSError(
+                f"SQLite blob size exceeds maximum supported size: "
+                f"{self._MAXIMUM_BLOB_SIZE:d}."
+            )
 
         # Sanity check the table and column names.
         rows = []
@@ -93,31 +111,39 @@ class SQLiteBlobFile(file_io.FileIO):
             error_string = f"Missing column: {column_name:s} in table: {table_name:s}"
 
         elif not row_condition:
+            quoted_column_name = database_object.QuoteIdentifier(column_name)
+            quoted_table_name = database_object.QuoteIdentifier(table_name)
             query = (
-                f"SELECT {column_name:s} FROM {table_name:s} LIMIT 1 "
+                f"SELECT {quoted_column_name:s} FROM {quoted_table_name:s} LIMIT 1 "
                 f"OFFSET {row_index:d}"
             )
             rows = database_object.Query(query)
 
-        elif not database_object.HasColumn(table_name, row_condition[0]):
+        elif not isinstance(row_condition[0], str) or not database_object.HasColumn(
+            table_name, row_condition[0]
+        ):
             condition_column_name = row_condition[0]
             error_string = (
-                f"Missing row condition column: {condition_column_name:s} in table: "
+                f"Missing row condition column: {condition_column_name!s} in table: "
                 f"{table_name:s}"
             )
 
-        elif row_condition[1] not in self._OPERATORS:
+        elif not isinstance(row_condition[1], str) or (
+            row_condition[1] not in self._OPERATORS
+        ):
             condition_operator = row_condition[1]
             error_string = (
-                f"Unsupported row condition operator: {condition_operator:s}."
+                f"Unsupported row condition operator: {condition_operator!s}."
             )
 
         else:
-            condition_column_name = row_condition[0]
+            quoted_column_name = database_object.QuoteIdentifier(column_name)
+            quoted_table_name = database_object.QuoteIdentifier(table_name)
+            quoted_condition_column = database_object.QuoteIdentifier(row_condition[0])
             condition_operator = row_condition[1]
             query = (
-                f"SELECT {column_name:s} FROM {table_name:s} "
-                f"WHERE {condition_column_name:s} {condition_operator:s} ?"
+                f"SELECT {quoted_column_name:s} FROM {quoted_table_name:s} "
+                f"WHERE {quoted_condition_column:s} {condition_operator:s} ? LIMIT 2"
             )
             rows = database_object.Query(query, parameters=(row_condition[2],))
 
@@ -140,12 +166,25 @@ class SQLiteBlobFile(file_io.FileIO):
                 )
 
         if error_string:
-            database_object.Close()
             raise OSError(error_string)
 
-        self._blob = rows[0][0]
+        blob = rows[0][0]
+        if not isinstance(blob, (bytes, bytearray)):
+            raise OSError(
+                f"Unsupported non-binary blob value in table: {table_name:s} "
+                f"and column: {column_name:s}."
+            )
+
+        if len(blob) > self._MAXIMUM_BLOB_SIZE:
+            raise OSError(
+                f"SQLite blob size exceeds maximum supported size: "
+                f"{self._MAXIMUM_BLOB_SIZE:d}."
+            )
+
+        self._blob = bytes(blob)
         self._current_offset = 0
         self._database_object = database_object
+        self._file_system = file_system
         self._size = len(self._blob)
         self._table_name = table_name
 
@@ -199,7 +238,7 @@ class SQLiteBlobFile(file_io.FileIO):
         if size == 0 or self._current_offset >= self._size:
             return b""
 
-        if size is None:
+        if size is None or size < 0:
             size = self._size
         if self._current_offset + size > self._size:
             size = self._size - self._current_offset

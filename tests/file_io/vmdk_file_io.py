@@ -7,8 +7,10 @@ import shutil
 import tempfile
 import unittest
 
+from dfvfs.file_io import vmdk_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
+from dfvfs.lib import vmdk_helper
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver
 
@@ -249,6 +251,42 @@ class VMDKDifferentialFileTest(test_lib.Ext2ImageFileTestCase):
                 self._GetVMDKPathSpec(path), resolver_context=self._resolver_context
             )
             self.assertEqual(file_object.get_size(), 4194304)
+
+    def testOpenClosesHandleOnAccessError(self):
+        """Tests that VMDKFile closes the pyvmdk handle on AccessError."""
+        closed_handles = []
+
+        class _TrackingVMDKHandle:
+            """Fake pyvmdk handle that records close calls."""
+
+            # pylint: disable=invalid-name
+
+            def close(self):
+                """Records close."""
+                closed_handles.append(self)
+
+        def _OpenTrackingHandle(_context, _file_system, _path_spec):
+            """Returns a tracking handle."""
+            return _TrackingVMDKHandle()
+
+        def _FailWithAccessError(_context, _file_system, _path_spec, _vmdk_handle):
+            """Raises AccessError."""
+            raise errors.AccessError("access denied")
+
+        original_open_handle = vmdk_helper.VMDKOpenHandle
+        original_open_parents = vmdk_helper.VMDKOpenParentImages
+        vmdk_helper.VMDKOpenHandle = _OpenTrackingHandle
+        vmdk_helper.VMDKOpenParentImages = _FailWithAccessError
+        try:
+            vmdk_file = vmdk_file_io.VMDKFile(
+                self._resolver_context, self._vmdk_path_spec
+            )
+            with self.assertRaises(errors.AccessError):
+                vmdk_file.Open()
+            self.assertEqual(len(closed_handles), 1)
+        finally:
+            vmdk_helper.VMDKOpenHandle = original_open_handle
+            vmdk_helper.VMDKOpenParentImages = original_open_parents
 
 
 if __name__ == "__main__":

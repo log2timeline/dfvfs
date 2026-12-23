@@ -103,6 +103,68 @@ class HFSFileTest(test_lib.HFSImageFileTestCase):
 
         self._TestReadResourceFork(file_object)
 
+    def testEdgeCasesAndErrors(self):
+        """Tests HFSFile error handling and closed-state operations."""
+        valid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        closed_file = hfs_file_io.HFSFile(self._resolver_context, valid_path_spec)
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            location="/does_not_exist",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(OSError):
+            hfs_file_io.HFSFile(self._resolver_context, missing_path_spec).Open()
+
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            data_stream="unknown",
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(OSError):
+            hfs_file_io.HFSFile(self._resolver_context, test_path_spec).Open()
+
+        # Requesting rsrc on a file without a resource fork raises OSError.
+        missing_rsrc_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            data_stream="rsrc",
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(OSError):
+            hfs_file_io.HFSFile(self._resolver_context, missing_rsrc_path_spec).Open()
+
+        resource_fork_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            data_stream="rsrc",
+            identifier=25,
+            location="/a_directory/a_resourcefork",
+            parent=self._raw_path_spec,
+        )
+        resource_fork_file = hfs_file_io.HFSFile(
+            self._resolver_context, resource_fork_path_spec
+        )
+        resource_fork_file.Open()
+        try:
+            self.assertGreater(resource_fork_file.get_size(), 0)
+            resource_fork_file.seek(2)
+            self.assertEqual(resource_fork_file.get_offset(), 2)
+        finally:
+            resource_fork_file.close()
+
 
 if __name__ == "__main__":
     unittest.main()
