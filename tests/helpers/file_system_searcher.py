@@ -3,11 +3,14 @@
 
 import os
 import re
+import types
 import unittest
 
-from dfvfs.lib import definitions
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.helpers import file_system_searcher
+from dfvfs.lib import definitions
+from dfvfs.lib import errors
+from dfvfs.path import factory as path_spec_factory
 from dfvfs.path import fake_path_spec
 from dfvfs.path import os_path_spec
 from dfvfs.path import raw_path_spec
@@ -18,6 +21,37 @@ from dfvfs.vfs import os_file_system
 from dfvfs.vfs import tsk_file_system
 
 from tests import test_lib as shared_test_lib
+
+
+class CountingString(str):
+    """String that counts lower calls."""
+
+    lower_calls = []
+
+    def lower(self):
+        """Returns the lower case string."""
+        self.lower_calls.append(str(self))
+        return super().lower()
+
+
+class _DeniedEntry:
+    """File entry whose sub_file_entries raises AccessError."""
+
+    name = "denied"
+    path_spec = fake_path_spec.FakePathSpec(location="/denied")
+
+    @property
+    def sub_file_entries(self):
+        """Raises AccessError."""
+        raise errors.AccessError("denied")
+
+    def IsAllocated(self):
+        """Returns True."""
+        return True
+
+    def IsDirectory(self):
+        """Returns True."""
+        return True
 
 
 class FindSpecTest(shared_test_lib.BaseTestCase):
@@ -320,7 +354,7 @@ class FindSpecTest(shared_test_lib.BaseTestCase):
         )
         compiled_location_segments = find_spec._compiled_location_segments
         self.assertEqual(len(compiled_location_segments), 2)
-        self.assertEqual(compiled_location_segments[0].pattern, "^us.$")
+        self.assertEqual(compiled_location_segments[0].pattern, "us.")
         self.assertTrue(compiled_location_segments[0].flags & re.IGNORECASE)
 
         result = find_spec._CompareWithLocationSegment("USR", 1)
@@ -344,6 +378,16 @@ class FindSpecTest(shared_test_lib.BaseTestCase):
 
         result = find_spec._CompareWithLocationSegment("(lib", 2)
         self.assertFalse(result)
+
+        # Glob matching uses fullmatch (rejects trailing newline) and inline
+        # regex flags compile cleanly without anchor wrapping.
+        glob_spec = file_system_searcher.FindSpec(location_glob="/passwd")
+        self.assertTrue(glob_spec._CompareWithLocationSegment("passwd", 1))
+        self.assertFalse(glob_spec._CompareWithLocationSegment("passwd\n", 1))
+
+        inline_flag_spec = file_system_searcher.FindSpec(location_regex="/(?i)passwd")
+        self.assertIsNotNone(inline_flag_spec._compiled_location_segments[0])
+        self.assertTrue(inline_flag_spec._CompareWithLocationSegment("PASSWD", 1))
 
     def testConvertLocationGlob2Regex(self):
         """Test the _ConvertLocationGlob2Regex function."""
@@ -458,15 +502,7 @@ class FindSpecTest(shared_test_lib.BaseTestCase):
 
     def testFindLowersNameOncePerFileEntry(self):
         """Test the file entry name is lowered once for multiple find specs."""
-        lower_calls = []
-
-        class CountingString(str):
-            """String that counts lower calls."""
-
-            def lower(self):
-                """Returns the lower case string."""
-                lower_calls.append(str(self))
-                return super().lower()
+        CountingString.lower_calls = []
 
         file_system = self._CreateTestFileSystem()
         mount_point = fake_path_spec.FakePathSpec(location="/")
@@ -501,9 +537,9 @@ class FindSpecTest(shared_test_lib.BaseTestCase):
 
         # Each file entry that is visited is lowered at most once, instead of
         # once per find specification.
-        self.assertGreater(len(lower_calls), 0)
+        self.assertGreater(len(CountingString.lower_calls), 0)
         visited = {}
-        for name in lower_calls:
+        for name in CountingString.lower_calls:
             visited[name] = visited.get(name, 0) + 1
         self.assertEqual(max(visited.values()), 1)
 
@@ -555,6 +591,8 @@ class FindSpecTest(shared_test_lib.BaseTestCase):
 
 class FileSystemSearcherTest(shared_test_lib.BaseTestCase):
     """Tests for the file system searcher."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -722,12 +760,13 @@ class FileSystemSearcherTest(shared_test_lib.BaseTestCase):
         test_relative_path = searcher.GetRelativePath(first_path_spec)
         self.assertEqual(test_relative_path, "/passwords.txt")
 
-        # Find all the file entries with a location glob.
+        # Find all the file entries with a location glob (including multi-wildcard
+        # string globs that produce atomic groups in Python 3.11+ fnmatch).
         find_spec1 = file_system_searcher.FindSpec(
             location_glob="/*/$RmMetadata", location_separator="/"
         )
         find_spec2 = file_system_searcher.FindSpec(
-            location_glob=["$Extend", "$RmMetadata", "*", "*.blf"]
+            location_glob="/$Extend/$RmMetadata/*/*.blf", location_separator="/"
         )
         find_spec3 = file_system_searcher.FindSpec(
             location_glob="/PASSWORDS.TXT", location_separator="/"
@@ -906,6 +945,336 @@ class FileSystemSearcherTest(shared_test_lib.BaseTestCase):
         expected_relative_path = "".join([path_separator, relative_path])
         test_relative_path = searcher.GetRelativePath(first_path_spec)
         self.assertEqual(test_relative_path, expected_relative_path)
+
+    def testFindSpecAndSearcherEdgeCases(self):
+        """Tests additional FindSpec and FileSystemSearcher branches and errors."""
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/dir/file.txt", b"data")
+        file_system = file_system_builder.file_system
+        mount_point = fake_path_spec.FakePathSpec(location="/")
+        file_path_spec = fake_path_spec.FakePathSpec(location="/dir/file.txt")
+        file_entry = file_system.GetFileEntryByPathSpec(file_path_spec)
+
+        # _CheckIsAllocated with is_allocated=None, and _CheckIsDevice/Pipe/Socket True.
+        find_spec = file_system_searcher.FindSpec(is_allocated=None)
+        self.assertIsNone(find_spec._CheckIsAllocated(file_entry))
+
+        for entry_type in (
+            definitions.FILE_ENTRY_TYPE_DEVICE,
+            definitions.FILE_ENTRY_TYPE_PIPE,
+            definitions.FILE_ENTRY_TYPE_SOCKET,
+            definitions.FILE_ENTRY_TYPE_WHITEOUT,
+        ):
+            type_find_spec = file_system_searcher.FindSpec(
+                file_entry_types=[entry_type]
+            )
+            self.assertFalse(type_find_spec._CheckFileEntryType(file_entry))
+
+        # Block vs character device filters do not cross-match; generic DEVICE
+        # matches all device types; WHITEOUT matches whiteout entries.
+        block_entry = types.SimpleNamespace(
+            entry_type=definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE,
+            IsDevice=lambda: True,
+            IsDirectory=lambda: False,
+            IsFile=lambda: False,
+            IsLink=lambda: False,
+            IsPipe=lambda: False,
+            IsSocket=lambda: False,
+        )
+        char_entry = types.SimpleNamespace(
+            entry_type=definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE,
+            IsDevice=lambda: True,
+            IsDirectory=lambda: False,
+            IsFile=lambda: False,
+            IsLink=lambda: False,
+            IsPipe=lambda: False,
+            IsSocket=lambda: False,
+        )
+        whiteout_entry = types.SimpleNamespace(
+            entry_type=definitions.FILE_ENTRY_TYPE_WHITEOUT,
+            IsDevice=lambda: False,
+            IsDirectory=lambda: False,
+            IsFile=lambda: False,
+            IsLink=lambda: False,
+            IsPipe=lambda: False,
+            IsSocket=lambda: False,
+        )
+        block_spec = file_system_searcher.FindSpec(
+            file_entry_types=[definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE]
+        )
+        char_spec = file_system_searcher.FindSpec(
+            file_entry_types=[definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE]
+        )
+        device_spec = file_system_searcher.FindSpec(
+            file_entry_types=[definitions.FILE_ENTRY_TYPE_DEVICE]
+        )
+        whiteout_spec = file_system_searcher.FindSpec(
+            file_entry_types=[definitions.FILE_ENTRY_TYPE_WHITEOUT]
+        )
+        self.assertTrue(block_spec._CheckFileEntryType(block_entry))
+        self.assertFalse(block_spec._CheckFileEntryType(char_entry))
+        self.assertTrue(char_spec._CheckFileEntryType(char_entry))
+        self.assertFalse(char_spec._CheckFileEntryType(block_entry))
+        self.assertTrue(device_spec._CheckFileEntryType(block_entry))
+        self.assertTrue(device_spec._CheckFileEntryType(char_entry))
+        self.assertTrue(whiteout_spec._CheckFileEntryType(whiteout_entry))
+        self.assertFalse(whiteout_spec._CheckFileEntryType(block_entry))
+
+        # Invalid regex returns False in _CompareWithLocationSegment.
+        test_find_spec = file_system_searcher.FindSpec(location_regex=["[unclosed"])
+        self.assertFalse(test_find_spec._CompareWithLocationSegment("abc", 1))
+
+        # CompareLocation with None file_entry and ComparePathSpecLocation branches.
+        location_find_spec = file_system_searcher.FindSpec(location="/dir/file.txt")
+        self.assertFalse(location_find_spec.CompareLocation(None))
+        self.assertFalse(
+            file_system_searcher.FindSpec().ComparePathSpecLocation(
+                file_path_spec, file_system
+            )
+        )
+        # Shorter location than find_spec triggers IndexError -> False.
+        deep_find_spec = file_system_searcher.FindSpec(location="/dir/file.txt/extra")
+        self.assertFalse(
+            deep_find_spec.ComparePathSpecLocation(file_path_spec, file_system)
+        )
+
+        # OS mount_point check when path_spec is outside mount_point -> ValueError.
+        outside_os_path_spec = os_path_spec.OSPathSpec(location="/outside/path")
+        with self.assertRaises(ValueError):
+            location_find_spec.ComparePathSpecLocation(
+                outside_os_path_spec,
+                self._os_file_system,
+                mount_point=self._os_path_spec,
+            )
+
+        # System-level mount-point checks enforce matching MountPathSpec parent
+        # in both ComparePathSpecLocation and GetRelativePath.
+        mount_a = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_MOUNT, identifier="MNT_A"
+        )
+        mount_b = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_MOUNT, identifier="MNT_B"
+        )
+        os_root_location = self._os_file_system.PATH_SEPARATOR
+        os_file_location = self._os_file_system.JoinPath(["dir", "file.txt"])
+        mounted_root_a = os_path_spec.OSPathSpec(
+            location=os_root_location, parent=mount_a
+        )
+        bare_os_spec = os_path_spec.OSPathSpec(location=os_file_location)
+        mounted_b_spec = os_path_spec.OSPathSpec(
+            location=os_file_location, parent=mount_b
+        )
+        mounted_a_spec = os_path_spec.OSPathSpec(
+            location=os_file_location, parent=mount_a
+        )
+
+        with self.assertRaises(ValueError):
+            location_find_spec.ComparePathSpecLocation(
+                bare_os_spec, self._os_file_system, mount_point=mounted_root_a
+            )
+        with self.assertRaises(ValueError):
+            location_find_spec.ComparePathSpecLocation(
+                mounted_b_spec, self._os_file_system, mount_point=mounted_root_a
+            )
+        with self.assertRaises(ValueError):
+            location_find_spec.ComparePathSpecLocation(
+                mounted_a_spec,
+                self._os_file_system,
+                mount_point=os_path_spec.OSPathSpec(location=os_root_location),
+            )
+        self.assertTrue(
+            location_find_spec.ComparePathSpecLocation(
+                mounted_a_spec, self._os_file_system, mount_point=mounted_root_a
+            )
+        )
+
+        mounted_searcher = file_system_searcher.FileSystemSearcher(
+            self._os_file_system, mounted_root_a
+        )
+        self.assertEqual(
+            mounted_searcher.GetRelativePath(mounted_a_spec), os_file_location
+        )
+        with self.assertRaises(errors.PathSpecError):
+            mounted_searcher.GetRelativePath(bare_os_spec)
+        with self.assertRaises(errors.PathSpecError):
+            mounted_searcher.GetRelativePath(mounted_b_spec)
+
+        unmounted_root_searcher = file_system_searcher.FileSystemSearcher(
+            self._os_file_system, os_path_spec.OSPathSpec(location=os_root_location)
+        )
+        with self.assertRaises(errors.PathSpecError):
+            unmounted_root_searcher.GetRelativePath(mounted_b_spec)
+
+        # CompareTraits when is_allocated does not match -> False.
+        unallocated_find_spec = file_system_searcher.FindSpec(is_allocated=False)
+        self.assertFalse(unallocated_find_spec.CompareTraits(file_entry))
+
+        # FileSystemSearcher __init__ validation errors.
+        with self.assertRaises(ValueError):
+            file_system_searcher.FileSystemSearcher(None, mount_point)
+
+        with self.assertRaises(errors.PathSpecError):
+            file_system_searcher.FileSystemSearcher(
+                self._os_file_system, types.SimpleNamespace()
+            )
+
+        # _FindInFileEntry catches AccessError on sub_file_entries.
+        searcher = file_system_searcher.FileSystemSearcher(file_system, mount_point)
+        results = list(
+            searcher._FindInFileEntry(
+                _DeniedEntry(), [file_system_searcher.FindSpec()], 0
+            )
+        )
+        self.assertEqual(len(results), 1)
+
+        # Find with default find_specs=None and empty list [] both work without
+        # mutating the caller's list.
+        default_path_specs = list(searcher.Find())
+        self.assertGreater(len(default_path_specs), 0)
+
+        caller_list = []
+        all_path_specs = list(searcher.Find(find_specs=caller_list))
+        self.assertEqual(caller_list, [])
+        self.assertEqual(len(all_path_specs), len(default_path_specs))
+
+        # ComparePathSpecLocation does not match descendants of a prefix path.
+        parent_find_spec = file_system_searcher.FindSpec(location="/dir")
+        self.assertFalse(
+            parent_find_spec.ComparePathSpecLocation(file_path_spec, file_system)
+        )
+
+        # Sibling directory sharing a string prefix with OS mount point raises.
+        sibling_os_spec = os_path_spec.OSPathSpec(
+            location=f"{self._os_path_spec.location:s}_sibling/file.txt"
+        )
+        with self.assertRaises(ValueError):
+            location_find_spec.ComparePathSpecLocation(
+                sibling_os_spec, self._os_file_system, mount_point=self._os_path_spec
+            )
+
+        os_searcher = file_system_searcher.FileSystemSearcher(
+            self._os_file_system, self._os_path_spec
+        )
+        with self.assertRaises(errors.PathSpecError):
+            os_searcher.GetRelativePath(sibling_os_spec)
+
+        # Passing location="" alongside location_glob raises ValueError.
+        with self.assertRaises(ValueError):
+            file_system_searcher.FindSpec(location="", location_glob="/etc/passwd")
+
+        # Regex alternation in location_regex is properly grouped before anchoring.
+        alt_find_spec = file_system_searcher.FindSpec(location_regex="/foo|bar")
+        self.assertTrue(alt_find_spec._CompareWithLocationSegment("foo", 1))
+        self.assertTrue(alt_find_spec._CompareWithLocationSegment("bar", 1))
+        self.assertFalse(alt_find_spec._CompareWithLocationSegment("foobaz", 1))
+        self.assertFalse(alt_find_spec._CompareWithLocationSegment("xxbar", 1))
+
+        # GetFileEntryByPathSpec and SplitPath delegation.
+        self.assertIsNotNone(searcher.GetFileEntryByPathSpec(file_path_spec))
+        self.assertEqual(searcher.SplitPath("/dir/file.txt"), ["dir", "file.txt"])
+
+        # GetRelativePath error conditions.
+        with self.assertRaises(errors.PathSpecError):
+            searcher.GetRelativePath(types.SimpleNamespace())
+
+        os_searcher = file_system_searcher.FileSystemSearcher(
+            self._os_file_system, self._os_path_spec
+        )
+        with self.assertRaises(errors.PathSpecError):
+            os_searcher.GetRelativePath(outside_os_path_spec)
+
+        tsk_searcher = file_system_searcher.FileSystemSearcher(
+            self._tsk_file_system, self._raw_path_spec
+        )
+        with self.assertRaises(errors.PathSpecError):
+            tsk_searcher.GetRelativePath(types.SimpleNamespace(location="/a"))
+
+        with self.assertRaises(errors.PathSpecError):
+            tsk_searcher.GetRelativePath(
+                tsk_path_spec.TSKPathSpec(location="/a", parent=outside_os_path_spec)
+            )
+
+        # FindSpec(location="/") has a location defined (root only).
+        root_find_spec = file_system_searcher.FindSpec(location="/")
+        self.assertTrue(root_find_spec.HasLocation())
+        self.assertEqual(
+            [spec.location for spec in searcher.Find(find_specs=[root_find_spec])],
+            ["/"],
+        )
+
+        # Cyclic directory graph with two ancestor back-edges terminates quickly.
+        class _CyclicEntry:
+            """Synthetic directory entry forming a 2-branch cycle."""
+
+            def __init__(self, inode, location):
+                self.name = location.rsplit("/", 1)[-1]
+                self.path_spec = tsk_path_spec.TSKPathSpec(
+                    inode=inode, location=location, parent=self._raw_parent
+                )
+                self._children = []
+
+            _raw_parent = fake_path_spec.FakePathSpec(location="/cyclic.raw")
+
+            def IsAllocated(self):
+                """Returns True."""
+                return True
+
+            def IsDirectory(self):
+                """Returns True."""
+                return True
+
+            @property
+            def sub_file_entries(self):
+                """Returns child entries."""
+                return iter(self._children)
+
+        root_cycle = _CyclicEntry(2, "/")
+        child_cycle = _CyclicEntry(3, "/loop")
+        root_cycle._children = [child_cycle]
+        child_cycle._children = [root_cycle, root_cycle]
+        cyclic_fs = types.SimpleNamespace(
+            type_indicator=definitions.TYPE_INDICATOR_TSK,
+            GetRootFileEntry=lambda: root_cycle,
+        )
+        cyclic_searcher = file_system_searcher.FileSystemSearcher(
+            cyclic_fs, _CyclicEntry._raw_parent
+        )
+        cyclic_results = list(cyclic_searcher.Find())
+        self.assertEqual(len(cyclic_results), 4)
+
+        # BackEndError on one corrupt subdirectory does not abort healthy siblings.
+        class _BrokenSubdirEntry(_CyclicEntry):
+            """Synthetic directory raising BackEndError on sub_file_entries."""
+
+            @property
+            def sub_file_entries(self):
+                """Raises BackEndError."""
+                raise errors.BackEndError("corrupt directory")
+
+        good_leaf = _CyclicEntry(5, "/good.txt")
+        setattr(good_leaf, "IsDirectory", lambda: False)
+        unnamed_leaf = _CyclicEntry(6, "/unnamed")
+        unnamed_leaf.name = None
+        setattr(unnamed_leaf, "IsDirectory", lambda: False)
+        broken_dir = _BrokenSubdirEntry(4, "/broken")
+        root_mixed = _CyclicEntry(2, "/")
+        root_mixed._children = [broken_dir, unnamed_leaf, good_leaf]
+        mixed_fs = types.SimpleNamespace(
+            type_indicator=definitions.TYPE_INDICATOR_TSK,
+            GetRootFileEntry=lambda: root_mixed,
+            SplitPath=lambda path: [part for part in path.split("/") if part],
+        )
+        mixed_searcher = file_system_searcher.FileSystemSearcher(
+            mixed_fs, _CyclicEntry._raw_parent
+        )
+        mixed_locations = [spec.location for spec in mixed_searcher.Find()]
+        self.assertIn("/good.txt", mixed_locations)
+        loc_results = list(
+            mixed_searcher.Find(
+                find_specs=[file_system_searcher.FindSpec(location="/good.txt")]
+            )
+        )
+        self.assertEqual([spec.location for spec in loc_results], ["/good.txt"])
 
 
 if __name__ == "__main__":
