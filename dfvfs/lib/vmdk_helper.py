@@ -3,7 +3,7 @@
 import pyvmdk
 
 from dfvfs.lib import errors
-from dfvfs.path import factory as path_spec_factory
+from dfvfs.lib import image_helper
 from dfvfs.resolver import resolver
 
 # Maximum number of parent images in a chain of differential images.
@@ -29,14 +29,10 @@ def VMDKGetParentFilename(vmdk_handle):
     Raises:
       OSError: if the parent filename is not supported.
     """
-    parent_filename = vmdk_handle.parent_filename or ""
-    parent_filename = parent_filename.replace("\\", "/")
-    _, _, parent_filename = parent_filename.rpartition("/")
-
-    if parent_filename in ("", ".", "..") or ":" in parent_filename:
-        raise OSError("Unsupported parent image filename.")
-
-    return parent_filename
+    return image_helper.SanitizeImageFilename(
+        vmdk_handle.parent_filename,
+        error_message="Unsupported parent image filename.",
+    )
 
 
 def VMDKHasParentImage(vmdk_handle):
@@ -66,6 +62,8 @@ def VMDKOpenHandle(resolver_context, file_system, path_spec):
       pyvmdk.handle: VMDK handle.
 
     Raises:
+      AccessError: if the access to open a file was denied.
+      BackEndError: if an extent data file cannot be opened.
       OSError: if the extent data files could not be located.
       PathSpecError: if the path specification is incorrect.
     """
@@ -82,77 +80,65 @@ def VMDKOpenHandle(resolver_context, file_system, path_spec):
     vmdk_handle = pyvmdk.handle()
     vmdk_handle.open_file_object(file_object)
 
-    location_path_segments = file_system.SplitPath(location)
+    try:
+        extent_data_files = []
+        for extent_descriptor in iter(vmdk_handle.extent_descriptors):
+            filename = image_helper.SanitizeImageFilename(
+                extent_descriptor.filename,
+                error_message="Unsupported extent data filename.",
+            )
+            extent_data_file_path_spec = image_helper.NewSiblingPathSpec(
+                file_system, path_spec, sibling_filename=filename
+            )
+            if not file_system.FileEntryExistsByPathSpec(extent_data_file_path_spec):
+                if vmdk_handle.number_of_extents > 1:
+                    break
 
-    extent_data_files = []
-    for extent_descriptor in iter(vmdk_handle.extent_descriptors):
-        extent_data_filename = extent_descriptor.filename
+                if vmdk_handle.disk_type not in (
+                    pyvmdk.disk_types.MONOLITHIC_SPARSE,
+                    pyvmdk.disk_types.STREAM_OPTIMIZED,
+                ):
+                    break
 
-        _, path_separator, filename = extent_data_filename.rpartition("/")
-        if not path_separator:
-            _, path_separator, filename = extent_data_filename.rpartition("\\")
+                if extent_descriptor.type != pyvmdk.extent_types.SPARSE:
+                    break
 
-        if not path_separator:
-            filename = extent_data_filename
+                # VMDK file was likely renamed.
+                extent_data_file_path_spec = path_spec
 
-        # The last location path segment contains the extent data filename.
-        # Since we want to check if the next extent data file exists we remove the
-        # previous one form the path segments list and add the new filename. After
-        # that the path segments list can be used to create the location string.
+            extent_data_files.append(extent_data_file_path_spec)
 
-        location_path_segments.pop()
-        location_path_segments.append(filename)
-        extent_data_file_location = file_system.JoinPath(location_path_segments)
+        if len(extent_data_files) != vmdk_handle.number_of_extents:
+            raise OSError("Unable to locate all extent data files.")
 
-        # Note that we do not want to set the keyword arguments when not used
-        # because the path specification base class will check for unused keyword
-        # arguments and raise.
+        file_objects = []
+        for extent_data_file_path_spec in extent_data_files:
+            file_object = resolver.Resolver.OpenFileObject(
+                extent_data_file_path_spec, resolver_context=resolver_context
+            )
+            file_objects.append(file_object)
 
-        kwargs = path_spec_factory.Factory.GetProperties(path_spec)
-
-        kwargs["location"] = extent_data_file_location
-        if path_spec.parent is not None:
-            kwargs["parent"] = path_spec.parent
-
-        extent_data_file_path_spec = path_spec_factory.Factory.NewPathSpec(
-            path_spec.type_indicator, **kwargs
-        )
-        if not file_system.FileEntryExistsByPathSpec(extent_data_file_path_spec):
-            if vmdk_handle.number_of_extents > 1:
-                break
-
-            if vmdk_handle.disk_type not in (
-                pyvmdk.disk_types.MONOLITHIC_SPARSE,
-                pyvmdk.disk_types.STREAM_OPTIMIZED,
-            ):
-                break
-
-            if extent_descriptor.type != pyvmdk.extent_types.SPARSE:
-                break
-
-            # VMDK file was likely renamed.
-            extent_data_file_path_spec = path_spec
-
-        extent_data_files.append(extent_data_file_path_spec)
-
-    if len(extent_data_files) != vmdk_handle.number_of_extents:
+        vmdk_handle.open_extent_data_files_as_file_objects(file_objects)
+    except (
+        errors.AccessError,
+        errors.BackEndError,
+        errors.PathSpecError,
+        OSError,
+    ):
         vmdk_handle.close()
-        raise OSError("Unable to locate all extent data files.")
-
-    file_objects = []
-    for extent_data_file_path_spec in extent_data_files:
-        file_object = resolver.Resolver.OpenFileObject(
-            extent_data_file_path_spec, resolver_context=resolver_context
-        )
-        file_objects.append(file_object)
-
-    vmdk_handle.open_extent_data_files_as_file_objects(file_objects)
+        raise
 
     return vmdk_handle
 
 
 def _VMDKOpenParentImage(
-    resolver_context, file_system, path_spec, vmdk_handle, parent_vmdk_handles, depth
+    resolver_context,
+    file_system,
+    path_spec,
+    vmdk_handle,
+    parent_vmdk_handles,
+    depth,
+    visited_locations=None,
 ):
     """Opens the parent image and the parent images of the parent image.
 
@@ -164,9 +150,12 @@ def _VMDKOpenParentImage(
       parent_vmdk_handles (list[pyvmdk.handle]): opened parent VMDK handles,
           where newly opened parent VMDK handles are appended to.
       depth (int): depth of the parent image in the chain.
+      visited_locations (Optional[set[str]]): locations already visited in
+          the parent image chain.
 
     Raises:
-      OSError: if the parent image could not be opened or does not match.
+      OSError: if the parent image could not be opened, contains a cycle, or
+          does not match.
       PathSpecError: if the path specification is incorrect.
     """
     if depth > MAXIMUM_PARENT_DEPTH:
@@ -176,31 +165,24 @@ def _VMDKOpenParentImage(
     if not location:
         raise errors.PathSpecError("Unsupported path specification without location.")
 
+    if visited_locations is None:
+        visited_locations = {location}
+
     parent_filename = VMDKGetParentFilename(vmdk_handle)
-
-    location_path_segments = file_system.SplitPath(location)
-    location_path_segments.pop()
-    location_path_segments.append(parent_filename)
-    parent_location = file_system.JoinPath(location_path_segments)
-
-    # Note that we don't want to set the keyword arguments when not used
-    # because the path specification base class will check for unused
-    # keyword arguments and raise.
-    kwargs = path_spec_factory.Factory.GetProperties(path_spec)
-
-    kwargs["location"] = parent_location
-    if path_spec.parent is not None:
-        kwargs["parent"] = path_spec.parent
-
-    parent_path_spec = path_spec_factory.Factory.NewPathSpec(
-        path_spec.type_indicator, **kwargs
+    parent_path_spec = image_helper.NewSiblingPathSpec(
+        file_system, path_spec, sibling_filename=parent_filename
     )
+    parent_location = parent_path_spec.location
+
+    if parent_location in visited_locations:
+        raise OSError("Cycle detected in parent image chain.")
 
     if not file_system.FileEntryExistsByPathSpec(parent_path_spec):
         raise OSError(f"Unable to locate parent image: {parent_filename:s}.")
 
     parent_vmdk_handle = VMDKOpenHandle(resolver_context, file_system, parent_path_spec)
     parent_vmdk_handles.append(parent_vmdk_handle)
+    visited_locations.add(parent_location)
 
     if vmdk_handle.parent_content_identifier != parent_vmdk_handle.content_identifier:
         raise OSError(
@@ -215,6 +197,7 @@ def _VMDKOpenParentImage(
             parent_vmdk_handle,
             parent_vmdk_handles,
             depth + 1,
+            visited_locations=visited_locations,
         )
 
     vmdk_handle.set_parent(parent_vmdk_handle)
@@ -238,12 +221,16 @@ def VMDKOpenParentImages(resolver_context, file_system, path_spec, vmdk_handle):
           image has no parent image.
 
     Raises:
+      AccessError: if the access to open a parent image was denied.
+      BackEndError: if a parent image cannot be opened.
       OSError: if a parent image could not be opened or does not match.
       PathSpecError: if the path specification is incorrect.
     """
     parent_vmdk_handles = []
 
     if VMDKHasParentImage(vmdk_handle):
+        location = getattr(path_spec, "location", None)
+        visited_locations = {location} if location else set()
         try:
             _VMDKOpenParentImage(
                 resolver_context,
@@ -252,9 +239,15 @@ def VMDKOpenParentImages(resolver_context, file_system, path_spec, vmdk_handle):
                 vmdk_handle,
                 parent_vmdk_handles,
                 1,
+                visited_locations=visited_locations,
             )
 
-        except (OSError, errors.PathSpecError):
+        except (
+            errors.AccessError,
+            errors.BackEndError,
+            errors.PathSpecError,
+            OSError,
+        ):
             for parent_vmdk_handle in parent_vmdk_handles:
                 parent_vmdk_handle.close()
 

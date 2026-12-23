@@ -154,6 +154,82 @@ class CSHelperTest(shared_test_lib.BaseTestCase):
         volume_index = cs_helper.CSPathSpecGetVolumeIndex(path_spec)
         self.assertIsNone(volume_index)
 
+    def testCSUnlockLogicalVolume(self):
+        """Tests the CSUnlockLogicalVolume function."""
+        test_fake_path_spec = fake_path_spec.FakePathSpec(location="/")
+        path_spec = cs_path_spec.CSPathSpec(volume_index=0, parent=test_fake_path_spec)
+
+        class _FakeLogicalVolume:
+            """Fake pyfvde logical volume."""
+
+            # pylint: disable=invalid-name
+
+            def __init__(self, locked=True, unlock_succeeds=True):
+                self._locked = locked
+                self._unlock_succeeds = unlock_succeeds
+                self.calls = []
+
+            def is_locked(self):
+                """Returns lock state."""
+                return self._locked
+
+            def set_password(self, password):
+                """Records password."""
+                self.calls.append(("set_password", password))
+
+            def set_recovery_password(self, password):
+                """Records recovery password."""
+                self.calls.append(("set_recovery_password", password))
+
+            def unlock(self):
+                """Simulates unlock."""
+                self.calls.append(("unlock", None))
+                if self._unlock_succeeds:
+                    self._locked = False
+                return self._unlock_succeeds
+
+        # Already unlocked volume returns True without calling unlock.
+        unlocked_volume = _FakeLogicalVolume(locked=False)
+        self.assertTrue(
+            cs_helper.CSUnlockLogicalVolume(
+                unlocked_volume, path_spec, keychain.KeyChain()
+            )
+        )
+        self.assertEqual(unlocked_volume.calls, [])
+
+        # Locked volume with password credential unlocks cleanly.
+        key_chain = keychain.KeyChain()
+        key_chain.SetCredential(path_spec, "password", "secret")
+        locked_volume = _FakeLogicalVolume(locked=True, unlock_succeeds=True)
+        self.assertTrue(
+            cs_helper.CSUnlockLogicalVolume(locked_volume, path_spec, key_chain)
+        )
+        self.assertEqual(
+            locked_volume.calls, [("set_password", "secret"), ("unlock", None)]
+        )
+
+        # Locked volume with recovery password credential unlocks cleanly.
+        recovery_key_chain = keychain.KeyChain()
+        recovery_key_chain.SetCredential(path_spec, "recovery_password", "ABCD-1234")
+        recovery_volume = _FakeLogicalVolume(locked=True, unlock_succeeds=True)
+        self.assertTrue(
+            cs_helper.CSUnlockLogicalVolume(
+                recovery_volume, path_spec, recovery_key_chain
+            )
+        )
+        self.assertEqual(
+            recovery_volume.calls,
+            [("set_recovery_password", "ABCD-1234"), ("unlock", None)],
+        )
+
+        # Locked volume without credentials returns False.
+        no_cred_volume = _FakeLogicalVolume(locked=True, unlock_succeeds=False)
+        self.assertFalse(
+            cs_helper.CSUnlockLogicalVolume(
+                no_cred_volume, path_spec, keychain.KeyChain()
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
