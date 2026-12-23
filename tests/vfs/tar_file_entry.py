@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using the tarfile."""
 
+import tarfile
 import unittest
 
+from dfdatetime import posix_time as dfdatetime_posix_time
+
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import tar_file_entry
@@ -78,6 +82,45 @@ class TARFileEntryTest(shared_test_lib.BaseTestCase):
         )
         self.assertIsNotNone(file_entry)
         self.assertIsNotNone(file_entry.modification_time)
+
+        # PAX non-finite float timestamps return None instead of crashing.
+        for bad_mtime in (float("nan"), float("inf"), float("-inf")):
+            info = tarfile.TarInfo("bad_time")
+            info.mtime = bad_mtime
+            entry = tar_file_entry.TARFileEntry(
+                self._resolver_context,
+                self._file_system,
+                self._tar_path_spec,
+                tar_info=info,
+            )
+            self.assertIsNone(entry.modification_time)
+
+        # Whole-second PAX float returns integer PosixTime.
+        whole_info = tarfile.TarInfo("whole_time")
+        whole_info.mtime = 1700000000.0
+        whole_entry = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            self._tar_path_spec,
+            tar_info=whole_info,
+        )
+        whole_time = whole_entry.modification_time
+        self.assertIsInstance(whole_time, dfdatetime_posix_time.PosixTime)
+        self.assertIsInstance(whole_time.timestamp, int)
+        self.assertEqual(whole_time.timestamp, 1700000000)
+
+        # Fractional PAX float returns PosixTimeInNanoseconds.
+        frac_info = tarfile.TarInfo("frac_time")
+        frac_info.mtime = 1700000000.5
+        frac_entry = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            self._tar_path_spec,
+            tar_info=frac_info,
+        )
+        frac_time = frac_entry.modification_time
+        self.assertIsInstance(frac_time, dfdatetime_posix_time.PosixTimeInNanoseconds)
+        self.assertEqual(frac_time.timestamp, 1700000000500000000)
 
     def testName(self):
         """Test the name property."""
@@ -406,6 +449,193 @@ class TARFileEntryTest(shared_test_lib.BaseTestCase):
 
         data_stream = file_entry.GetDataStream("bogus")
         self.assertIsNone(data_stream)
+
+    def testSpecialTypesAndEdgeCases(self):
+        """Tests special TAR entry types, GetTARInfo, and edge cases."""
+        # Missing tar_info on non-virtual entry raises BackEndError.
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TAR,
+            location="/nonexistent",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            tar_file_entry.TARFileEntry(
+                self._resolver_context, self._file_system, missing_path_spec
+            )
+
+        # Synthetic TarInfo entry types: symlink, hardlink, chr, blk, fifo.
+        for tar_type, expected_type in (
+            (tarfile.SYMTYPE, definitions.FILE_ENTRY_TYPE_LINK),
+            (tarfile.LNKTYPE, definitions.FILE_ENTRY_TYPE_LINK),
+            (tarfile.CHRTYPE, definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE),
+            (tarfile.BLKTYPE, definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE),
+            (tarfile.FIFOTYPE, definitions.FILE_ENTRY_TYPE_PIPE),
+        ):
+            info = tarfile.TarInfo("special")
+            info.type = tar_type
+            info.linkname = "target_file"
+            entry = tar_file_entry.TARFileEntry(
+                self._resolver_context,
+                self._file_system,
+                self._tar_path_spec,
+                tar_info=info,
+            )
+            self.assertEqual(entry.entry_type, expected_type)
+            self.assertIsNone(entry._GetDirectory())
+            if tar_type == tarfile.SYMTYPE:
+                self.assertEqual(entry._GetLink(), "target_file")
+
+        # Virtual entry modification_time is None.
+        root_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TAR, location="/", parent=self._os_path_spec
+        )
+        root_entry = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            root_path_spec,
+            is_root=True,
+            is_virtual=True,
+        )
+        self.assertIsNone(root_entry.modification_time)
+        self.assertIsNone(root_entry.GetParentFileEntry())
+        self.assertIsNone(root_entry.GetTARInfo())
+
+        # name with bytes location (valid and invalid UTF-8).
+        bytes_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TAR,
+            location="/syslog",
+            parent=self._os_path_spec,
+        )
+        bytes_path_spec.location = b"/syslog"
+        bytes_entry = tar_file_entry.TARFileEntry(
+            self._resolver_context, self._file_system, bytes_path_spec, is_virtual=True
+        )
+        self.assertEqual(bytes_entry.name, "syslog")
+
+        bytes_path_spec.location = b"/\xff"
+        self.assertIsNone(bytes_entry.name)
+
+        # GetParentFileEntry with location=None and nested non-root parent.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TAR,
+            location="/syslog",
+            parent=self._os_path_spec,
+        )
+        test_path_spec.location = None
+        test_file_entry = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            test_path_spec,
+            is_virtual=True,
+        )
+        self.assertIsNone(test_file_entry.GetParentFileEntry())
+        with self.assertRaises(errors.PathSpecError):
+            test_file_entry.GetTARInfo()
+
+        # GetTARInfo with invalid location, valid member, and missing member.
+        invalid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TAR, location="syslog", parent=self._os_path_spec
+        )
+        invalid_entry = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            invalid_path_spec,
+            is_virtual=True,
+        )
+        with self.assertRaises(errors.PathSpecError):
+            invalid_entry.GetTARInfo()
+
+        virtual_syslog = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            self._tar_path_spec,
+            is_virtual=True,
+        )
+        self.assertIsNotNone(virtual_syslog.GetTARInfo())
+
+        virtual_missing = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            missing_path_spec,
+            is_virtual=True,
+        )
+        self.assertIsNone(virtual_missing.GetTARInfo())
+
+        # Non-root GetParentFileEntry using with_directory.tar.
+        test_path = self._GetTestFilePath(["tar", "with_directory.tar"])
+        self._SkipIfPathNotExists(test_path)
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        file_system = tar_file_system.TARFileSystem(
+            self._resolver_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR, location="/", parent=os_path_spec
+            ),
+        )
+        file_system.Open()
+        nested_entry = file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location="/folder/syslog",
+                parent=os_path_spec,
+            )
+        )
+        parent = nested_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent)
+        self.assertEqual(parent.name, "folder")
+        self.assertFalse(parent.IsVirtual())
+
+        # Non-root virtual GetParentFileEntry using without_directory.tar.
+        test_path = self._GetTestFilePath(["tar", "without_directory.tar"])
+        self._SkipIfPathNotExists(test_path)
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        virtual_file_system = tar_file_system.TARFileSystem(
+            self._resolver_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR, location="/", parent=os_path_spec
+            ),
+        )
+        virtual_file_system.Open()
+        nested_entry = virtual_file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location="/folder/syslog",
+                parent=os_path_spec,
+            )
+        )
+        parent = nested_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent)
+        self.assertEqual(parent.name, "folder")
+        self.assertTrue(parent.IsVirtual())
+
+        # Non-normalized "/." and "/folder/sub/.." locations report normalized
+        # names and parents instead of returning self or child entries.
+        dot_root = virtual_file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location="/.",
+                parent=os_path_spec,
+            )
+        )
+        self.assertIsNotNone(dot_root)
+        self.assertEqual(dot_root.name, "")
+        self.assertIsNone(dot_root.GetParentFileEntry())
+
+        dotdot_entry = virtual_file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location="/folder/sub/..",
+                parent=os_path_spec,
+            )
+        )
+        self.assertIsNotNone(dotdot_entry)
+        self.assertEqual(dotdot_entry.name, "folder")
+        dotdot_parent = dotdot_entry.GetParentFileEntry()
+        self.assertIsNotNone(dotdot_parent)
+        self.assertTrue(dotdot_parent.IsRoot())
 
 
 if __name__ == "__main__":

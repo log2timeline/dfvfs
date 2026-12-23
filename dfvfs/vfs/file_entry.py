@@ -103,6 +103,46 @@ class FileEntry:
 
         return self._link
 
+    def _ResolveSymbolicLinkTarget(self, link_target):
+        """Resolves a symbolic link target relative to this file entry.
+
+        Args:
+          link_target (str): symbolic link target path.
+
+        Returns:
+          str: normalized absolute path within the file system, or an empty
+              string if link_target is empty.
+        """
+        if not link_target:
+            return ""
+
+        separator = self._file_system.PATH_SEPARATOR
+        if link_target.startswith(separator):
+            resolved_path = link_target
+        else:
+            location = getattr(self.path_spec, "location", None)
+            parent_location = (
+                self._file_system.DirnamePath(location) if location else None
+            )
+            if parent_location is None:
+                return ""
+            if parent_location:
+                resolved_path = f"{parent_location:s}{separator:s}{link_target:s}"
+            else:
+                resolved_path = f"{separator:s}{link_target:s}"
+
+        path_segments = []
+        for segment in resolved_path.split(separator):
+            if not segment or segment == ".":
+                continue
+            if segment == "..":
+                if path_segments:
+                    path_segments.pop()
+            else:
+                path_segments.append(segment)
+
+        return self._file_system.JoinPath(path_segments)
+
     def _GetStatAttribute(self):
         """Retrieves a stat attribute.
 
@@ -174,15 +214,6 @@ class FileEntry:
         return None
 
     @property
-    def deletion_time(self):
-        """Retrieves the deletion time.
-
-        Returns:
-          dfdatetime.DateTimeValues: deletion time or None if not available.
-        """
-        return None
-
-    @property
     def data_streams(self):
         """Retrieves data streams.
 
@@ -190,6 +221,15 @@ class FileEntry:
           generator[DataStream]: data streams.
         """
         return self._GetDataStreams()
+
+    @property
+    def deletion_time(self):
+        """Retrieves the deletion time.
+
+        Returns:
+          dfdatetime.DateTimeValues: deletion time or None if not available.
+        """
+        return None
 
     @property
     def link(self):
@@ -251,8 +291,12 @@ class FileEntry:
         number_of_sub_file_entries = 0
         if self.entry_type == definitions.FILE_ENTRY_TYPE_DIRECTORY:
             directory = self._GetDirectory()
-            # We cannot use len(directory.entries) since entries is a generator.
-            number_of_sub_file_entries = sum(1 for path_spec in directory.entries)
+            if directory:
+                get_number_of_entries = getattr(directory, "GetNumberOfEntries", None)
+                if callable(get_number_of_entries):
+                    return get_number_of_entries()
+                # We cannot use len(directory.entries) since entries is a generator.
+                number_of_sub_file_entries = sum(1 for path_spec in directory.entries)
 
         return number_of_sub_file_entries
 
@@ -361,6 +405,14 @@ class FileEntry:
         """
         return None
 
+    def GetStatAttribute(self):
+        """Retrieves a stat attribute.
+
+        Returns:
+          StatAttribute: a stat attribute or None if not available.
+        """
+        return self._GetStatAttribute()
+
     def GetSubFileEntryByName(self, name, case_sensitive=True):
         """Retrieves a sub file entry by name.
 
@@ -378,19 +430,15 @@ class FileEntry:
             if sub_file_entry.name == name:
                 return sub_file_entry
 
-            if not case_sensitive and sub_file_entry.name.lower() == name_lower:
+            if (
+                not case_sensitive
+                and sub_file_entry.name is not None
+                and sub_file_entry.name.lower() == name_lower
+            ):
                 if not matching_sub_file_entry:
                     matching_sub_file_entry = sub_file_entry
 
         return matching_sub_file_entry
-
-    def GetStatAttribute(self):
-        """Retrieves a stat attribute.
-
-        Returns:
-          StatAttribute: a stat attribute or None if not available.
-        """
-        return self._GetStatAttribute()
 
     def HasDataStream(self, name, case_sensitive=True):
         """Determines if the file entry has specific data stream.
