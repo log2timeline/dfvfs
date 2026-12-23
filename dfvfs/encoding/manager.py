@@ -34,12 +34,30 @@ class EncodingManager:
         Returns:
           Decoder: decoder or None if the encoding method does not exists.
         """
+        if not isinstance(encoding_method, str):
+            return None
+
         encoding_method = encoding_method.lower()
         decoder = cls._decoders.get(encoding_method)
         if not decoder:
             return None
 
         return decoder()
+
+    @classmethod
+    def HasDecoder(cls, encoding_method):
+        """Determines if a decoder is registered for the encoding method.
+
+        Args:
+          encoding_method (str): encoding method identifier.
+
+        Returns:
+          bool: True if a decoder is registered, False otherwise.
+        """
+        return (
+            isinstance(encoding_method, str)
+            and encoding_method.lower() in cls._decoders
+        )
 
     @classmethod
     def RegisterDecoder(cls, decoder):
