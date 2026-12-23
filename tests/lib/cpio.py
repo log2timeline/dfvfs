@@ -1,15 +1,49 @@
 #!/usr/bin/env python3
 """Tests for Copy in and out (CPIO) archive file."""
 
+import io
+import struct
+import types
 import unittest
 
+from dtfabric import errors as dtfabric_errors
+
 from dfvfs.lib import cpio
+from dfvfs.lib import data_format
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver
 
 from tests import test_lib as shared_test_lib
+
+
+class _BytesFile(io.BytesIO):
+    """BytesIO with get_size."""
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the file-like object interface.
+    # pylint: disable=invalid-name
+
+    def get_size(self):
+        """Returns byte length."""
+        return len(self.getvalue())
+
+
+class _FailReadFile:
+    """File object whose read raises OSError."""
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the file-like object interface.
+    # pylint: disable=invalid-name
+
+    def seek(self, _offset, _whence=0):
+        """No-op seek."""
+
+    def read(self, _size):
+        """Raises OSError."""
+        raise OSError("disk error")
 
 
 class CPIOArchiveFileEntryTest(shared_test_lib.BaseTestCase):
@@ -281,7 +315,190 @@ class CPIOArchiveFileTest(shared_test_lib.BaseTestCase):
 
         test_file.Close()
 
-    # TODO: add tests for ReadDataAtOffset
+    def testEdgeCasesAndDataFormatErrors(self):
+        """Tests CPIO edge cases and DataFormat error handling."""
+        test_file = cpio.CPIOArchiveFile()
+
+        # Closed state returns False / None.
+        self.assertFalse(test_file.FileEntryExistsByPath("syslog"))
+        self.assertIsNone(test_file.GetFileEntryByPath("syslog"))
+
+        # Unsupported CPIO signature raises OSError.
+        with self.assertRaises(OSError):
+            test_file.Open(_BytesFile(b"NOT_CPIO_DATA"))
+
+        # Big-endian binary CPIO with duplicate entry path.
+        def _MakeBigEndianEntry(name, data):
+            """Builds a single big-endian binary CPIO record."""
+            name_bytes = name.encode("utf-8") + b"\x00"
+            size = len(data)
+            header = struct.pack(
+                ">HHHHHHHHHHHHH",
+                0x71C7,
+                0,
+                1,
+                0o100644,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                len(name_bytes),
+                (size >> 16) & 0xFFFF,
+                size & 0xFFFF,
+            )
+            name_padding = b"\x00" * (len(name_bytes) % 2)
+            data_padding = b"\x00" * (len(data) % 2)
+            return header + name_bytes + name_padding + data + data_padding
+
+        big_endian_archive = (
+            _MakeBigEndianEntry("dup.txt", b"abc")
+            + _MakeBigEndianEntry("dup.txt", b"def")
+            + _MakeBigEndianEntry("TRAILER!!!", b"")
+        )
+        big_endian_file = cpio.CPIOArchiveFile()
+        big_endian_file.Open(_BytesFile(big_endian_archive))
+        self.assertEqual(big_endian_file.file_format, "bin-big-endian")
+        self.assertTrue(big_endian_file.FileEntryExistsByPath("dup.txt"))
+        big_endian_file.Close()
+
+        # Corrupt ODC and NEWC headers raise FileFormatError on int conversion.
+        odc_bad = _BytesFile(b"070707" + b"Z" * 70)
+        odc_file = cpio.CPIOArchiveFile()
+        odc_file.file_format = "odc"
+        with self.assertRaises(errors.FileFormatError):
+            odc_file._ReadFileEntry(odc_bad, 0)
+
+        newc_bad = _BytesFile(b"070701" + b"Z" * 104)
+        newc_file = cpio.CPIOArchiveFile()
+        newc_file.file_format = "newc"
+        with self.assertRaises(errors.FileFormatError):
+            newc_file._ReadFileEntry(newc_bad, 0)
+
+        # DataFormat error handling: missing file object, short read, OSError,
+        # MappingError, and stagnant variable-size GetSizeHint loop.
+        test_data_format = data_format.DataFormat()
+        with self.assertRaises(ValueError):
+            test_data_format._ReadData(None, 0, 4)
+
+        with self.assertRaises(errors.FileFormatError):
+            test_data_format._ReadData(_BytesFile(b"ab"), 0, 4)
+
+        with self.assertRaises(errors.FileFormatError):
+            test_data_format._ReadData(_FailReadFile(), 0, 4)
+
+        def _RaiseMappingError(_data, **_kwargs):
+            """Raises MappingError."""
+            raise dtfabric_errors.MappingError("bad map")
+
+        def _RaiseTooSmall(_data, **_kwargs):
+            """Raises ByteStreamTooSmallError."""
+            raise dtfabric_errors.ByteStreamTooSmallError("too small")
+
+        mapping_error_map = types.SimpleNamespace(
+            name="test_struct",
+            GetSizeHint=lambda context=None: 4,
+            MapByteStream=_RaiseMappingError,
+        )
+        with self.assertRaises(errors.FileFormatError):
+            test_data_format._ReadStructureFromFileObject(
+                _BytesFile(b"1234"), 0, mapping_error_map
+            )
+
+        stagnant_map = types.SimpleNamespace(
+            name="test_struct",
+            GetSizeHint=lambda context=None: 4,
+            MapByteStream=_RaiseTooSmall,
+        )
+        with self.assertRaises(errors.FileFormatError):
+            test_data_format._ReadStructureFromFileObject(
+                _BytesFile(b"1234"), 0, stagnant_map
+            )
+
+        # Closed ReadDataAtOffset raises OSError.
+        with self.assertRaises(OSError):
+            test_file.ReadDataAtOffset(0, 4)
+
+    def testMalformedCPIOHeadersRejected(self):
+        """Tests that crafted CPIO headers cannot loop forever or over-read."""
+
+        def _MakeNewcEntry(path_size_hex, file_size_hex, payload=b""):
+            """Builds a newc CPIO header with raw hex size fields."""
+            header = (
+                b"070701"
+                + b"00000001"  # inode
+                + b"000081a4"  # mode
+                + b"00000000"  # uid
+                + b"00000000"  # gid
+                + b"00000001"  # nlink
+                + b"00000000"  # mtime
+                + file_size_hex  # filesize
+                + b"00000000" * 4  # devmajor/minor, rdevmajor/minor
+                + path_size_hex  # namesize
+                + b"00000000"  # check
+            )
+            return header + payload
+
+        # Negative file_size that would otherwise make entry.size == 0.
+        negative_size_archive = _MakeNewcEntry(b"00000002", b"-0000070", b"a\x00")
+        with self.assertRaises(errors.FileFormatError):
+            cpio.CPIOArchiveFile().Open(_BytesFile(negative_size_archive))
+
+        # Negative path_size (would call read(-1)).
+        negative_path_archive = _MakeNewcEntry(b"      -1", b"00000000", b"a\x00")
+        with self.assertRaises(errors.FileFormatError):
+            cpio.CPIOArchiveFile().Open(_BytesFile(negative_path_archive))
+
+        # Oversized path_size (> 64 KiB).
+        huge_path_archive = _MakeNewcEntry(b"FFFFFFFF", b"00000000", b"a\x00")
+        with self.assertRaises(errors.FileFormatError):
+            cpio.CPIOArchiveFile().Open(_BytesFile(huge_path_archive))
+
+        # File size exceeding archive length.
+        oversized_file_archive = _MakeNewcEntry(b"00000002", b"00001000", b"a\x00")
+        with self.assertRaises(errors.FileFormatError):
+            cpio.CPIOArchiveFile().Open(_BytesFile(oversized_file_archive))
+
+        # Invalid signature on second entry.
+        valid_entry = _MakeNewcEntry(b"00000002", b"00000000", b"a\x00")
+        bad_second = valid_entry + b"BADSIG" + b"0" * 104
+        with self.assertRaises(errors.FileFormatError):
+            cpio.CPIOArchiveFile().Open(_BytesFile(bad_second))
+
+        # Non-UTF-8 path decoded with backslashreplace instead of crashing.
+        trailer = _MakeNewcEntry(
+            b"0000000b", b"00000000", b"TRAILER!!!\x00\x00\x00\x00"
+        )
+        non_utf8_archive = (
+            _MakeNewcEntry(b"00000003", b"00000000", b"\xffa\x00\x00\x00\x00") + trailer
+        )
+        archive_file = cpio.CPIOArchiveFile()
+        archive_file.Open(_BytesFile(non_utf8_archive))
+        self.assertTrue(archive_file.FileEntryExistsByPath("\\xffa"))
+        archive_file.Close()
+
+        # Archive exceeding _MAXIMUM_NUMBER_OF_FILE_ENTRIES raises FileFormatError,
+        # including when entries reuse duplicate paths.
+        two_entry_archive = (
+            _MakeNewcEntry(b"00000002", b"00000000", b"a\x00")
+            + _MakeNewcEntry(b"00000002", b"00000000", b"b\x00")
+            + trailer
+        )
+        capped_archive = cpio.CPIOArchiveFile()
+        setattr(capped_archive, "_MAXIMUM_NUMBER_OF_FILE_ENTRIES", 1)
+        with self.assertRaises(errors.FileFormatError):
+            capped_archive.Open(_BytesFile(two_entry_archive))
+
+        duplicate_archive = (
+            _MakeNewcEntry(b"00000002", b"00000000", b"a\x00")
+            + _MakeNewcEntry(b"00000002", b"00000000", b"a\x00")
+            + trailer
+        )
+        capped_dup_archive = cpio.CPIOArchiveFile()
+        setattr(capped_dup_archive, "_MAXIMUM_NUMBER_OF_FILE_ENTRIES", 1)
+        with self.assertRaises(errors.FileFormatError):
+            capped_dup_archive.Open(_BytesFile(duplicate_archive))
 
 
 if __name__ == "__main__":
