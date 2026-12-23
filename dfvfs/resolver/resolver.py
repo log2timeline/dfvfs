@@ -37,51 +37,6 @@ class Resolver:
         return path
 
     @classmethod
-    def _ResolveRealPath(cls, path):
-        """Resolves a path, following symlinks before applying '..' segments.
-
-        On Windows, os.path.realpath() calls normpath() first, which lexically
-        collapses '<symlink>/..' before resolving '<symlink>', and preserves
-        leading '\\\\?\\' prefixes returned by os.readlink(). Resolving
-        incrementally around '..' segments and stripping extended-length
-        prefixes preserves symlink traversal order and canonical path format.
-
-        Args:
-          path (str): filesystem path.
-
-        Returns:
-          str: resolved filesystem path.
-        """
-        if not cls._OS_IS_WINDOWS:
-            return os.path.realpath(path)
-
-        normalized_path = path
-        if os.path.altsep:
-            normalized_path = normalized_path.replace(os.path.altsep, os.path.sep)
-        normalized_path = cls._StripWindowsExtendedPrefix(normalized_path)
-
-        drive, tail = os.path.splitdrive(normalized_path)
-        if tail.startswith(os.path.sep):
-            current_path = (
-                f"{drive:s}{os.path.sep:s}" if drive else os.path.realpath(os.path.sep)
-            )
-            tail = tail.lstrip(os.path.sep)
-        elif drive:
-            current_path = os.path.realpath(f"{drive:s}.")
-        else:
-            current_path = os.path.realpath(".")
-
-        for component in tail.split(os.path.sep):
-            if not component or component == ".":
-                continue
-            if component == "..":
-                current_path = os.path.dirname(os.path.realpath(current_path))
-            else:
-                current_path = os.path.join(current_path, component)
-
-        return cls._StripWindowsExtendedPrefix(os.path.realpath(current_path))
-
-    @classmethod
     def _GetResolverHelper(cls, type_indicator):
         """Retrieves the path specification resolver helper for the specified type.
 
@@ -203,9 +158,9 @@ class Resolver:
             if mount_path and mount_path[-1] == os.path.sep:
                 mount_path = mount_path[:-1]
 
-            resolved_mount_path = cls._ResolveRealPath(mount_path_spec.location)
+            resolved_mount_path = cls.ResolveRealPath(mount_path_spec.location)
             joined_location = "".join([mount_path, location])
-            resolved_location = cls._ResolveRealPath(joined_location)
+            resolved_location = cls.ResolveRealPath(joined_location)
 
             try:
                 common_path = os.path.commonpath(
@@ -226,7 +181,7 @@ class Resolver:
             if stripped_location and stripped_joined_location:
                 joined_parent, link_name = os.path.split(stripped_joined_location)
                 if link_name and link_name not in (".", ".."):
-                    resolved_parent = cls._ResolveRealPath(joined_parent or os.path.sep)
+                    resolved_parent = cls.ResolveRealPath(joined_parent or os.path.sep)
                     candidate_link = os.path.join(resolved_parent, link_name)
                     if os.path.islink(candidate_link):
                         try:
@@ -279,6 +234,51 @@ class Resolver:
             resolver_context,
             preserve_os_mount=preserve_os_mount,
         )
+
+    @classmethod
+    def ResolveRealPath(cls, path):
+        """Resolves a path, following symlinks before applying '..' segments.
+
+        On Windows, os.path.realpath() calls normpath() first, which lexically
+        collapses '<symlink>/..' before resolving '<symlink>', and preserves
+        leading '\\\\?\\' prefixes returned by os.readlink(). Resolving
+        incrementally around '..' segments and stripping extended-length
+        prefixes preserves symlink traversal order and canonical path format.
+
+        Args:
+          path (str): filesystem path.
+
+        Returns:
+          str: resolved filesystem path.
+        """
+        if not cls._OS_IS_WINDOWS:
+            return os.path.realpath(path)
+
+        normalized_path = path
+        if os.path.altsep:
+            normalized_path = normalized_path.replace(os.path.altsep, os.path.sep)
+        normalized_path = cls._StripWindowsExtendedPrefix(normalized_path)
+
+        drive, tail = os.path.splitdrive(normalized_path)
+        if tail.startswith(os.path.sep):
+            current_path = (
+                f"{drive:s}{os.path.sep:s}" if drive else os.path.realpath(os.path.sep)
+            )
+            tail = tail.lstrip(os.path.sep)
+        elif drive:
+            current_path = os.path.realpath(f"{drive:s}.")
+        else:
+            current_path = os.path.realpath(".")
+
+        for component in tail.split(os.path.sep):
+            if not component or component == ".":
+                continue
+            if component == "..":
+                current_path = os.path.dirname(os.path.realpath(current_path))
+            else:
+                current_path = os.path.join(current_path, component)
+
+        return cls._StripWindowsExtendedPrefix(os.path.realpath(current_path))
 
     @classmethod
     def OpenFileEntry(cls, path_spec_object, resolver_context=None):

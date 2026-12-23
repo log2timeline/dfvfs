@@ -56,7 +56,7 @@ class OSFile(file_io.FileIO):
             resolved_path_spec = resolver.Resolver.ResolveMountPoint(
                 self._path_spec, resolver_context=self._resolver_context
             )
-            location = os.path.realpath(resolved_path_spec.location)
+            location = resolver.Resolver.ResolveRealPath(resolved_path_spec.location)
 
         # Windows does not support running os.stat on device files so we use
         # libsmdev to do an initial check.
