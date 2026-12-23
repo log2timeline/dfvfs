@@ -157,7 +157,7 @@ dd if=/dev/zero of="${IMAGE_FILE}" bs=${SECTOR_SIZE} count=$(( IMAGE_SIZE / SECT
 
 mkfs.fat -F 12 -n "FAT12_TEST" -S ${SECTOR_SIZE} ${IMAGE_FILE}
 
-sudo mount -o loop,rw,gid="${CURRENT_GID}"uid="${CURRENT_UID}" "${IMAGE_FILE}" "${MOUNT_POINT}"
+sudo mount -o loop,rw,gid="${CURRENT_GID}",uid="${CURRENT_UID}" "${IMAGE_FILE}" "${MOUNT_POINT}"
 
 create_test_file_entries_without_link "${MOUNT_POINT}"
 
@@ -636,7 +636,7 @@ dd if=/dev/zero of="${IMAGE_FILE}" bs=${SECTOR_SIZE} count=$(( IMAGE_SIZE / SECT
 
 hformat -f -l "hfs_test" "${IMAGE_FILE}" 0
 
-sudo mount -o loop,rw,gid="${CURRENT_GID}"uid="${CURRENT_UID}" "${IMAGE_FILE}" "${MOUNT_POINT}"
+sudo mount -o loop,rw,gid="${CURRENT_GID}",uid="${CURRENT_UID}" "${IMAGE_FILE}" "${MOUNT_POINT}"
 
 sudo chown "${USERNAME}" "${MOUNT_POINT}"
 
