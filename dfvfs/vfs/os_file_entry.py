@@ -172,6 +172,48 @@ class OSFileEntry(file_entry.FileEntry):
             self._file_system, self.path_spec, resolved_location=self._location
         )
 
+    @classmethod
+    def _ResolveRealPath(cls, path):
+        """Resolves a path, following symlinks before applying '..' segments.
+
+        On Windows, os.path.realpath() calls normpath() first, which lexically
+        collapses '<symlink>/..' before resolving '<symlink>'. Resolving
+        incrementally around '..' segments preserves symlink traversal order.
+
+        Args:
+          path (str): filesystem path.
+
+        Returns:
+          str: resolved filesystem path.
+        """
+        if not cls._OS_IS_WINDOWS:
+            return os.path.realpath(path)
+
+        normalized_path = path
+        if os.path.altsep:
+            normalized_path = normalized_path.replace(os.path.altsep, os.path.sep)
+
+        drive, tail = os.path.splitdrive(normalized_path)
+        if tail.startswith(os.path.sep):
+            current_path = (
+                f"{drive:s}{os.path.sep:s}" if drive else os.path.realpath(os.path.sep)
+            )
+            tail = tail.lstrip(os.path.sep)
+        elif drive:
+            current_path = os.path.realpath(f"{drive:s}.")
+        else:
+            current_path = os.path.realpath(".")
+
+        for component in tail.split(os.path.sep):
+            if not component or component == ".":
+                continue
+            if component == "..":
+                current_path = os.path.dirname(os.path.realpath(current_path))
+            else:
+                current_path = os.path.join(current_path, component)
+
+        return os.path.realpath(current_path)
+
     def _GetRawLink(self):
         """Retrieves the host-path target of a symbolic link.
 
@@ -190,13 +232,13 @@ class OSFileEntry(file_entry.FileEntry):
         separators = os.path.sep + (os.path.altsep or "")
         stripped_link = link.rstrip(separators)
         if not stripped_link:
-            return os.path.realpath(link)
+            return self._ResolveRealPath(link)
 
         parent_directory, basename = os.path.split(stripped_link)
         if basename in ("", ".", ".."):
-            return os.path.realpath(link)
+            return self._ResolveRealPath(link)
 
-        resolved_parent = os.path.realpath(parent_directory or ".")
+        resolved_parent = self._ResolveRealPath(parent_directory or ".")
         return os.path.join(resolved_parent, basename)
 
     def _GetLink(self):

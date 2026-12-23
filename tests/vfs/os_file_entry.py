@@ -269,6 +269,29 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
             )
             self.assertEqual(parent_dotdot_entry._GetLink(), safe_dir)
 
+            # Simulate Windows ntpath.realpath() which calls normpath() first
+            # and would lexically collapse '<symlink>/..' if '..' were passed.
+            original_os_is_windows = os_file_entry.OSFileEntry._OS_IS_WINDOWS
+            original_realpath = os.path.realpath
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = True
+            os.path.realpath = lambda path: original_realpath(os.path.normpath(path))
+            try:
+                win_dotdot_entry = self._file_system.GetFileEntryByPathSpec(
+                    path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_OS, location=dotdot_link
+                    )
+                )
+                self.assertEqual(win_dotdot_entry._GetLink(), safe_target)
+                win_parent_entry = self._file_system.GetFileEntryByPathSpec(
+                    path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_OS, location=parent_dotdot_link
+                    )
+                )
+                self.assertEqual(win_parent_entry._GetLink(), safe_dir)
+            finally:
+                os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_os_is_windows
+                os.path.realpath = original_realpath
+
             # Mounted symlink traversing <outside_dir_symlink>/.. cannot hide a
             # mount escape behind lexical '..' collapse.
             mount_root = os.path.join(temp_path, "mount_root")
@@ -294,7 +317,7 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
                 )
                 mounted_sub_spec = path_spec_factory.Factory.NewPathSpec(
                     definitions.TYPE_INDICATOR_OS,
-                    location="/sub",
+                    location=f"{os.path.sep:s}sub",
                     parent=mount_spec,
                 )
                 mounted_sub_entry = self._file_system.GetFileEntryByPathSpec(
