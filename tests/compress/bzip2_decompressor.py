@@ -25,6 +25,19 @@ class BZIP2DecompressorTestCase(test_lib.DecompressorTestCase):
         uncompressed_data, _ = decompressor.Decompress(compressed_data)
         expected_uncompressed_data = b"This is a test."
         self.assertEqual(uncompressed_data, expected_uncompressed_data)
+        self.assertTrue(decompressor.eof)
+
+        # Bounded max_length decompression yields chunks until EOF.
+        bounded_decompressor = bzip2_decompressor.BZIP2Decompressor()
+        chunks = []
+        remaining = compressed_data
+        while not bounded_decompressor.eof:
+            chunk, remaining = bounded_decompressor.Decompress(remaining, max_length=4)
+            self.assertLessEqual(len(chunk), 4)
+            chunks.append(chunk)
+            if not bounded_decompressor.needs_input:
+                remaining = b""
+        self.assertEqual(b"".join(chunks), expected_uncompressed_data)
 
         # Test to trigger bz2 raising EOFError.
         with self.assertRaises(errors.BackEndError):
