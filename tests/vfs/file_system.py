@@ -102,7 +102,9 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
         def _ReferenceJoinPath(path_segments):
             """Joins path segments without the fast path."""
             separator = test_file_system.PATH_SEPARATOR
-            path_segments = [segment.split(separator) for segment in path_segments]
+            path_segments = [
+                segment.split(separator) for segment in path_segments if segment
+            ]
             path_segments = [
                 element for sublist in path_segments for element in sublist
             ]
@@ -110,6 +112,7 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
             return "".join([separator, separator.join(path_segments)])
 
         values = [
+            None,
             "",
             "/",
             "//",

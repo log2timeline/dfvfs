@@ -221,15 +221,13 @@ class FileSystem:
                 ):
                     return f"{location:s}{path_separator:s}{name:s}"
 
-        # Remove None and empty path segments.
-        path_segments = [segment for segment in path_segments if segment]
-
         # This is an optimized way to combine the path segments into a single path
         # and combine multiple successive path separators to one.
 
-        # Split all the path segments based on the path (segment) separator.
+        # Split all the path segments based on the path (segment) separator and
+        # ignore None and empty path segments.
         path_segments = [
-            segment.split(self.PATH_SEPARATOR) for segment in path_segments
+            segment.split(self.PATH_SEPARATOR) for segment in path_segments if segment
         ]
 
         # Flatten the sublists into one list.
