@@ -73,6 +73,7 @@ class SGZIPImageFile(data_format.DataFormat):
         self._cached_block_number = None
         self._current_offset = 0
         self._file_object = None
+        self._last_data_block_number = None
 
         self.block_size = None
         self.media_size = 0
@@ -100,8 +101,12 @@ class SGZIPImageFile(data_format.DataFormat):
                 self._file_object, compressed_data_offset, compressed_data_size
             )
 
+            # Limit the size of the uncompressed data, where 1 additional byte is
+            # used to detect a block that exceeds the block size.
             decompressor = zlib_decompressor.ZlibDecompressor()
-            block_data, _ = decompressor.Decompress(compressed_data)
+            block_data, _ = decompressor.Decompress(
+                compressed_data, max_length=self.block_size + 1
+            )
 
         except (errors.BackEndError, errors.FileFormatError) as exception:
             raise OSError(
@@ -113,6 +118,21 @@ class SGZIPImageFile(data_format.DataFormat):
                 (
                     f"Size of uncompressed data of block: {block_number:d} exceeds "
                     f"block size."
+                )
+            )
+
+        if not decompressor.eof:
+            raise OSError(f"Truncated compressed data of block: {block_number:d}.")
+
+        if (
+            self._last_data_block_number is not None
+            and block_number < self._last_data_block_number
+            and len(block_data) != self.block_size
+        ):
+            raise OSError(
+                (
+                    f"Size of uncompressed data of block: {block_number:d} is less "
+                    f"than block size."
                 )
             )
 
@@ -226,23 +246,26 @@ class SGZIPImageFile(data_format.DataFormat):
         Raises:
           OSError: if the file-like object could not be opened.
         """
+        self.close()
+
         try:
             self._ReadFileHeader(file_object)
             self._ReadIndex(file_object, file_object.get_size())
 
-        except errors.FileFormatError as exception:
-            self._block_offsets = []
+            self._file_object = file_object
+
+            # The media size is not stored in the file and is determined from
+            # the size of the last block that contains data.
+            for block_number in range(self.number_of_blocks - 1, -1, -1):
+                block_data = self._ReadBlock(block_number)
+                if block_data:
+                    self._last_data_block_number = block_number
+                    self.media_size = (block_number * self.block_size) + len(block_data)
+                    break
+
+        except (errors.FileFormatError, OSError) as exception:
+            self.close()
             raise OSError(f"Unable to open SGZIP image with error: {exception!s}")
-
-        self._file_object = file_object
-
-        # The media size is not stored in the file and is determined from
-        # the size of the last block that contains data.
-        for block_number in range(self.number_of_blocks - 1, -1, -1):
-            block_data = self._ReadBlock(block_number)
-            if block_data:
-                self.media_size = (block_number * self.block_size) + len(block_data)
-                break
 
     # Note: that the following functions do not follow the style guide
     # because they are part of the file-like object interface.
@@ -253,7 +276,13 @@ class SGZIPImageFile(data_format.DataFormat):
         self._block_offsets = []
         self._cached_block_data = b""
         self._cached_block_number = None
+        self._current_offset = 0
         self._file_object = None
+        self._last_data_block_number = None
+
+        self.block_size = None
+        self.media_size = 0
+        self.number_of_blocks = 0
 
     def read(self, size=None):
         """Reads a byte string from the SGZIP image at the current offset.

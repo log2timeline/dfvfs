@@ -2,11 +2,16 @@
 """Tests for the Seekable GZIP (SGZIP) storage media image file."""
 
 import os
+import struct
 import unittest
+import zlib
 
+from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import sgzipfile
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
+from dfvfs.resolver import context
 from dfvfs.resolver import resolver
 
 from tests import test_lib as shared_test_lib
@@ -14,6 +19,44 @@ from tests import test_lib as shared_test_lib
 
 class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
     """Tests a SGZIP storage media image file-like object."""
+
+    _BLOCK_SIZE = 16
+
+    def _CreateFileObject(self, compressed_blocks, index=None):
+        """Creates a file-like object of a SGZIP image.
+
+        Args:
+          compressed_blocks (list[bytes]): zlib compressed data of the blocks.
+          index (Optional[list[int]]): index entries, where None indicates
+              the index entries should be determined from the blocks.
+
+        Returns:
+          FakeFile: file-like object of the SGZIP image.
+        """
+        data_segments = [b"sgz", struct.pack("<I", self._BLOCK_SIZE), b"gzip"]
+        block_end_offsets = []
+        block_end_offset = 0
+        for compressed_data in compressed_blocks:
+            data_segments.extend(
+                [struct.pack("<I", len(compressed_data)), compressed_data]
+            )
+            block_end_offset += len(compressed_data)
+            block_end_offsets.append(block_end_offset)
+
+        if index is None:
+            index = block_end_offsets
+
+        data_segments.append(struct.pack(f"<{len(index):d}Q", *index))
+        data_segments.extend([struct.pack("<I", len(index)), b"sgzidx"])
+
+        file_object = fake_file_io.FakeFile(
+            context.Context(),
+            fake_path_spec.FakePathSpec(location="/image.sgz"),
+            b"".join(data_segments),
+        )
+        file_object.Open()
+
+        return file_object
 
     def _OpenTestFile(self, path_segments):
         """Opens a test file.
@@ -58,6 +101,83 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(OSError):
             test_file.Open(file_object)
+
+    def testOpenAfterError(self):
+        """Test the Open function after an error and on an opened file."""
+        first_block = zlib.compress(b"A" * 16)
+        last_block = zlib.compress(b"B" * 4)
+
+        test_file = sgzipfile.SGZIPImageFile()
+
+        # Test with corrupt compressed data in the last block.
+        with self.assertRaises(OSError):
+            test_file.Open(self._CreateFileObject([first_block, b"\xff" * 8]))
+
+        self.assertIsNone(test_file.block_size)
+        self.assertEqual(test_file.media_size, 0)
+        self.assertEqual(test_file.number_of_blocks, 0)
+
+        with self.assertRaises(OSError):
+            test_file.get_size()
+
+        for _ in range(2):
+            test_file.Open(self._CreateFileObject([first_block, last_block]))
+
+            self.assertEqual(test_file.get_offset(), 0)
+            self.assertEqual(test_file.number_of_blocks, 2)
+            self.assertEqual(test_file.read(), b"A" * 16 + b"B" * 4)
+
+        test_file.close()
+
+        self.assertIsNone(test_file.block_size)
+        self.assertEqual(test_file.media_size, 0)
+        self.assertEqual(test_file.number_of_blocks, 0)
+
+    def testOpenInvalidIndex(self):
+        """Test the Open function with invalid index entries."""
+        block = zlib.compress(b"A" * 16)
+
+        for index in (
+            # No index entries.
+            [],
+            # Index entry less than the previous index entry.
+            [len(block), len(block) - 1],
+            # Index entry out of bounds.
+            [len(block), len(block) * 100],
+        ):
+            test_file = sgzipfile.SGZIPImageFile()
+
+            with self.assertRaises(OSError):
+                test_file.Open(self._CreateFileObject([block, block], index=index))
+
+    def testReadInvalidBlock(self):
+        """Test the read functionality with an invalid block."""
+        first_block = zlib.compress(b"A" * 16)
+        last_block = zlib.compress(b"C" * 4)
+
+        for invalid_block, error_message in (
+            # Block without the zlib checksum.
+            (zlib.compress(b"B" * 16)[:-4], "Truncated compressed data"),
+            (zlib.compress(b"B" * 17), "exceeds block size"),
+            (zlib.compress(b"B" * 1024 * 1024), "exceeds block size"),
+            (zlib.compress(b"B" * 8), "less than block size"),
+            (zlib.compress(b""), "less than block size"),
+        ):
+            file_object = self._CreateFileObject(
+                [first_block, invalid_block, last_block, zlib.compress(b"")]
+            )
+            test_file = sgzipfile.SGZIPImageFile()
+            test_file.Open(file_object)
+
+            try:
+                self.assertEqual(test_file.get_size(), 36)
+                self.assertEqual(test_file.read(16), b"A" * 16)
+
+                with self.assertRaisesRegex(OSError, error_message):
+                    test_file.read()
+
+            finally:
+                test_file.close()
 
     def testSeek(self):
         """Test the seek functionality."""
