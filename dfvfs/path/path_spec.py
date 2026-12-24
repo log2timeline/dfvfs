@@ -97,22 +97,6 @@ class PathSpec:
 
         return "".join(string_parts)
 
-    def GetOwnComparableKey(self):
-        """Retrieves a collision-resistant key for this path spec level only.
-
-        Returns:
-          tuple[str, object]: type indicator and key for this path specification
-              level without its parent chain.
-        """
-        previous = getattr(_COMPARABLE_LOCAL, "skip_parent", False)
-        _COMPARABLE_LOCAL.skip_parent = True
-        try:
-            own_comparable = self.comparable
-        finally:
-            _COMPARABLE_LOCAL.skip_parent = previous
-
-        return (self.type_indicator, own_comparable)
-
     def GetComparableTuple(self):
         """Retrieves a structured, collision-resistant key for the path spec.
 
@@ -135,6 +119,22 @@ class PathSpec:
             current = current.parent
 
         return tuple(node.GetOwnComparableKey() for node in reversed(chain))
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, object]: type indicator and key for this path specification
+              level without its parent chain.
+        """
+        previous = getattr(_COMPARABLE_LOCAL, "skip_parent", False)
+        _COMPARABLE_LOCAL.skip_parent = True
+        try:
+            own_comparable = self.comparable
+        finally:
+            _COMPARABLE_LOCAL.skip_parent = previous
+
+        return (self.type_indicator, own_comparable)
 
     @property
     def comparable(self):

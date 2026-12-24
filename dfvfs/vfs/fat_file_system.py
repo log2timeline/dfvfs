@@ -64,11 +64,13 @@ class FATFileSystem(file_system.FileSystem):
 
         fsfat_volume = pyfsfat.volume()
         fsfat_volume.open_file_object(file_object)
+        succeeded = False
         try:
             fsfat_root_directory = fsfat_volume.get_root_directory()
-        except Exception:
-            fsfat_volume.close()
-            raise
+            succeeded = True
+        finally:
+            if not succeeded:
+                fsfat_volume.close()
 
         self._file_object = file_object
         self._fsfat_volume = fsfat_volume

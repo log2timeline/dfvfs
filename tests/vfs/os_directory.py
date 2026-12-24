@@ -4,6 +4,7 @@
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import os_directory
@@ -51,8 +52,6 @@ class OSDirectoryTest(shared_test_lib.BaseTestCase):
 
     def testMountedAndErrorHandling(self):
         """Tests mounted OSDirectory and PermissionError/OSError wrapping."""
-        from dfvfs.lib import errors  # pylint: disable=import-outside-toplevel
-
         self._resolver_context.RegisterMountPoint("test_mount", self._os_path_spec)
         try:
             mount_spec = path_spec_factory.Factory.NewPathSpec(

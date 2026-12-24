@@ -10,6 +10,7 @@ except ImportError:
     pykeramics_vfs = None
 
 from dfvfs.helpers import file_system_searcher
+from dfvfs.helpers import windows_path_resolver
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
@@ -175,10 +176,6 @@ class KeramicsFileSystemTest(shared_test_lib.BaseTestCase):
             ).ComparePathSpecLocation(escape_spec, file_system, mount_point=subdir_spec)
 
         # WindowsPathResolver resolves and formats Keramics paths cleanly.
-        from dfvfs.helpers import (  # pylint: disable=import-outside-toplevel
-            windows_path_resolver,
-        )
-
         win_resolver = windows_path_resolver.WindowsPathResolver(file_system, root_spec)
         resolved = win_resolver.ResolvePath("C:\\a_directory\\a_file")
         self.assertIsNotNone(resolved)

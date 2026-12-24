@@ -774,7 +774,10 @@ class GlobRawFileTest(shared_test_lib.BaseTestCase):
 
         # Alphabetical schema raises RuntimeError instead of looping forever
         # when all 26 single-letter segments (.a .. .z) exist.
-        alpha_segments = [f"image.{chr(ord('a') + index):s}" for index in range(26)]
+        alpha_segments = []
+        for index in range(26):
+            suffix = chr(ord("a") + index)
+            alpha_segments.append(f"image.{suffix:s}")
         alpha_file_system = self._BuildFileFakeFileSystem(alpha_segments, [])
         alpha_spec = raw_path_spec.RawPathSpec(
             parent=fake_path_spec.FakePathSpec(location="/image.a")

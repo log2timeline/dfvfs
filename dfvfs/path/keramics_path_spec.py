@@ -33,6 +33,38 @@ class KeramicsPathSpec(path_spec.PathSpec):
         self.data_stream = data_stream
         self.location = location
 
+    @property
+    def comparable(self):
+        """str: comparable representation of the path specification."""
+        location_string = self._GetLocationString()
+        string_parts = [f"location: {location_string:s}"]
+        if self.data_stream:
+            string_parts.append(f"data stream: {self.data_stream:s}")
+        return self._GetComparable(sub_comparable_string=", ".join(string_parts))
+
+    def _GetLocationString(self):
+        """Retrieves a deterministic string representation of the location.
+
+        Returns:
+          str: location string.
+        """
+        to_string = getattr(self.location, "to_string", None)
+        if callable(to_string):
+            # pylint: disable=not-callable
+            return to_string()
+        return str(self.location)
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and attribute tuple.
+        """
+        return (
+            self.type_indicator,
+            (self._GetLocationString(), self.data_stream or None),
+        )
+
     @classmethod
     def GetRootLocationString(cls, pykeramics_location):
         """Retrieves a string identifying the root of a Keramics VfsLocation.
@@ -67,38 +99,6 @@ class KeramicsPathSpec(path_spec.PathSpec):
             # pylint: disable=not-callable
             return to_string()
         return str(pykeramics_location)
-
-    def _GetLocationString(self):
-        """Retrieves a deterministic string representation of the location.
-
-        Returns:
-          str: location string.
-        """
-        to_string = getattr(self.location, "to_string", None)
-        if callable(to_string):
-            # pylint: disable=not-callable
-            return to_string()
-        return str(self.location)
-
-    def GetOwnComparableKey(self):
-        """Retrieves a collision-resistant key for this path spec level only.
-
-        Returns:
-          tuple[str, tuple]: type indicator and attribute tuple.
-        """
-        return (
-            self.type_indicator,
-            (self._GetLocationString(), self.data_stream or None),
-        )
-
-    @property
-    def comparable(self):
-        """str: comparable representation of the path specification."""
-        location_string = self._GetLocationString()
-        string_parts = [f"location: {location_string:s}"]
-        if self.data_stream:
-            string_parts.append(f"data stream: {self.data_stream:s}")
-        return self._GetComparable(sub_comparable_string=", ".join(string_parts))
 
 
 factory.Factory.RegisterPathSpec(KeramicsPathSpec)

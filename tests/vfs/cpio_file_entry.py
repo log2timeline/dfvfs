@@ -398,6 +398,8 @@ class CPIOFileEntryTest(shared_test_lib.BaseTestCase):
         def _NewcRecord(mode_hex, path_bytes, data_bytes):
             """Builds a padded newc CPIO record."""
             name_padded = path_bytes + b"\x00"
+            data_size = len(data_bytes)
+            name_size = len(name_padded)
             header = (
                 b"070701"
                 + b"00000001"
@@ -405,9 +407,9 @@ class CPIOFileEntryTest(shared_test_lib.BaseTestCase):
                 + b"00000000" * 2
                 + b"00000001"
                 + b"00000000"
-                + f"{len(data_bytes):08x}".encode("ascii")
+                + f"{data_size:08x}".encode("ascii")
                 + b"00000000" * 4
-                + f"{len(name_padded):08x}".encode("ascii")
+                + f"{name_size:08x}".encode("ascii")
                 + b"00000000"
             )
             head_and_name = header + name_padded

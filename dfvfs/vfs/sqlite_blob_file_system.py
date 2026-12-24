@@ -98,31 +98,6 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
 
         return has_rowid
 
-    def GetRowIdentifier(self, table_name, row_index):
-        """Retrieves the cached SQLite _rowid_ for a 0-based row index, if known.
-
-        Args:
-          table_name (str): name of the table.
-          row_index (int): 0-based row index.
-
-        Returns:
-          int: SQLite _rowid_ or None if not cached.
-        """
-        if not table_name:
-            return None
-        rowids = self._rowids_by_table.get(table_name.lower())
-        if not rowids:
-            return None
-        return rowids.get(row_index)
-
-    def IsUTF16Encoding(self):
-        """Determines if the SQLite database uses UTF-16 text encoding.
-
-        Returns:
-          bool: True if the database encoding is UTF-16.
-        """
-        return self._IsUTF16Encoding()
-
     def _IsUTF16Encoding(self):
         """Determines if the SQLite database uses UTF-16 text encoding.
 
@@ -139,7 +114,7 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
                 if rows and rows[0]:
                     encoding = rows[0][0]
                     if isinstance(encoding, bytes):
-                        encoding = encoding.decode("ascii", errors="ignore")
+                        encoding = encoding.decode("ascii", errors="backslashreplace")
                     self._is_utf16_encoding = str(encoding).upper().startswith("UTF-16")
 
         return self._is_utf16_encoding
@@ -379,6 +354,65 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
 
         return rows[0][0]
 
+    def GetDatabaseFile(self):
+        """Retrieves the SQLite database file object.
+
+        Returns:
+          SQLiteDatabaseFile: SQLite database file object.
+        """
+        return self._database_object
+
+    def GetFileEntryByPathSpec(self, path_spec):
+        """Retrieves a file entry for a path specification.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          FileEntry: a file entry or None.
+        """
+        row_index = getattr(path_spec, "row_index", None)
+        row_condition = getattr(path_spec, "row_condition", None)
+
+        # If no row_index or row_condition is provided, return a directory.
+        if row_index is None and row_condition is None:
+            table_name = getattr(path_spec, "table_name", None)
+            column_name = getattr(path_spec, "column_name", None)
+            if not self.HasColumn(table_name, column_name):
+                return None
+
+            return sqlite_blob_file_entry.SQLiteBlobFileEntry(
+                self._resolver_context, self, path_spec, is_root=True, is_virtual=True
+            )
+
+        if self._IsUTF16Encoding():
+            raw_size = self.GetBlobSizeByPathSpec(path_spec, exact_utf16_size=False)
+            if raw_size is None:
+                return None
+
+            blob_size = 0 if raw_size == 0 else None
+        else:
+            blob_size = self.GetBlobSizeByPathSpec(path_spec)
+            if blob_size is None:
+                return None
+
+        return sqlite_blob_file_entry.SQLiteBlobFileEntry(
+            self._resolver_context, self, path_spec, size=blob_size
+        )
+
+    def GetRootFileEntry(self):
+        """Retrieves the root file entry.
+
+        Returns:
+          FileEntry: a file entry or None.
+        """
+        path_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
+            table_name=self._path_spec.table_name,
+            column_name=self._path_spec.column_name,
+            parent=self._path_spec.parent,
+        )
+        return self.GetFileEntryByPathSpec(path_spec)
+
     def GetRowBlobSizes(self, table_name, column_name):
         """Retrieves (row_index, size) pairs for valid blob/text rows in one pass.
 
@@ -449,64 +483,22 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
         except OSError:
             return
 
-    def GetDatabaseFile(self):
-        """Retrieves the SQLite database file object.
-
-        Returns:
-          SQLiteDatabaseFile: SQLite database file object.
-        """
-        return self._database_object
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
+    def GetRowIdentifier(self, table_name, row_index):
+        """Retrieves the cached SQLite _rowid_ for a 0-based row index, if known.
 
         Args:
-          path_spec (PathSpec): path specification.
+          table_name (str): name of the table.
+          row_index (int): 0-based row index.
 
         Returns:
-          FileEntry: a file entry or None.
+          int: SQLite _rowid_ or None if not cached.
         """
-        row_index = getattr(path_spec, "row_index", None)
-        row_condition = getattr(path_spec, "row_condition", None)
-
-        # If no row_index or row_condition is provided, return a directory.
-        if row_index is None and row_condition is None:
-            table_name = getattr(path_spec, "table_name", None)
-            column_name = getattr(path_spec, "column_name", None)
-            if not self.HasColumn(table_name, column_name):
-                return None
-
-            return sqlite_blob_file_entry.SQLiteBlobFileEntry(
-                self._resolver_context, self, path_spec, is_root=True, is_virtual=True
-            )
-
-        if self._IsUTF16Encoding():
-            raw_size = self.GetBlobSizeByPathSpec(path_spec, exact_utf16_size=False)
-            if raw_size is None:
-                return None
-
-            blob_size = 0 if raw_size == 0 else None
-        else:
-            blob_size = self.GetBlobSizeByPathSpec(path_spec)
-            if blob_size is None:
-                return None
-
-        return sqlite_blob_file_entry.SQLiteBlobFileEntry(
-            self._resolver_context, self, path_spec, size=blob_size
-        )
-
-    def GetRootFileEntry(self):
-        """Retrieves the root file entry.
-
-        Returns:
-          FileEntry: a file entry or None.
-        """
-        path_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
-            table_name=self._path_spec.table_name,
-            column_name=self._path_spec.column_name,
-            parent=self._path_spec.parent,
-        )
-        return self.GetFileEntryByPathSpec(path_spec)
+        if not table_name:
+            return None
+        rowids = self._rowids_by_table.get(table_name.lower())
+        if not rowids:
+            return None
+        return rowids.get(row_index)
 
     def HasColumn(self, table_name, column_name):
         """Determines if a specific column exists in the specified table.
@@ -531,3 +523,11 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
             return False
 
         return self._database_object.HasColumn(table_name, column_name)
+
+    def IsUTF16Encoding(self):
+        """Determines if the SQLite database uses UTF-16 text encoding.
+
+        Returns:
+          bool: True if the database encoding is UTF-16.
+        """
+        return self._IsUTF16Encoding()

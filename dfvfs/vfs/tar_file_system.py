@@ -42,6 +42,17 @@ class TARFileSystem(file_system.ArchiveFileSystem):
         self._tar_file = None
         self._file_object = None
 
+    def _GetTARInfoByLocation(self, location):
+        """Retrieves the TAR info for a normalized location.
+
+        Args:
+          location (str): path location starting with '/'.
+
+        Returns:
+          tarfile.TarInfo: TAR info or None if not available.
+        """
+        return self._GetArchiveMemberByLocation(location)
+
     @classmethod
     def _IsArchiveMemberDirectory(cls, member):
         """Determines if a TAR member represents a directory.
@@ -53,17 +64,6 @@ class TARFileSystem(file_system.ArchiveFileSystem):
           bool: True if the TAR info represents a directory.
         """
         return member.isdir()
-
-    def _GetTARInfoByLocation(self, location):
-        """Retrieves the TAR info for a normalized location.
-
-        Args:
-          location (str): path location starting with '/'.
-
-        Returns:
-          tarfile.TarInfo: TAR info or None if not available.
-        """
-        return self._GetArchiveMemberByLocation(location)
 
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.

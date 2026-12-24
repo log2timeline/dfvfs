@@ -18,6 +18,24 @@ class KeyChain:
         self._credentials_per_path_spec = {}
 
     @classmethod
+    def _GetPathSpecKey(cls, path_spec):
+        """Retrieves a lookup key for a path specification.
+
+        For ENCRYPTED_STREAM path specifications, cipher_mode is itself a
+        credential and is excluded from the lookup key across the entire parent
+        chain so credentials extracted from a path specification with
+        cipher_mode can be looked up by one without cipher_mode.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          tuple: comparable lookup key.
+        """
+        key = path_spec.GetComparableTuple()
+        return cls._NormalizeEncryptedStreamKey(key)
+
+    @classmethod
     def _NormalizeEncryptedStreamKey(cls, key):
         """Normalizes ENCRYPTED_STREAM nodes across a comparable tuple chain.
 
@@ -42,24 +60,6 @@ class KeyChain:
                 normalized.append(entry)
 
         return tuple(normalized)
-
-    @classmethod
-    def _GetPathSpecKey(cls, path_spec):
-        """Retrieves a lookup key for a path specification.
-
-        For ENCRYPTED_STREAM path specifications, cipher_mode is itself a
-        credential and is excluded from the lookup key across the entire parent
-        chain so credentials extracted from a path specification with
-        cipher_mode can be looked up by one without cipher_mode.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          tuple: comparable lookup key.
-        """
-        key = path_spec.GetComparableTuple()
-        return cls._NormalizeEncryptedStreamKey(key)
 
     def DeleteCredential(self, path_spec, identifier):
         """Deletes a specific credential from the key chain.

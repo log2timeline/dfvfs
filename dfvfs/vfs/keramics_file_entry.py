@@ -186,6 +186,22 @@ class KeramicsFileEntry(file_entry.FileEntry):
             self._file_system, self.path_spec, self._keramics_file_entry
         )
 
+    def _GetLink(self):
+        """Retrieves the link.
+
+        Returns:
+          str: full path of the linked file entry.
+        """
+        if self._link is None:
+            self._link = ""
+            link_target = getattr(
+                self._keramics_file_entry, "symbolic_link_target", None
+            )
+            if link_target is not None:
+                self._link = f"{link_target!s}"
+
+        return self._link
+
     def _GetStatAttribute(self):
         """Retrieves a stat attribute.
 
@@ -323,22 +339,6 @@ class KeramicsFileEntry(file_entry.FileEntry):
             raise errors.NotSupported(f"Named data stream: {name:s} not yet supported.")
 
         return self._keramics_file_entry.get_data_stream()
-
-    def _GetLink(self):
-        """Retrieves the link.
-
-        Returns:
-          str: full path of the linked file entry.
-        """
-        if self._link is None:
-            self._link = ""
-            link_target = getattr(
-                self._keramics_file_entry, "symbolic_link_target", None
-            )
-            if link_target is not None:
-                self._link = f"{link_target!s}"
-
-        return self._link
 
     def GetLinkedFileEntry(self):
         """Retrieves the linked file entry, for example for a symbolic link.

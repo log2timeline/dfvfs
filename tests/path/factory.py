@@ -55,9 +55,10 @@ class FactoryTest(unittest.TestCase):
             (definitions.TYPE_INDICATOR_APM, "entry_index", "/p1"),
             (definitions.TYPE_INDICATOR_GPT, "entry_index", "/p1"),
         ):
+            field_label = index_field.replace("_", " ")
             injected = factory.Factory.NewPathSpec(
                 type_indicator,
-                location=f"{location_prefix:s}, {index_field.replace('_', ' '):s}: 1",
+                location=f"{location_prefix:s}, {field_label:s}: 1",
                 parent=test_path_spec,
             )
             structured = factory.Factory.NewPathSpec(

@@ -238,33 +238,6 @@ class OSFileEntry(file_entry.FileEntry):
             self._file_system, self.path_spec, resolved_location=self._location
         )
 
-    def _GetRawLink(self):
-        """Retrieves the host-path target of a symbolic link.
-
-        Returns:
-          str: host path of the linked file entry or empty string.
-        """
-        if self._location is None or not self.IsLink():
-            return ""
-
-        try:
-            link = os.readlink(self._lookup_location)
-        except OSError:
-            return ""
-
-        link = os.path.join(os.path.dirname(self._lookup_location), link)
-        separators = os.path.sep + (os.path.altsep or "")
-        stripped_link = link.rstrip(separators)
-        if not stripped_link:
-            return resolver.Resolver.ResolveRealPath(link)
-
-        parent_directory, basename = os.path.split(stripped_link)
-        if basename in ("", ".", ".."):
-            return resolver.Resolver.ResolveRealPath(link)
-
-        resolved_parent = resolver.Resolver.ResolveRealPath(parent_directory or ".")
-        return os.path.join(resolved_parent, basename)
-
     def _GetLink(self):
         """Retrieves the link.
 
@@ -312,6 +285,33 @@ class OSFileEntry(file_entry.FileEntry):
                     self._link = ""
 
         return self._link
+
+    def _GetRawLink(self):
+        """Retrieves the host-path target of a symbolic link.
+
+        Returns:
+          str: host path of the linked file entry or empty string.
+        """
+        if self._location is None or not self.IsLink():
+            return ""
+
+        try:
+            link = os.readlink(self._lookup_location)
+        except OSError:
+            return ""
+
+        link = os.path.join(os.path.dirname(self._lookup_location), link)
+        separators = os.path.sep + (os.path.altsep or "")
+        stripped_link = link.rstrip(separators)
+        if not stripped_link:
+            return resolver.Resolver.ResolveRealPath(link)
+
+        parent_directory, basename = os.path.split(stripped_link)
+        if basename in ("", ".", ".."):
+            return resolver.Resolver.ResolveRealPath(link)
+
+        resolved_parent = resolver.Resolver.ResolveRealPath(parent_directory or ".")
+        return os.path.join(resolved_parent, basename)
 
     def _GetStatAttribute(self):
         """Retrieves a stat attribute.

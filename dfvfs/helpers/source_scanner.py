@@ -425,6 +425,39 @@ class SourceScanner:
     # TODO: add functions to check if path spec type is a storage media image type, file
     # system type, etc.
 
+    @classmethod
+    def _GetFileSystemTypePrecedence(cls):
+        """Retrieves file system type precedence using current preferred back-ends.
+
+        Returns:
+          tuple[str, ...]: ordered file system type indicators.
+        """
+        return (
+            definitions.PREFERRED_EXT_BACK_END,
+            definitions.PREFERRED_HFS_BACK_END,
+            definitions.PREFERRED_NTFS_BACK_END,
+            definitions.TYPE_INDICATOR_XFS,
+            definitions.TYPE_INDICATOR_APFS,
+            definitions.TYPE_INDICATOR_TSK,
+            definitions.PREFERRED_FAT_BACK_END,
+        )
+
+    def _GetScanNodeDepth(self, scan_node):
+        """Determines the nesting depth of a scan node from its parent chain.
+
+        Args:
+          scan_node (SourceScanNode): source scan node.
+
+        Returns:
+          int: depth of the scan node, capped at _MAXIMUM_SCAN_DEPTH.
+        """
+        depth = 0
+        parent_node = scan_node.parent_node
+        while parent_node is not None and depth < self._MAXIMUM_SCAN_DEPTH:
+            depth += 1
+            parent_node = parent_node.parent_node
+        return depth
+
     def _PartitionTableHasPartitions(self, type_indicator, source_path_spec):
         """Determines if the partition table at the path specification has partitions.
 
@@ -471,23 +504,6 @@ class SourceScanner:
 
         return has_allocated_partition
 
-    @classmethod
-    def _GetFileSystemTypePrecedence(cls):
-        """Retrieves file system type precedence using current preferred back-ends.
-
-        Returns:
-          tuple[str, ...]: ordered file system type indicators.
-        """
-        return (
-            definitions.PREFERRED_EXT_BACK_END,
-            definitions.PREFERRED_HFS_BACK_END,
-            definitions.PREFERRED_NTFS_BACK_END,
-            definitions.TYPE_INDICATOR_XFS,
-            definitions.TYPE_INDICATOR_APFS,
-            definitions.TYPE_INDICATOR_TSK,
-            definitions.PREFERRED_FAT_BACK_END,
-        )
-
     def _ScanEncryptedVolumeNode(self, scan_context, scan_node):
         """Scans an encrypted volume node for supported formats.
 
@@ -520,22 +536,6 @@ class SourceScanner:
                     scan_context.AddScanNode(path_spec, scan_node.parent_node)
 
         return True
-
-    def _GetScanNodeDepth(self, scan_node):
-        """Determines the nesting depth of a scan node from its parent chain.
-
-        Args:
-          scan_node (SourceScanNode): source scan node.
-
-        Returns:
-          int: depth of the scan node, capped at _MAXIMUM_SCAN_DEPTH.
-        """
-        depth = 0
-        parent_node = scan_node.parent_node
-        while parent_node is not None and depth < self._MAXIMUM_SCAN_DEPTH:
-            depth += 1
-            parent_node = parent_node.parent_node
-        return depth
 
     def _ScanNode(self, scan_context, scan_node, auto_recurse=True, depth=None):
         """Scans a node for supported formats.
@@ -899,8 +899,8 @@ class SourceScanner:
                 ordered_type_indicators.append(type_indicator)
 
         # Check if the file system can be opened since signature detection can
-        # match multiple or stale file systems (e.g. hybrid ISO or reformatted
-        # volumes).
+        # match multiple or stale file systems (for example hybrid ISO or
+        # reformatted volumes).
         for type_indicator in ordered_type_indicators:
             # TODO: determine root location from file system or path specification.
             if type_indicator in (

@@ -68,13 +68,14 @@ class VMDKFile(file_object_io.FileObjectIO):
             self._resolver_context, file_system, parent_path_spec
         )
 
+        succeeded = False
         try:
             self._parent_vmdk_handles = vmdk_helper.VMDKOpenParentImages(
                 self._resolver_context, file_system, parent_path_spec, vmdk_handle
             )
-
-        except Exception:
-            vmdk_handle.close()
-            raise
+            succeeded = True
+        finally:
+            if not succeeded:
+                vmdk_handle.close()
 
         return vmdk_handle

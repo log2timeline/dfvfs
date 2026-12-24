@@ -61,34 +61,6 @@ class _PathSpecJsonDecoder(json.JSONDecoder):
         """Initializes a path specification JSON decoder."""
         super().__init__(*args, object_hook=self._ConvertDictToObject, **kargs)
 
-    @classmethod
-    def _GetKeramicsVfsTypesByLabel(cls, pykeramics_vfs):
-        """Retrieves cached mapping from Keramics VfsLocation labels to types.
-
-        Args:
-          pykeramics_vfs (module): pykeramics.vfs module.
-
-        Returns:
-          dict[str, object]: mapping from layer label to VfsType enum value.
-        """
-        if cls._KERAMICS_VFS_TYPES_BY_LABEL is None:
-            vfs_type_by_label = {}
-            for attribute_name in dir(pykeramics_vfs.VfsType):
-                if attribute_name.startswith("_"):
-                    continue
-                vfs_type = getattr(pykeramics_vfs.VfsType, attribute_name)
-                try:
-                    sample = pykeramics_vfs.VfsLocation.new_base_from_string(
-                        vfs_type, "/"
-                    )
-                    label, _, _ = sample.to_string().partition(": ")
-                    vfs_type_by_label[label] = vfs_type
-                except (AttributeError, RuntimeError, TypeError):
-                    continue
-            cls._KERAMICS_VFS_TYPES_BY_LABEL = vfs_type_by_label
-
-        return cls._KERAMICS_VFS_TYPES_BY_LABEL
-
     def _ConvertDictToObject(self, json_dict):
         """Converts a JSON dict into a path specification object.
 
@@ -260,6 +232,34 @@ class _PathSpecJsonDecoder(json.JSONDecoder):
             path_spec_object.location = json_dict.get("location")
 
         return path_spec_object
+
+    @classmethod
+    def _GetKeramicsVfsTypesByLabel(cls, pykeramics_vfs):
+        """Retrieves cached mapping from Keramics VfsLocation labels to types.
+
+        Args:
+          pykeramics_vfs (module): pykeramics.vfs module.
+
+        Returns:
+          dict[str, object]: mapping from layer label to VfsType enum value.
+        """
+        if cls._KERAMICS_VFS_TYPES_BY_LABEL is None:
+            vfs_type_by_label = {}
+            for attribute_name in dir(pykeramics_vfs.VfsType):
+                if attribute_name.startswith("_"):
+                    continue
+                vfs_type = getattr(pykeramics_vfs.VfsType, attribute_name)
+                try:
+                    sample = pykeramics_vfs.VfsLocation.new_base_from_string(
+                        vfs_type, "/"
+                    )
+                    label, _, _ = sample.to_string().partition(": ")
+                    vfs_type_by_label[label] = vfs_type
+                except (AttributeError, RuntimeError, TypeError):
+                    continue
+            cls._KERAMICS_VFS_TYPES_BY_LABEL = vfs_type_by_label
+
+        return cls._KERAMICS_VFS_TYPES_BY_LABEL
 
 
 class _PathSpecJsonEncoder(json.JSONEncoder):

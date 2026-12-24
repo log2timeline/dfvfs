@@ -377,7 +377,7 @@ class OSFileTest(shared_test_lib.BaseTestCase):
             pysmdev.handle = original_handle
             os.stat = original_stat
 
-        # Regular OSFile.read() ignores stale/zero _size (e.g. /proc virtual files).
+        # Regular OSFile.read() ignores stale/zero _size (for example /proc files).
         zero_size_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
         zero_size_file.Open()
         try:

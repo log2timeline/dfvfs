@@ -42,6 +42,18 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
         self._cpio_archive_file = None
         self._file_object = None
 
+    @classmethod
+    def _IsArchiveMemberDirectory(cls, member):
+        """Determines if a CPIO member represents a directory.
+
+        Args:
+          member (CPIOArchiveFileEntry): CPIO archive file entry.
+
+        Returns:
+          bool: True if the CPIO entry represents a directory.
+        """
+        return stat.S_ISDIR(getattr(member, "mode", 0))
+
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.
 
@@ -90,18 +102,6 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
         self._FinalizeArchiveIndex(
             children_by_directory, directory_paths, members_by_path
         )
-
-    @classmethod
-    def _IsArchiveMemberDirectory(cls, member):
-        """Determines if a CPIO member represents a directory.
-
-        Args:
-          member (CPIOArchiveFileEntry): CPIO archive file entry.
-
-        Returns:
-          bool: True if the CPIO entry represents a directory.
-        """
-        return stat.S_ISDIR(getattr(member, "mode", 0))
 
     def GetCPIOArchiveFile(self):
         """Retrieves the CPIO archive file.

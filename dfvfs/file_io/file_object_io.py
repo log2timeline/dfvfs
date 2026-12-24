@@ -403,6 +403,23 @@ class DifferentialImageFileObjectIO(FileObjectIO):
         self._parent_files = []
         self._sub_file_objects = []
 
+    def _GetParentFilename(self, native_file):
+        """Retrieves the sanitized filename of the parent image.
+
+        Args:
+          native_file (object): native image file object.
+
+        Returns:
+          str: sanitized filename of the parent image.
+
+        Raises:
+          OSError: if the parent filename is not supported.
+        """
+        return image_helper.SanitizeImageFilename(
+            self._GetRawParentFilename(native_file),
+            error_message=self._PARENT_FILENAME_ERROR,
+        )
+
     @abc.abstractmethod
     def _GetRawParentFilename(self, native_file):
         """Retrieves the raw parent filename from a native image file object.
@@ -432,23 +449,6 @@ class DifferentialImageFileObjectIO(FileObjectIO):
         Returns:
           object: native image file object.
         """
-
-    def _GetParentFilename(self, native_file):
-        """Retrieves the sanitized filename of the parent image.
-
-        Args:
-          native_file (object): native image file object.
-
-        Returns:
-          str: sanitized filename of the parent image.
-
-        Raises:
-          OSError: if the parent filename is not supported.
-        """
-        return image_helper.SanitizeImageFilename(
-            self._GetRawParentFilename(native_file),
-            error_message=self._PARENT_FILENAME_ERROR,
-        )
 
     def _OpenFileObject(self, path_spec):
         """Opens the file-like object defined by path specification.
@@ -483,6 +483,7 @@ class DifferentialImageFileObjectIO(FileObjectIO):
         native_file.open_file_object(file_object)
 
         if self._HasParentImage(native_file):
+            succeeded = False
             try:
                 file_system = resolver.Resolver.OpenFileSystem(
                     parent_path_spec, resolver_context=self._resolver_context
@@ -497,14 +498,15 @@ class DifferentialImageFileObjectIO(FileObjectIO):
                     depth=1,
                     visited_locations=visited_locations,
                 )
-            except Exception:
-                native_file.close()
-                for parent_file in self._parent_files:
-                    parent_file.close()
+                succeeded = True
+            finally:
+                if not succeeded:
+                    native_file.close()
+                    for parent_file in self._parent_files:
+                        parent_file.close()
 
-                self._parent_files = []
-                self._sub_file_objects = []
-                raise
+                    self._parent_files = []
+                    self._sub_file_objects = []
 
         self._sub_file_objects.append(file_object)
         return native_file

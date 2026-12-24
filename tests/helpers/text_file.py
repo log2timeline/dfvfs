@@ -398,8 +398,8 @@ class TextFileTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(utf16_bom_text.readlines(), ["first\n", "second\n"])
 
-        # Decoded empty string at offset 0 (e.g. invalid byte with ignore) does
-        # not raise IndexError on BOM check.
+        # Decoded empty string at offset 0 (for example invalid byte with ignore)
+        # does not raise IndexError on BOM check.
         bad_utf8 = text_file.TextFile(
             TestFileObject(b"\xffabc\n"), encoding="utf-8", encoding_errors="ignore"
         )

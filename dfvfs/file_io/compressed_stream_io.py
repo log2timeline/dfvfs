@@ -103,11 +103,6 @@ class CompressedStream(stream_io.TransformStream):
 
         return True
 
-    def _ResetTransformState(self):
-        """Resets the transformer and stream buffers to offset 0."""
-        self._strip_xz_padding = False
-        super()._ResetTransformState()
-
     def _Open(self):
         """Opens the file-like object.
 
@@ -135,6 +130,11 @@ class CompressedStream(stream_io.TransformStream):
         self._file_object = resolver.Resolver.OpenFileObject(
             self._path_spec.parent, resolver_context=self._resolver_context
         )
+
+    def _ResetTransformState(self):
+        """Resets the transformer and stream buffers to offset 0."""
+        self._strip_xz_padding = False
+        super()._ResetTransformState()
 
     def _TransformData(self, input_data, finalize=False):
         """Decompresses a chunk of compressed bytes.

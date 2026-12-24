@@ -59,6 +59,7 @@ class PHDIFile(file_object_io.FileObjectIO):
         phdi_handle = pyphdi.handle()
         phdi_handle.open_file_object(file_object)
 
+        succeeded = False
         try:
             number_of_image_descriptors = 0
             extent_data_files = []
@@ -92,8 +93,9 @@ class PHDIFile(file_object_io.FileObjectIO):
                 file_objects.append(file_object)
 
             phdi_handle.open_extent_data_files_as_file_objects(file_objects)
-        except Exception:
-            phdi_handle.close()
-            raise
+            succeeded = True
+        finally:
+            if not succeeded:
+                phdi_handle.close()
 
         return phdi_handle

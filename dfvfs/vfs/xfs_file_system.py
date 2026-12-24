@@ -61,11 +61,13 @@ class XFSFileSystem(file_system.FileSystem):
 
         fsxfs_volume = pyfsxfs.volume()
         fsxfs_volume.open_file_object(file_object)
+        succeeded = False
         try:
             fsxfs_root_directory = fsxfs_volume.get_root_directory()
-        except Exception:
-            fsxfs_volume.close()
-            raise
+            succeeded = True
+        finally:
+            if not succeeded:
+                fsxfs_volume.close()
 
         self._file_object = file_object
         self._fsxfs_volume = fsxfs_volume

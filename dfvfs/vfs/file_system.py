@@ -52,6 +52,35 @@ class FileSystem:
           OSError: if the close failed.
         """
 
+    @classmethod
+    def _IsValidIdentifier(cls, value, maximum_value):
+        """Determines if an integer identifier is within valid C-binding bounds.
+
+        Args:
+          value (object): identifier value.
+          maximum_value (int): maximum inclusive value.
+
+        Returns:
+          bool: True if the identifier is a non-boolean int in [0, maximum_value].
+        """
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and 0 <= value <= maximum_value
+        )
+
+    @classmethod
+    def _IsValidLocation(cls, location):
+        """Determines if a location string is safe to pass to C/OS bindings.
+
+        Args:
+          location (object): location value.
+
+        Returns:
+          bool: True if location is a string without embedded NUL bytes.
+        """
+        return isinstance(location, str) and "\x00" not in location
+
     @abc.abstractmethod
     def _Open(self, mode="rb"):
         """Opens the file system object defined by path specification.
@@ -282,35 +311,6 @@ class FileSystem:
         # Split the path with the path separator and remove empty path segments.
         return list(filter(None, path.split(self.PATH_SEPARATOR)))
 
-    @staticmethod
-    def _IsValidIdentifier(value, maximum_value):
-        """Determines if an integer identifier is within valid C-binding bounds.
-
-        Args:
-          value (object): identifier value.
-          maximum_value (int): maximum inclusive value.
-
-        Returns:
-          bool: True if the identifier is a non-boolean int in [0, maximum_value].
-        """
-        return (
-            isinstance(value, int)
-            and not isinstance(value, bool)
-            and 0 <= value <= maximum_value
-        )
-
-    @staticmethod
-    def _IsValidLocation(location):
-        """Determines if a location string is safe to pass to C/OS bindings.
-
-        Args:
-          location (object): location value.
-
-        Returns:
-          bool: True if location is a string without embedded NUL bytes.
-        """
-        return isinstance(location, str) and "\x00" not in location
-
 
 # pylint: disable=abstract-method
 class ArchiveFileSystem(FileSystem):
@@ -344,113 +344,6 @@ class ArchiveFileSystem(FileSystem):
         self._children_by_directory = {}
         self._directory_paths = set()
         self._members_by_path = {}
-
-    @classmethod
-    def _IsArchiveMemberDirectory(cls, unused_member):
-        """Determines if an archive member represents a directory.
-
-        Args:
-          unused_member (object): archive member object.
-
-        Returns:
-          bool: True if the archive member represents a directory.
-        """
-        return False
-
-    def _GetArchiveMemberByLocation(self, location):
-        """Retrieves the archive member for a normalized location.
-
-        Args:
-          location (str): path location starting with '/'.
-
-        Returns:
-          object: archive member or None if not available.
-        """
-        normalized_location = self.NormalizeLocation(location)
-        if normalized_location in (None, self.LOCATION_ROOT):
-            return None
-
-        if location.endswith(self.PATH_SEPARATOR):
-            if normalized_location not in self._directory_paths:
-                return None
-
-            member = self._members_by_path.get(normalized_location)
-            if member is not None and self._IsArchiveMemberDirectory(member):
-                return member
-            return None
-
-        return self._members_by_path.get(normalized_location)
-
-    def _IndexArchiveMember(
-        self,
-        children_by_directory,
-        directory_paths,
-        members_by_path,
-        member_path,
-        member,
-        is_directory,
-        is_member_directory,
-    ):
-        """Indexes a single archive member into the directory and lookup maps.
-
-        Members whose normalized path escapes the archive root (e.g. via
-        leading '..' segments) or resolves to the archive root itself are
-        skipped.
-
-        Args:
-          children_by_directory (dict[str, dict[str, None]]): mapping of parent
-              directory paths to child location maps.
-          directory_paths (set[str]): set of normalized directory paths.
-          members_by_path (dict[str, object]): mapping of normalized locations
-              to archive member objects.
-          member_path (str): raw archive member path.
-          member (object): archive member object.
-          is_directory (bool): True if the member represents a directory.
-          is_member_directory (callable): predicate returning True if an
-              existing indexed member represents a directory.
-        """
-        path_segments = self._NormalizeArchivePathSegments(member_path)
-        if not path_segments:
-            return
-
-        separator = self.PATH_SEPARATOR
-        normalized_location = f"{separator:s}{separator.join(path_segments):s}"
-
-        if len(path_segments) == 1:
-            parent_directory = self.LOCATION_ROOT
-        else:
-            parent_directory = f"{separator:s}{separator.join(path_segments[:-1]):s}"
-            if parent_directory not in directory_paths:
-                current_parent = self.LOCATION_ROOT
-                for segment in path_segments[:-1]:
-                    if current_parent == self.LOCATION_ROOT:
-                        child_directory = f"{separator:s}{segment:s}"
-                    else:
-                        child_directory = f"{current_parent:s}{separator:s}{segment:s}"
-                    if child_directory not in directory_paths:
-                        directory_paths.add(child_directory)
-                        children_by_directory.setdefault(current_parent, {}).setdefault(
-                            child_directory, None
-                        )
-                    current_parent = child_directory
-
-        if is_directory:
-            directory_paths.add(normalized_location)
-
-        existing_member = members_by_path.get(normalized_location)
-
-        # Follow standard archive extractor semantics (last entry wins) for
-        # duplicate paths, while keeping a regular member over a colliding
-        # directory entry so both /path (file) and /path/ (directory) stay
-        # accessible.
-        if not is_directory or (
-            existing_member is None or is_member_directory(existing_member)
-        ):
-            members_by_path[normalized_location] = member
-
-        children_by_directory.setdefault(parent_directory, {}).setdefault(
-            normalized_location, None
-        )
 
     def _FinalizeArchiveIndex(
         self,
@@ -501,6 +394,115 @@ class ArchiveFileSystem(FileSystem):
         self._children_by_directory = finalized_children
         self._directory_paths = directory_paths
         self._members_by_path = members_by_path
+
+    def _GetArchiveMemberByLocation(self, location):
+        """Retrieves the archive member for a normalized location.
+
+        Args:
+          location (str): path location starting with '/'.
+
+        Returns:
+          object: archive member or None if not available.
+        """
+        normalized_location = self.NormalizeLocation(location)
+        if normalized_location in (None, self.LOCATION_ROOT):
+            return None
+
+        if location.endswith(self.PATH_SEPARATOR):
+            if normalized_location not in self._directory_paths:
+                return None
+
+            member = self._members_by_path.get(normalized_location)
+            if member is not None and self._IsArchiveMemberDirectory(member):
+                return member
+            return None
+
+        return self._members_by_path.get(normalized_location)
+
+    def _IndexArchiveMember(
+        self,
+        children_by_directory,
+        directory_paths,
+        members_by_path,
+        member_path,
+        member,
+        is_directory,
+        is_member_directory,
+    ):
+        """Indexes a single archive member into the directory and lookup maps.
+
+        Members whose normalized path escapes the archive root (for example via
+        leading '..' segments) or resolves to the archive root itself are
+        skipped.
+
+        Args:
+          children_by_directory (dict[str, dict[str, None]]): mapping of parent
+              directory paths to child location maps.
+          directory_paths (set[str]): set of normalized directory paths.
+          members_by_path (dict[str, object]): mapping of normalized locations
+              to archive member objects.
+          member_path (str): raw archive member path.
+          member (object): archive member object.
+          is_directory (bool): True if the member represents a directory.
+          is_member_directory (callable): predicate returning True if an
+              existing indexed member represents a directory.
+        """
+        path_segments = self._NormalizeArchivePathSegments(member_path)
+        if not path_segments:
+            return
+
+        separator = self.PATH_SEPARATOR
+        joined_segments = separator.join(path_segments)
+        normalized_location = f"{separator:s}{joined_segments:s}"
+
+        if len(path_segments) == 1:
+            parent_directory = self.LOCATION_ROOT
+        else:
+            joined_parent_segments = separator.join(path_segments[:-1])
+            parent_directory = f"{separator:s}{joined_parent_segments:s}"
+            if parent_directory not in directory_paths:
+                current_parent = self.LOCATION_ROOT
+                for segment in path_segments[:-1]:
+                    if current_parent == self.LOCATION_ROOT:
+                        child_directory = f"{separator:s}{segment:s}"
+                    else:
+                        child_directory = f"{current_parent:s}{separator:s}{segment:s}"
+                    if child_directory not in directory_paths:
+                        directory_paths.add(child_directory)
+                        children_by_directory.setdefault(current_parent, {}).setdefault(
+                            child_directory, None
+                        )
+                    current_parent = child_directory
+
+        if is_directory:
+            directory_paths.add(normalized_location)
+
+        existing_member = members_by_path.get(normalized_location)
+
+        # Follow standard archive extractor semantics (last entry wins) for
+        # duplicate paths, while keeping a regular member over a colliding
+        # directory entry so both /path (file) and /path/ (directory) stay
+        # accessible.
+        if not is_directory or (
+            existing_member is None or is_member_directory(existing_member)
+        ):
+            members_by_path[normalized_location] = member
+
+        children_by_directory.setdefault(parent_directory, {}).setdefault(
+            normalized_location, None
+        )
+
+    @classmethod
+    def _IsArchiveMemberDirectory(cls, unused_member):
+        """Determines if an archive member represents a directory.
+
+        Args:
+          unused_member (object): archive member object.
+
+        Returns:
+          bool: True if the archive member represents a directory.
+        """
+        return False
 
     def _NormalizeArchivePathSegments(self, path):
         """Normalizes an archive member path into safe path segments.
@@ -573,57 +575,6 @@ class ArchiveFileSystem(FileSystem):
 
         return self._children_by_directory.get(normalized_location, [])
 
-    def GetSubFileEntryByName(self, parent_path_spec, name, case_sensitive=True):
-        """Retrieves a direct child file entry by name without instantiating siblings.
-
-        Args:
-          parent_path_spec (PathSpec): path specification of the parent directory.
-          name (str): name of the child file entry.
-          case_sensitive (Optional[bool]): True if the name is case sensitive.
-
-        Returns:
-          FileEntry: a file entry or None if not available.
-        """
-        parent_location = getattr(parent_path_spec, "location", None)
-        if not parent_location or not name:
-            return None
-
-        if isinstance(parent_location, bytes):
-            try:
-                parent_location = parent_location.decode(self.encoding)
-            except UnicodeDecodeError:
-                return None
-        elif not isinstance(parent_location, str):
-            return None
-
-        child_locations = self.GetDirectoryEntries(parent_location)
-        if not child_locations:
-            return None
-
-        name_lower = name.lower()
-        matching_location = None
-        for child_location in child_locations:
-            child_name = self.BasenamePath(child_location.rstrip(self.PATH_SEPARATOR))
-            if child_name == name:
-                matching_location = child_location
-                break
-            if (
-                not case_sensitive
-                and matching_location is None
-                and child_name is not None
-                and child_name.lower() == name_lower
-            ):
-                matching_location = child_location
-
-        if matching_location is None:
-            return None
-
-        # pylint: disable=not-callable
-        child_path_spec = self._PATH_SPEC_CLASS(
-            location=matching_location, parent=parent_path_spec.parent
-        )
-        return self.GetFileEntryByPathSpec(child_path_spec)
-
     def GetFileEntryByPathSpec(self, path_spec):
         """Retrieves a file entry for a path specification.
 
@@ -692,6 +643,57 @@ class ArchiveFileSystem(FileSystem):
         )
         return self.GetFileEntryByPathSpec(path_spec)
 
+    def GetSubFileEntryByName(self, parent_path_spec, name, case_sensitive=True):
+        """Retrieves a direct child file entry by name without instantiating siblings.
+
+        Args:
+          parent_path_spec (PathSpec): path specification of the parent directory.
+          name (str): name of the child file entry.
+          case_sensitive (Optional[bool]): True if the name is case sensitive.
+
+        Returns:
+          FileEntry: a file entry or None if not available.
+        """
+        parent_location = getattr(parent_path_spec, "location", None)
+        if not parent_location or not name:
+            return None
+
+        if isinstance(parent_location, bytes):
+            try:
+                parent_location = parent_location.decode(self.encoding)
+            except UnicodeDecodeError:
+                return None
+        elif not isinstance(parent_location, str):
+            return None
+
+        child_locations = self.GetDirectoryEntries(parent_location)
+        if not child_locations:
+            return None
+
+        name_lower = name.lower()
+        matching_location = None
+        for child_location in child_locations:
+            child_name = self.BasenamePath(child_location.rstrip(self.PATH_SEPARATOR))
+            if child_name == name:
+                matching_location = child_location
+                break
+            if (
+                not case_sensitive
+                and matching_location is None
+                and child_name is not None
+                and child_name.lower() == name_lower
+            ):
+                matching_location = child_location
+
+        if matching_location is None:
+            return None
+
+        # pylint: disable=not-callable
+        child_path_spec = self._PATH_SPEC_CLASS(
+            location=matching_location, parent=parent_path_spec.parent
+        )
+        return self.GetFileEntryByPathSpec(child_path_spec)
+
     def NormalizeLocation(self, location):
         """Normalizes a VFS location within the archive.
 
@@ -716,4 +718,5 @@ class ArchiveFileSystem(FileSystem):
             return self.LOCATION_ROOT
 
         separator = self.PATH_SEPARATOR
-        return f"{separator:s}{separator.join(path_segments):s}"
+        joined_segments = separator.join(path_segments)
+        return f"{separator:s}{joined_segments:s}"

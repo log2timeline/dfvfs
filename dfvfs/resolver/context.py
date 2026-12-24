@@ -5,12 +5,14 @@ import weakref
 
 from dfvfs.credentials import manager as credentials_manager
 from dfvfs.lib import definitions
-from dfvfs.path import keramics_path_spec
 from dfvfs.mount import manager as mount_manager
+from dfvfs.path import keramics_path_spec
 
 
 class Context:
     """Resolver context."""
+
+    _DEFAULT_KEY_CHAIN = None
 
     _FILE_SYSTEM_CACHE_ATTRIBUTES = {
         definitions.TYPE_INDICATOR_COMPRESSED_STREAM: ("compression_method",),
@@ -34,17 +36,6 @@ class Context:
         self._file_object_cache = weakref.WeakValueDictionary()
         self._file_system_cache = weakref.WeakValueDictionary()
         self._mount_points = {}
-
-    _DEFAULT_KEY_CHAIN = None
-
-    @classmethod
-    def SetDefaultKeyChain(cls, key_chain):
-        """Sets the default key chain used when computing credential digests.
-
-        Args:
-          key_chain (KeyChain): key chain instance.
-        """
-        cls._DEFAULT_KEY_CHAIN = key_chain
 
     def _GetCredentialAttributeNames(self, path_spec):
         """Retrieves sorted credential attribute names for a path specification.
@@ -93,23 +84,6 @@ class Context:
                 )
 
         return tuple(digest_parts)
-
-    def _GetKeramicsRootKey(self, path_spec):
-        """Determines a cache key identifying the Keramics file system root.
-
-        Args:
-          path_spec (PathSpec): Keramics path specification.
-
-        Returns:
-          object: hashable identifier for the Keramics file system root.
-        """
-        pykeramics_location = getattr(path_spec, "location", None)
-        if pykeramics_location is None:
-            return None
-
-        return keramics_path_spec.KeramicsPathSpec.GetRootLocationString(
-            pykeramics_location
-        )
 
     def _GetFileObjectCacheIdentifier(self, path_spec, visited_mount_points=None):
         """Determines the file object cache identifier for the path specification.
@@ -171,36 +145,6 @@ class Context:
 
         return tuple(entries)
 
-    def _InvalidateMountPointCache(self, mount_point):
-        """Removes cached entries that reference an unresolved mount point.
-
-        Args:
-          mount_point (str): mount point identifier.
-        """
-        mount_comparable = (
-            f"type: {definitions.TYPE_INDICATOR_MOUNT:s}, "
-            f"identifier: {mount_point:s}\n"
-        )
-
-        def _ContainsMount(root_value):
-            stack = [root_value]
-            while stack:
-                value = stack.pop()
-                if isinstance(value, tuple):
-                    if (
-                        len(value) in (2, 3)
-                        and value[0] == definitions.TYPE_INDICATOR_MOUNT
-                        and value[1] == mount_comparable
-                    ):
-                        return True
-                    stack.extend(value)
-            return False
-
-        for cache in (self._file_object_cache, self._file_system_cache):
-            stale_keys = [key for key in list(cache.keys()) if _ContainsMount(key)]
-            for key in stale_keys:
-                cache.pop(key, None)
-
     def _GetFileSystemCacheIdentifier(self, path_spec):
         """Determines the file system cache identifier for the path specification.
 
@@ -232,6 +176,53 @@ class Context:
                 extra_values += (self._GetCredentialDigest(path_spec),)
 
         return (parent_identifier, path_spec.type_indicator, extra_values)
+
+    def _GetKeramicsRootKey(self, path_spec):
+        """Determines a cache key identifying the Keramics file system root.
+
+        Args:
+          path_spec (PathSpec): Keramics path specification.
+
+        Returns:
+          object: hashable identifier for the Keramics file system root.
+        """
+        pykeramics_location = getattr(path_spec, "location", None)
+        if pykeramics_location is None:
+            return None
+
+        return keramics_path_spec.KeramicsPathSpec.GetRootLocationString(
+            pykeramics_location
+        )
+
+    def _InvalidateMountPointCache(self, mount_point):
+        """Removes cached entries that reference an unresolved mount point.
+
+        Args:
+          mount_point (str): mount point identifier.
+        """
+        mount_comparable = (
+            f"type: {definitions.TYPE_INDICATOR_MOUNT:s}, "
+            f"identifier: {mount_point:s}\n"
+        )
+
+        def _ContainsMount(root_value):
+            stack = [root_value]
+            while stack:
+                value = stack.pop()
+                if isinstance(value, tuple):
+                    if (
+                        len(value) in (2, 3)
+                        and value[0] == definitions.TYPE_INDICATOR_MOUNT
+                        and value[1] == mount_comparable
+                    ):
+                        return True
+                    stack.extend(value)
+            return False
+
+        for cache in (self._file_object_cache, self._file_system_cache):
+            stale_keys = [key for key in list(cache.keys()) if _ContainsMount(key)]
+            for key in stale_keys:
+                cache.pop(key, None)
 
     def CacheFileObject(self, path_spec, file_object):
         """Caches a file-like object based on a path specification.
@@ -343,3 +334,12 @@ class Context:
 
         self._mount_points[mount_point] = path_spec
         self._InvalidateMountPointCache(mount_point)
+
+    @classmethod
+    def SetDefaultKeyChain(cls, key_chain):
+        """Sets the default key chain used when computing credential digests.
+
+        Args:
+          key_chain (KeyChain): key chain instance.
+        """
+        cls._DEFAULT_KEY_CHAIN = key_chain

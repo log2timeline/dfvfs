@@ -69,6 +69,27 @@ class TransformStream(file_io.FileIO):
         self._output_data_offset = self._output_data_size
         return False
 
+    def _CheckMaximumStreamSize(self):
+        """Verifies that total transformed output does not exceed the limit.
+
+        Raises:
+          OSError: if the transformed output exceeds _MAXIMUM_STREAM_SIZE.
+        """
+        if (
+            self._MAXIMUM_STREAM_SIZE is not None
+            and self._output_stream_offset + self._output_data_size
+            > self._MAXIMUM_STREAM_SIZE
+        ):
+            self._output_data = b""
+            self._output_data_offset = 0
+            self._output_data_size = 0
+            self._realign_offset = True
+            self._transformer = None
+            raise OSError(
+                f"Stream size exceeds maximum supported size: "
+                f"{self._MAXIMUM_STREAM_SIZE:d}."
+            )
+
     def _Close(self):
         """Closes the file-like object."""
         self._file_object = None
@@ -196,27 +217,6 @@ class TransformStream(file_io.FileIO):
                 self._output_data_size = 0
                 self._realign_offset = True
                 self._transformer = None
-
-    def _CheckMaximumStreamSize(self):
-        """Verifies that total transformed output does not exceed the limit.
-
-        Raises:
-          OSError: if the transformed output exceeds _MAXIMUM_STREAM_SIZE.
-        """
-        if (
-            self._MAXIMUM_STREAM_SIZE is not None
-            and self._output_stream_offset + self._output_data_size
-            > self._MAXIMUM_STREAM_SIZE
-        ):
-            self._output_data = b""
-            self._output_data_offset = 0
-            self._output_data_size = 0
-            self._realign_offset = True
-            self._transformer = None
-            raise OSError(
-                f"Stream size exceeds maximum supported size: "
-                f"{self._MAXIMUM_STREAM_SIZE:d}."
-            )
 
     def _ResetTransformState(self):
         """Resets the transformer and stream buffers to offset 0."""

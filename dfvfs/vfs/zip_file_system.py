@@ -41,6 +41,17 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
         self._zip_file = None
         self._file_object = None
 
+    def _GetZipInfoByLocation(self, location):
+        """Retrieves the ZIP info for a normalized location.
+
+        Args:
+          location (str): path location starting with '/'.
+
+        Returns:
+          zipfile.ZipInfo: ZIP info or None if not available.
+        """
+        return self._GetArchiveMemberByLocation(location)
+
     @classmethod
     def _IsArchiveMemberDirectory(cls, member):
         """Determines if a ZIP member represents a directory.
@@ -52,17 +63,6 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
           bool: True if the ZIP info represents a directory.
         """
         return member.is_dir()
-
-    def _GetZipInfoByLocation(self, location):
-        """Retrieves the ZIP info for a normalized location.
-
-        Args:
-          location (str): path location starting with '/'.
-
-        Returns:
-          zipfile.ZipInfo: ZIP info or None if not available.
-        """
-        return self._GetArchiveMemberByLocation(location)
 
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.

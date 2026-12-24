@@ -21,22 +21,6 @@ class Resolver:
     key_chain = keychain.KeyChain()
 
     @classmethod
-    def _StripWindowsExtendedPrefix(cls, path):
-        """Strips the Windows extended-length prefix from drive and UNC paths.
-
-        Args:
-          path (str): filesystem path.
-
-        Returns:
-          str: filesystem path without a leading '\\\\?\\' drive or UNC prefix.
-        """
-        if path[:8].upper() == "\\\\?\\UNC\\":
-            return f"\\\\{path[8:]:s}"
-        if path.startswith("\\\\?\\") and len(path) >= 6 and path[5] == ":":
-            return path[4:]
-        return path
-
-    @classmethod
     def _GetResolverHelper(cls, type_indicator):
         """Retrieves the path specification resolver helper for the specified type.
 
@@ -209,81 +193,20 @@ class Resolver:
         return path_spec_object
 
     @classmethod
-    def ResolveMountPoint(
-        cls, path_spec_object, resolver_context=None, preserve_os_mount=False
-    ):
-        """Resolves a mount path specification to its mounted target path spec.
-
-        Args:
-          path_spec_object (PathSpec): path specification.
-          resolver_context (Optional[Context]): resolver context, where None
-              represents the built in context which is not multi process safe.
-          preserve_os_mount (Optional[bool]): True to keep an OSPathSpec
-              parented by a MountPathSpec after validating confinement.
-
-        Returns:
-          PathSpec: resolved path specification.
-
-        Raises:
-          AccessError: if a mounted OS path specification resolves outside
-              its mount point.
-          MountPointError: if the mount point specified in the path specification
-              does not exist, is circular, or is unsupported.
-          PathSpecError: if the mount path specification is incorrect.
-        """
-        if resolver_context is None:
-            resolver_context = cls._resolver_context
-
-        return cls._ResolveMountPoint(
-            path_spec_object,
-            resolver_context,
-            preserve_os_mount=preserve_os_mount,
-        )
-
-    @classmethod
-    def ResolveRealPath(cls, path):
-        """Resolves a path, following symlinks before applying '..' segments.
-
-        On Windows, os.path.realpath() calls normpath() first, which lexically
-        collapses '<symlink>/..' before resolving '<symlink>', and preserves
-        leading '\\\\?\\' prefixes returned by os.readlink(). Resolving
-        incrementally around '..' segments and stripping extended-length
-        prefixes preserves symlink traversal order and canonical path format.
+    def _StripWindowsExtendedPrefix(cls, path):
+        """Strips the Windows extended-length prefix from drive and UNC paths.
 
         Args:
           path (str): filesystem path.
 
         Returns:
-          str: resolved filesystem path.
+          str: filesystem path without a leading '\\\\?\\' drive or UNC prefix.
         """
-        if not cls._OS_IS_WINDOWS:
-            return os.path.realpath(path)
-
-        normalized_path = path
-        if os.path.altsep:
-            normalized_path = normalized_path.replace(os.path.altsep, os.path.sep)
-        normalized_path = cls._StripWindowsExtendedPrefix(normalized_path)
-
-        drive, tail = os.path.splitdrive(normalized_path)
-        if tail.startswith(os.path.sep):
-            current_path = (
-                f"{drive:s}{os.path.sep:s}" if drive else os.path.realpath(os.path.sep)
-            )
-            tail = tail.lstrip(os.path.sep)
-        elif drive:
-            current_path = os.path.realpath(f"{drive:s}.")
-        else:
-            current_path = os.path.realpath(".")
-
-        for component in tail.split(os.path.sep):
-            if not component or component == ".":
-                continue
-            if component == "..":
-                current_path = os.path.dirname(os.path.realpath(current_path))
-            else:
-                current_path = os.path.join(current_path, component)
-
-        return cls._StripWindowsExtendedPrefix(os.path.realpath(current_path))
+        if path[:8].upper() == "\\\\?\\UNC\\":
+            return f"\\\\{path[8:]:s}"
+        if path.startswith("\\\\?\\") and len(path) >= 6 and path[5] == ":":
+            return path[4:]
+        return path
 
     @classmethod
     def OpenFileEntry(cls, path_spec_object, resolver_context=None):
@@ -426,6 +349,83 @@ class Resolver:
             resolver_context.CacheFileSystem(path_spec_object, file_system)
 
         return file_system
+
+    @classmethod
+    def ResolveMountPoint(
+        cls, path_spec_object, resolver_context=None, preserve_os_mount=False
+    ):
+        """Resolves a mount path specification to its mounted target path spec.
+
+        Args:
+          path_spec_object (PathSpec): path specification.
+          resolver_context (Optional[Context]): resolver context, where None
+              represents the built in context which is not multi process safe.
+          preserve_os_mount (Optional[bool]): True to keep an OSPathSpec
+              parented by a MountPathSpec after validating confinement.
+
+        Returns:
+          PathSpec: resolved path specification.
+
+        Raises:
+          AccessError: if a mounted OS path specification resolves outside
+              its mount point.
+          MountPointError: if the mount point specified in the path specification
+              does not exist, is circular, or is unsupported.
+          PathSpecError: if the mount path specification is incorrect.
+        """
+        if resolver_context is None:
+            resolver_context = cls._resolver_context
+
+        return cls._ResolveMountPoint(
+            path_spec_object,
+            resolver_context,
+            preserve_os_mount=preserve_os_mount,
+        )
+
+    @classmethod
+    def ResolveRealPath(cls, path):
+        """Resolves a path, following symlinks before applying '..' segments.
+
+        On Windows, os.path.realpath() calls normpath() first, which lexically
+        collapses '<symlink>/..' before resolving '<symlink>', and preserves
+        leading '\\\\?\\' prefixes returned by os.readlink(). Resolving
+        incrementally around '..' segments and stripping extended-length
+        prefixes preserves symlink traversal order and canonical path format.
+
+        Args:
+          path (str): filesystem path.
+
+        Returns:
+          str: resolved filesystem path.
+        """
+        if not cls._OS_IS_WINDOWS:
+            return os.path.realpath(path)
+
+        normalized_path = path
+        if os.path.altsep:
+            normalized_path = normalized_path.replace(os.path.altsep, os.path.sep)
+        normalized_path = cls._StripWindowsExtendedPrefix(normalized_path)
+
+        drive, tail = os.path.splitdrive(normalized_path)
+        if tail.startswith(os.path.sep):
+            current_path = (
+                f"{drive:s}{os.path.sep:s}" if drive else os.path.realpath(os.path.sep)
+            )
+            tail = tail.lstrip(os.path.sep)
+        elif drive:
+            current_path = os.path.realpath(f"{drive:s}.")
+        else:
+            current_path = os.path.realpath(".")
+
+        for component in tail.split(os.path.sep):
+            if not component or component == ".":
+                continue
+            if component == "..":
+                current_path = os.path.dirname(os.path.realpath(current_path))
+            else:
+                current_path = os.path.join(current_path, component)
+
+        return cls._StripWindowsExtendedPrefix(os.path.realpath(current_path))
 
 
 context.Context.SetDefaultKeyChain(Resolver.key_chain)

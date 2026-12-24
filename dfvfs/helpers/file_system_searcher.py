@@ -745,28 +745,6 @@ class FileSystemSearcher:
         ):
             self._mount_point_segments = file_system.SplitPath(mount_point.location)
 
-    @classmethod
-    def _GetDirectoryKey(cls, file_entry):
-        """Determines a stable identity key for directory cycle detection.
-
-        Args:
-          file_entry (FileEntry): directory file entry.
-
-        Returns:
-          tuple: identity key for the directory.
-        """
-        path_spec = file_entry.path_spec
-        for attribute_name in ("inode", "mft_entry", "identifier"):
-            value = getattr(path_spec, attribute_name, None)
-            if value is not None:
-                return (path_spec.type_indicator, attribute_name, value)
-
-        get_own_comparable_key = getattr(path_spec, "GetOwnComparableKey", None)
-        if callable(get_own_comparable_key):
-            return get_own_comparable_key()
-
-        return (path_spec.type_indicator, getattr(path_spec, "location", None))
-
     def _FindInFileEntry(
         self, file_entry, find_specs, segment_index, visited_directories=None
     ):
@@ -854,6 +832,28 @@ class FileSystemSearcher:
                 pass
             finally:
                 visited_directories.discard(directory_key)
+
+    @classmethod
+    def _GetDirectoryKey(cls, file_entry):
+        """Determines a stable identity key for directory cycle detection.
+
+        Args:
+          file_entry (FileEntry): directory file entry.
+
+        Returns:
+          tuple: identity key for the directory.
+        """
+        path_spec = file_entry.path_spec
+        for attribute_name in ("inode", "mft_entry", "identifier"):
+            value = getattr(path_spec, attribute_name, None)
+            if value is not None:
+                return (path_spec.type_indicator, attribute_name, value)
+
+        get_own_comparable_key = getattr(path_spec, "GetOwnComparableKey", None)
+        if callable(get_own_comparable_key):
+            return get_own_comparable_key()
+
+        return (path_spec.type_indicator, getattr(path_spec, "location", None))
 
     def Find(self, find_specs=None):
         """Searches for matching file entries within the file system.

@@ -133,8 +133,8 @@ class TSKPartitionHelperTest(shared_test_lib.BaseTestCase):
         )
 
         # DOS extended logical partitions map sequentially without colliding
-        # when EBR entries occupy non-zero slots (e.g. table 1 slot 1 followed
-        # by table 2 slot 0).
+        # when EBR entries occupy non-zero slots (for example table 1 slot 1
+        # followed by table 2 slot 0).
         dos_vs = types.SimpleNamespace(vstype=pytsk3.TSK_VS_TYPE_DOS)
         for table_num, slot_num, expected_index in (
             (0, 0, 0),

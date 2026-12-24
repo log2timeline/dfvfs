@@ -63,13 +63,15 @@ class CSFileSystem(file_system.FileSystem):
         cs_helper.CSOpenVolume(
             fvde_volume, self._path_spec, file_object, resolver.Resolver.key_chain
         )
+        succeeded = False
         try:
             # TODO: implement multi physical volume support.
             fvde_volume.open_physical_volume_files_as_file_objects([file_object])
             fvde_volume_group = fvde_volume.get_volume_group()
-        except Exception:
-            fvde_volume.close()
-            raise
+            succeeded = True
+        finally:
+            if not succeeded:
+                fvde_volume.close()
 
         self._file_object = file_object
         self._fvde_volume = fvde_volume

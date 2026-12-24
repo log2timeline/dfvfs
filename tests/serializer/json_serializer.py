@@ -10,8 +10,8 @@ from dfvfs.path import encrypted_stream_path_spec
 from dfvfs.path import gpt_path_spec
 from dfvfs.path import keramics_path_spec
 from dfvfs.path import os_path_spec
-from dfvfs.path import raw_path_spec
 from dfvfs.path import qcow_path_spec
+from dfvfs.path import raw_path_spec
 from dfvfs.path import sqlite_blob_path_spec
 from dfvfs.path import tsk_partition_path_spec
 from dfvfs.path import tsk_path_spec
