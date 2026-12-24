@@ -21,9 +21,15 @@ class BDEVolumeSystemTest(shared_test_lib.BaseTestCase):
         test_path = self._GetTestFilePath(["bdetogo.raw"])
         self._SkipIfPathNotExists(test_path)
 
+        resolver.Resolver.key_chain.Empty()
+
         self._os_path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_OS, location=test_path
         )
+
+    def tearDown(self):
+        """Cleans up the needed objects used throughout the test."""
+        resolver.Resolver.key_chain.Empty()
 
     def testIterateVolumes(self):
         """Test the iterate volumes functionality."""
@@ -82,8 +88,6 @@ class BDEVolumeSystemTest(shared_test_lib.BaseTestCase):
         volume_extent = volume.extents[0]
         self.assertEqual(volume_extent.offset, 0)
         self.assertEqual(volume_extent.size, 67108864)
-
-        resolver.Resolver.key_chain.SetCredential(bde_path_spec, "password", None)
 
 
 if __name__ == "__main__":
