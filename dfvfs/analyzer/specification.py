@@ -44,13 +44,16 @@ class Signature:
 class FormatSpecification:
     """Format specification."""
 
-    def __init__(self, identifier):
+    def __init__(self, identifier, store=None):
         """Initializes a specification.
 
         Args:
           identifier (str): unique name for the format.
+          store (Optional[FormatSpecificationStore]): owning specification
+              store, if created via AddNewSpecification.
         """
         super().__init__()
+        self._store = store
         self.identifier = identifier
         self.signatures = []
 
@@ -65,7 +68,10 @@ class FormatSpecification:
               from the start of the data a negative offset is relative to
               the end of the data.
         """
-        self.signatures.append(Signature(pattern, offset=offset))
+        signature = Signature(pattern, offset=offset)
+        if self._store is not None:
+            self._store.RegisterSignature(self, signature)
+        self.signatures.append(signature)
 
 
 class FormatSpecificationStore:
@@ -105,9 +111,10 @@ class FormatSpecificationStore:
                 f"Format specification {identifier:s} is already defined in store."
             )
 
-        self._format_specifications[identifier] = FormatSpecification(identifier)
+        format_specification = FormatSpecification(identifier, store=self)
+        self._format_specifications[identifier] = format_specification
 
-        return self._format_specifications[identifier]
+        return format_specification
 
     def AddSpecification(self, specification):
         """Adds a specification.
@@ -127,19 +134,29 @@ class FormatSpecificationStore:
                 )
             )
 
-        self._format_specifications[specification.identifier] = specification
-
-        for signature in specification.signatures:
-            signature_index = len(self._signature_map)
-
-            signature_identifier = f"{specification.identifier:s}:{signature_index:d}"
+        stored_specification = FormatSpecification(specification.identifier, store=self)
+        pending_signatures = []
+        base_index = len(self._signature_map)
+        for offset_index, signature in enumerate(specification.signatures):
+            signature_index = base_index + offset_index
+            signature_identifier = (
+                f"{stored_specification.identifier:s}:{signature_index:d}"
+            )
             if signature_identifier in self._signature_map:
                 raise KeyError(
                     f"Signature {signature_identifier:s} is already defined in map."
                 )
+            copied_signature = Signature(signature.pattern, offset=signature.offset)
+            pending_signatures.append((signature_identifier, copied_signature))
 
-            signature.SetIdentifier(signature_identifier)
-            self._signature_map[signature_identifier] = specification
+        self._format_specifications[stored_specification.identifier] = (
+            stored_specification
+        )
+
+        for signature_identifier, copied_signature in pending_signatures:
+            copied_signature.SetIdentifier(signature_identifier)
+            stored_specification.signatures.append(copied_signature)
+            self._signature_map[signature_identifier] = stored_specification
 
     def GetSpecificationBySignature(self, signature_identifier):
         """Retrieves a specification mapped to a signature identifier.
@@ -153,3 +170,24 @@ class FormatSpecificationStore:
               identifier does not exist within the specification store.
         """
         return self._signature_map.get(signature_identifier)
+
+    def RegisterSignature(self, specification, signature):
+        """Registers a signature for a specification already in the store.
+
+        Args:
+          specification (FormatSpecification): format specification.
+          signature (Signature): signature to register.
+
+        Raises:
+          KeyError: if the generated signature identifier is already defined
+              in the signature map.
+        """
+        signature_index = len(self._signature_map)
+        signature_identifier = f"{specification.identifier:s}:{signature_index:d}"
+        if signature_identifier in self._signature_map:
+            raise KeyError(
+                f"Signature {signature_identifier:s} is already defined in map."
+            )
+
+        signature.SetIdentifier(signature_identifier)
+        self._signature_map[signature_identifier] = specification

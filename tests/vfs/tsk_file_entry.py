@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using the SleuthKit (TSK)."""
 
+import gc
 import os
+import types
 import unittest
 
 import pytsk3
@@ -16,6 +18,33 @@ from dfvfs.vfs import tsk_file_entry
 from dfvfs.vfs import tsk_file_system
 
 from tests import test_lib as shared_test_lib
+
+
+class _FakeIterableTSKFile:
+    """Fake pytsk3.File for GetExtents and _GetAttributes."""
+
+    def __init__(self, attributes):
+        self._attributes = attributes
+        self.info = types.SimpleNamespace(
+            meta=types.SimpleNamespace(type=pytsk3.TSK_FS_META_TYPE_REG),
+            fs_info=types.SimpleNamespace(ftype=pytsk3.TSK_FS_TYPE_NTFS),
+        )
+
+    def __iter__(self):
+        return iter(self._attributes)
+
+
+class _FakeDataAttribute:
+    """Fake data attribute yielding runs."""
+
+    def __init__(self, size, runs):
+        self._runs = runs
+        self.info = types.SimpleNamespace(
+            name=None, type=pytsk3.TSK_FS_ATTR_TYPE_DEFAULT, size=size
+        )
+
+    def __iter__(self):
+        return iter(self._runs)
 
 
 class TSKFileEntryTestExt2(shared_test_lib.BaseTestCase):
@@ -1963,6 +1992,18 @@ class TSKFileEntryTestNTFS(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(test_attribute.name, "a_file")
 
+        test_attribute = file_entry._attributes[2]
+        self.assertIsInstance(
+            test_attribute, tsk_attribute.TSKSecurityDescriptorNTFSAttribute
+        )
+        self.assertEqual(
+            test_attribute.attribute_type, pytsk3.TSK_FS_ATTR_TYPE_NTFS_SEC
+        )
+        self.assertEqual(
+            test_attribute.type_indicator,
+            definitions.ATTRIBUTE_TYPE_NTFS_SECURITY_DESCRIPTOR,
+        )
+
     def testGetDataStreams(self):
         """Tests the _GetDataStreams function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -2906,6 +2947,363 @@ class TSKFileEntryParentInodeTest(shared_test_lib.BaseTestCase):
 
             finally:
                 resolver_context.Empty()
+
+
+class TSKFileEntrySubFileEntriesTest(shared_test_lib.BaseTestCase):
+    """Tests that sub file entries reuse the TSK file of the directory listing."""
+
+    # pylint: disable=protected-access
+
+    _TEST_FILES = ["ext2.raw", "fat12.raw", "hfsplus.raw", "ntfs.raw"]
+
+    def _OpenFileSystem(self, resolver_context, test_file):
+        """Opens a TSK file system.
+
+        Args:
+          resolver_context (Context): resolver context.
+          test_file (str): name of the test file.
+
+        Returns:
+          TSKFileSystem: file system or None if the test file does not exist.
+        """
+        test_path = self._GetTestFilePath([test_file])
+        if not os.path.exists(test_path):
+            return None
+
+        test_os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        raw_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_RAW, parent=test_os_path_spec
+        )
+        tsk_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/", parent=raw_path_spec
+        )
+
+        file_system = tsk_file_system.TSKFileSystem(resolver_context, tsk_path_spec)
+        file_system.Open()
+        return file_system
+
+    def _WalkFileEntries(self, file_entry):
+        """Walks a file entry tree.
+
+        Args:
+          file_entry (TSKFileEntry): file entry.
+
+        Yields:
+          TSKFileEntry: file entries of the tree below the file entry.
+        """
+        for sub_file_entry in file_entry.sub_file_entries:
+            yield sub_file_entry
+            yield from self._WalkFileEntries(sub_file_entry)
+
+    def testSubFileEntriesDoNotReopenFiles(self):
+        """Tests sub file entries are created without opening the files again."""
+        for test_file in self._TEST_FILES:
+            resolver_context = context.Context()
+            file_system = self._OpenFileSystem(resolver_context, test_file)
+            if not file_system:
+                continue
+
+            try:
+                root_file_entry = file_system.GetRootFileEntry()
+
+                calls = []
+                original_function = file_system.GetTSKFileByPathSpec
+
+                def CountingFunction(path_spec, original=original_function):
+                    # pylint: disable=cell-var-from-loop
+                    calls.append(path_spec)
+                    return original(path_spec)
+
+                setattr(file_system, "GetTSKFileByPathSpec", CountingFunction)
+
+                sub_file_entries = list(root_file_entry.sub_file_entries)
+                self.assertNotEqual(len(sub_file_entries), 0, test_file)
+                self.assertEqual(len(calls), 0, test_file)
+
+            finally:
+                resolver_context.Empty()
+
+    def testSubFileEntriesMatchOpenedFileEntries(self):
+        """Tests sub file entries are identical to separately opened file entries."""
+        for test_file in self._TEST_FILES:
+            resolver_context = context.Context()
+            file_system = self._OpenFileSystem(resolver_context, test_file)
+            if not file_system:
+                continue
+
+            try:
+                root_file_entry = file_system.GetRootFileEntry()
+
+                # Keep all file entries alive after their directories have been
+                # fully enumerated to test the lifetime of the TSK files.
+                file_entries = list(self._WalkFileEntries(root_file_entry))
+                gc.collect()
+
+                self.assertNotEqual(len(file_entries), 0, test_file)
+
+                for file_entry in file_entries:
+                    expected = tsk_file_entry.TSKFileEntry(
+                        resolver_context,
+                        file_system,
+                        file_entry.path_spec,
+                        tsk_file=file_system.GetTSKFileByPathSpec(file_entry.path_spec),
+                    )
+                    name = f"{test_file:s}: {file_entry.path_spec.location:s}"
+
+                    self.assertEqual(file_entry.name, expected.name, name)
+                    self.assertEqual(file_entry.entry_type, expected.entry_type, name)
+                    self.assertEqual(file_entry.size, expected.size, name)
+                    self.assertEqual(
+                        file_entry._tsk_file.info.meta.addr,
+                        expected._tsk_file.info.meta.addr,
+                        name,
+                    )
+                    self.assertEqual(
+                        file_entry.modification_time, expected.modification_time, name
+                    )
+                    self.assertEqual(
+                        [data_stream.name for data_stream in file_entry.data_streams],
+                        [data_stream.name for data_stream in expected.data_streams],
+                        name,
+                    )
+                    self.assertEqual(
+                        [
+                            attribute.attribute_type
+                            for attribute in file_entry.attributes
+                        ],
+                        [attribute.attribute_type for attribute in expected.attributes],
+                        name,
+                    )
+
+            finally:
+                resolver_context.Empty()
+
+    def testEdgeCasesAndSyntheticMetaTypes(self):
+        """Tests TSKFileEntry synthetic meta types, errors, extents, and UTF-8
+        errors."""
+        resolver_context = context.Context()
+        test_path = self._GetTestFilePath(["ext2.raw"])
+        self._SkipIfPathNotExists(test_path)
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        raw_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_RAW, parent=os_path_spec
+        )
+        tsk_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/", parent=raw_path_spec
+        )
+        file_system = tsk_file_system.TSKFileSystem(resolver_context, tsk_path_spec)
+        file_system.Open()
+        try:
+            # Missing TSK file raises BackEndError.
+            none_file_system = types.SimpleNamespace(
+                GetTSKFileByPathSpec=lambda _path_spec: None
+            )
+            with self.assertRaises(errors.BackEndError):
+                tsk_file_entry.TSKFileEntry(
+                    resolver_context, none_file_system, tsk_path_spec
+                )
+
+            # Special meta types: CHR, BLK, FIFO, SOCK.
+            for meta_type, expected_type in (
+                (
+                    pytsk3.TSK_FS_META_TYPE_CHR,
+                    definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE,
+                ),
+                (
+                    pytsk3.TSK_FS_META_TYPE_BLK,
+                    definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE,
+                ),
+                (pytsk3.TSK_FS_META_TYPE_FIFO, definitions.FILE_ENTRY_TYPE_PIPE),
+                (pytsk3.TSK_FS_META_TYPE_SOCK, definitions.FILE_ENTRY_TYPE_SOCKET),
+            ):
+                fake_tsk_file = types.SimpleNamespace(
+                    info=types.SimpleNamespace(
+                        meta=types.SimpleNamespace(type=meta_type),
+                        fs_info=types.SimpleNamespace(ftype=pytsk3.TSK_FS_TYPE_EXT4),
+                    )
+                )
+                entry = tsk_file_entry.TSKFileEntry(
+                    resolver_context, file_system, tsk_path_spec, tsk_file=fake_tsk_file
+                )
+                self.assertEqual(entry.entry_type, expected_type)
+
+            # Non-UTF8 link and name raise BackEndError; ext4 crtime == 0 -> None.
+            test_tsk_file = types.SimpleNamespace(
+                info=types.SimpleNamespace(
+                    meta=types.SimpleNamespace(
+                        type=pytsk3.TSK_FS_META_TYPE_LNK,
+                        link=b"\xff\xfe",
+                        crtime=0,
+                    ),
+                    name=types.SimpleNamespace(name=b"\xff\xfe"),
+                    fs_info=types.SimpleNamespace(ftype=pytsk3.TSK_FS_TYPE_EXT4),
+                )
+            )
+            test_file_entry = tsk_file_entry.TSKFileEntry(
+                resolver_context, file_system, tsk_path_spec, tsk_file=test_tsk_file
+            )
+            with self.assertRaises(errors.BackEndError):
+                test_file_entry._GetLink()
+            with self.assertRaises(errors.BackEndError):
+                _ = test_file_entry.name
+            self.assertIsNone(test_file_entry.creation_time)
+
+            # GetExtents error conditions, sparse/oversized runs, None attr info.
+            test_file_system = types.SimpleNamespace(
+                IsExt=lambda: False,
+                IsHFS=lambda: False,
+                IsNTFS=lambda: True,
+                GetFsInfo=lambda: types.SimpleNamespace(info=types.SimpleNamespace()),
+            )
+            entry_no_block_size = tsk_file_entry.TSKFileEntry(
+                resolver_context,
+                test_file_system,
+                tsk_path_spec,
+                tsk_file=_FakeIterableTSKFile(
+                    [types.SimpleNamespace(info=None), _FakeDataAttribute(512, [])]
+                ),
+            )
+            with self.assertRaises(errors.BackEndError):
+                entry_no_block_size.GetExtents()
+
+            block_size_file_system = types.SimpleNamespace(
+                IsExt=lambda: False,
+                IsHFS=lambda: False,
+                IsNTFS=lambda: True,
+                GetFsInfo=lambda: types.SimpleNamespace(
+                    info=types.SimpleNamespace(block_size=512)
+                ),
+            )
+            entry_no_size = tsk_file_entry.TSKFileEntry(
+                resolver_context,
+                block_size_file_system,
+                tsk_path_spec,
+                tsk_file=_FakeIterableTSKFile([_FakeDataAttribute(None, [])]),
+            )
+            with self.assertRaises(errors.BackEndError):
+                entry_no_size.GetExtents()
+
+            sparse_run = types.SimpleNamespace(
+                flags=pytsk3.TSK_FS_ATTR_RUN_FLAG_SPARSE, addr=0, len=3
+            )
+            entry_sparse = tsk_file_entry.TSKFileEntry(
+                resolver_context,
+                block_size_file_system,
+                tsk_path_spec,
+                tsk_file=_FakeIterableTSKFile(
+                    [
+                        types.SimpleNamespace(info=None),
+                        _FakeDataAttribute(512, [sparse_run]),
+                    ]
+                ),
+            )
+            extents = entry_sparse.GetExtents()
+            self.assertEqual(len(extents), 1)
+            self.assertEqual(extents[0].extent_type, definitions.EXTENT_TYPE_SPARSE)
+            self.assertEqual(extents[0].size, 512)
+
+            # _GetDataStreams skips non-regular files on non-NTFS and None-info attrs.
+            hfs_file_system = types.SimpleNamespace(
+                IsExt=lambda: False, IsHFS=lambda: True, IsNTFS=lambda: False
+            )
+            hfs_directory_file = _FakeIterableTSKFile(
+                [types.SimpleNamespace(info=None)]
+            )
+            hfs_directory_file.info.meta.type = pytsk3.TSK_FS_META_TYPE_DIR
+            hfs_directory_entry = tsk_file_entry.TSKFileEntry(
+                resolver_context,
+                hfs_file_system,
+                tsk_path_spec,
+                tsk_file=hfs_directory_file,
+            )
+            self.assertEqual(hfs_directory_entry._GetDataStreams(), [])
+
+            # GetParentFileEntry with no location or None DirnamePath returns None.
+            test_path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK, inode=2, parent=raw_path_spec
+            )
+            test_file_entry = file_system.GetFileEntryByPathSpec(test_path_spec)
+            self.assertIsNone(test_file_entry.GetParentFileEntry())
+
+            # Root opened with inode + non-root location returns None for parent.
+            root_with_loc = file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_TSK,
+                    inode=2,
+                    location="/foo",
+                    parent=raw_path_spec,
+                )
+            )
+            self.assertIsNotNone(root_with_loc)
+            self.assertTrue(root_with_loc.IsRoot())
+            self.assertEqual(root_with_loc.name, "")
+            self.assertIsNone(root_with_loc.GetParentFileEntry())
+
+            # Inode-only child -> GetParentFileEntry() returns root with name="".
+            child_from_inode_root = next(test_file_entry.sub_file_entries)
+            inode_parent = child_from_inode_root.GetParentFileEntry()
+            self.assertIsNotNone(inode_parent)
+            self.assertTrue(inode_parent.IsRoot())
+            self.assertEqual(inode_parent.name, "")
+
+            # Non-root _parent_inode takes precedence over parent_location == "/".
+            non_root_dir_inode = file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_TSK,
+                    location="/a_directory",
+                    parent=raw_path_spec,
+                )
+            ).path_spec.inode
+            if non_root_dir_inode is None:
+                non_root_dir_inode = file_system.GetTSKFileByPathSpec(
+                    path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_TSK,
+                        location="/a_directory",
+                        parent=raw_path_spec,
+                    )
+                ).info.meta.addr
+            mixed_child = file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_TSK,
+                    location="/passwords.txt",
+                    parent=raw_path_spec,
+                )
+            )
+            mixed_child._parent_inode = non_root_dir_inode
+            mixed_parent = mixed_child.GetParentFileEntry()
+            self.assertIsNotNone(mixed_parent)
+            self.assertFalse(mixed_parent.IsRoot())
+
+            none_directory_file_system = types.SimpleNamespace(
+                DirnamePath=lambda _location: None
+            )
+            test_file_entry._is_root = False
+            test_file_entry._file_system = none_directory_file_system
+            test_file_entry.path_spec = tsk_path_spec
+            test_file_entry._parent_inode = None
+            self.assertIsNone(test_file_entry.GetParentFileEntry())
+
+            # GetParentFileEntry returns None when parent lookup fails with OSError.
+            def _RaiseMissingParent(_path_spec):
+                """Raises OSError for a missing parent entry."""
+                raise OSError("missing parent")
+
+            failing_parent_fs = types.SimpleNamespace(
+                DirnamePath=lambda _location: "/missing",
+                GetRootInode=lambda: 2,
+                GetTSKFileByPathSpec=_RaiseMissingParent,
+                LOCATION_ROOT="/",
+                PATH_SEPARATOR="/",
+            )
+            test_file_entry._file_system = failing_parent_fs
+            test_file_entry._parent_inode = 999999
+            self.assertIsNone(test_file_entry.GetParentFileEntry())
+        finally:
+            resolver_context.Empty()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the VFS file system object interface."""
 
+import types
 import unittest
 
 from dfvfs.path import fake_path_spec
@@ -158,6 +159,71 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
 
         path_segments = test_file_system.SplitPath("/test1///test2/test3")
         self.assertEqual(path_segments, expected_path_segments)
+
+    def testOpenAndPathHelpers(self):
+        """Tests FileSystem.Open errors, GetDataStreamByPathSpec,
+        GetFileObjectByPathSpec."""
+        # Missing path_spec raises ValueError; unsupported mode raises ValueError;
+        # already open raises OSError.
+        file_system_no_path_spec = TestFileSystem(self._resolver_context, None)
+        with self.assertRaises(ValueError):
+            file_system_no_path_spec.Open()
+
+        path_spec = fake_path_spec.FakePathSpec(location="/")
+        with self.assertRaises(ValueError):
+            file_system_no_path_spec.Open(path_spec=path_spec, mode="wb")
+
+        file_system_no_path_spec.Open(path_spec=path_spec)
+        with self.assertRaises(OSError):
+            file_system_no_path_spec.Open()
+
+        # GetDataStreamByPathSpec / GetFileObjectByPathSpec missing vs present.
+        self.assertIsNone(file_system_no_path_spec.GetDataStreamByPathSpec(path_spec))
+        self.assertIsNone(file_system_no_path_spec.GetFileObjectByPathSpec(path_spec))
+
+        fake_entry = types.SimpleNamespace(
+            GetDataStream=lambda name: f"ds:{name!s}",
+            GetFileObject=lambda: "file_object",
+        )
+        setattr(
+            file_system_no_path_spec,
+            "GetFileEntryByPathSpec",
+            lambda _path_spec: fake_entry,
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetDataStreamByPathSpec(path_spec), "ds:"
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetFileObjectByPathSpec(path_spec), "file_object"
+        )
+
+        # GetPathSegmentAndSuffix when base_path/path is None, doesn't match,
+        # or shares a name prefix without a path separator boundary.
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix(None, "/a"), (None, None)
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("/a", "/b"), (None, None)
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("dir", "dir2/file.txt"),
+            (None, None),
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("dir", "dirx"),
+            (None, None),
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("dir", "dir"),
+            ("", ""),
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("dir", "dir/sub/a.txt"),
+            ("sub", "a.txt"),
+        )
+        self.assertEqual(file_system_no_path_spec.BasenamePath("/dir//"), "dir")
+        self.assertEqual(file_system_no_path_spec.DirnamePath("//file.txt"), "")
+        self.assertEqual(file_system_no_path_spec.DirnamePath("/dir//file.txt"), "/dir")
 
 
 if __name__ == "__main__":

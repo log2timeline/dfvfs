@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """The Keramics attribute implementation."""
 
 import os
@@ -23,8 +22,14 @@ class KeramicsExtendedAttribute(attribute.Attribute):
         if not pykeramics_extended_attribute:
             raise errors.BackEndError("Missing pykeramics extended attribute.")
 
+        keramics_data_stream = pykeramics_extended_attribute.get_data_stream()
+        if keramics_data_stream is None:
+            raise errors.BackEndError(
+                "Missing data stream in pykeramics extended attribute."
+            )
+
         super().__init__()
-        self._keramics_data_stream = pykeramics_extended_attribute.get_data_stream()
+        self._keramics_data_stream = keramics_data_stream
         self._keramics_extended_attribute = pykeramics_extended_attribute
 
     @property
@@ -64,13 +69,17 @@ class KeramicsExtendedAttribute(attribute.Attribute):
           IOError: if the read failed.
           OSError: if the read failed.
         """
-        if size is None:
-            size = self._keramics_data_stream.get_size()
+        if size is None or size < 0:
+            size = max(
+                0,
+                self._keramics_data_stream.get_size()
+                - self._keramics_data_stream.get_offset(),
+            )
 
         try:
             return self._keramics_data_stream.read(size)
         except (RuntimeError, ValueError) as exception:
-            raise IOError(exception)
+            raise OSError(exception)
 
     def seek(self, offset, whence=os.SEEK_SET):
         """Seeks to an offset within the file input/output (IO) object.
@@ -84,7 +93,10 @@ class KeramicsExtendedAttribute(attribute.Attribute):
           IOError: if the seek failed.
           OSError: if the seek failed.
         """
-        self._keramics_extended_attribute.seek_offset(offset, whence)
+        try:
+            self._keramics_data_stream.seek(offset, whence)
+        except (RuntimeError, ValueError) as exception:
+            raise OSError(exception)
 
     # get_offset() is preferred above tell() by the libbfio layer used in libyal.
     def get_offset(self):
@@ -93,7 +105,7 @@ class KeramicsExtendedAttribute(attribute.Attribute):
         Returns:
           int: current offset into the file input/output (IO) object.
         """
-        return self._keramics_extended_attribute.get_offset()
+        return self._keramics_data_stream.get_offset()
 
     # Pythonesque alias for get_offset().
     def tell(self):
@@ -106,7 +118,7 @@ class KeramicsExtendedAttribute(attribute.Attribute):
         Returns:
           int: size of the file input/output (IO) object.
         """
-        return self._keramics_extended_attribute.get_size()
+        return self._keramics_data_stream.get_size()
 
     def seekable(self):
         """Determines if a file input/output (IO) object is seekable.

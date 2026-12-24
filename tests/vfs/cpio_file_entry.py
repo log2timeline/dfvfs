@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using the CPIOArchiveFile."""
 
+import stat
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import cpio_file_entry
@@ -248,6 +251,146 @@ class CPIOFileEntryTest(shared_test_lib.BaseTestCase):
 
         data_stream = file_entry.GetDataStream("bogus")
         self.assertIsNone(data_stream)
+
+    def testSpecialTypesAndEdgeCases(self):
+        """Tests special CPIO entry types, _GetLink, and edge cases."""
+        # Missing archive entry on non-virtual file entry raises BackEndError.
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CPIO,
+            location="/nonexistent",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            cpio_file_entry.CPIOFileEntry(
+                self._resolver_context, self._file_system, missing_path_spec
+            )
+
+        # Synthetic CPIO archive file entry modes.
+        for mode, expected_type in (
+            (stat.S_IFLNK | 0o777, definitions.FILE_ENTRY_TYPE_LINK),
+            (stat.S_IFCHR | 0o600, definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE),
+            (stat.S_IFBLK | 0o600, definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE),
+            (stat.S_IFIFO | 0o600, definitions.FILE_ENTRY_TYPE_PIPE),
+            (stat.S_IFSOCK | 0o600, definitions.FILE_ENTRY_TYPE_SOCKET),
+        ):
+            archive_entry = types.SimpleNamespace(
+                mode=mode, data_offset=0, data_size=6, path="special"
+            )
+            entry = cpio_file_entry.CPIOFileEntry(
+                self._resolver_context,
+                self._file_system,
+                self._cpio_path_spec,
+                cpio_archive_file_entry=archive_entry,
+            )
+            self.assertEqual(entry.entry_type, expected_type)
+            self.assertIsNone(entry._GetDirectory())
+
+            if mode == (stat.S_IFLNK | 0o777):
+                cpio_file = self._file_system.GetCPIOArchiveFile()
+                setattr(cpio_file, "ReadDataAtOffset", lambda _offset, _size: b"target")
+                try:
+                    self.assertEqual(entry._GetLink(), "target")
+                finally:
+                    delattr(cpio_file, "ReadDataAtOffset")
+
+                # Non-UTF-8 link target bytes decode safely with backslashreplace
+                # instead of raising UnicodeDecodeError.
+                entry._link = None
+                setattr(
+                    cpio_file,
+                    "ReadDataAtOffset",
+                    lambda _offset, _size: b"bad\xfftarget",
+                )
+                try:
+                    self.assertEqual(entry._GetLink(), "bad\\xfftarget")
+                finally:
+                    delattr(cpio_file, "ReadDataAtOffset")
+
+                # name uses normalized path_spec.location over raw archive path.
+                normalized_entry = cpio_file_entry.CPIOFileEntry(
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_CPIO,
+                        location="/normalized_name",
+                        parent=self._os_path_spec,
+                    ),
+                    cpio_archive_file_entry=types.SimpleNamespace(
+                        mode=stat.S_IFREG,
+                        data_offset=0,
+                        data_size=0,
+                        path="./dir/../raw_name",
+                    ),
+                )
+                self.assertEqual(normalized_entry.name, "normalized_name")
+
+        # Virtual entry modification_time and root GetParentFileEntry.
+        root_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CPIO, location="/", parent=self._os_path_spec
+        )
+        root_entry = cpio_file_entry.CPIOFileEntry(
+            self._resolver_context,
+            self._file_system,
+            root_path_spec,
+            is_root=True,
+            is_virtual=True,
+        )
+        self.assertIsNone(root_entry.modification_time)
+        self.assertIsNone(root_entry.GetParentFileEntry())
+
+        # location=None for GetParentFileEntry.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CPIO,
+            location="/syslog",
+            parent=self._os_path_spec,
+        )
+        test_path_spec.location = None
+        test_file_entry = cpio_file_entry.CPIOFileEntry(
+            self._resolver_context,
+            self._file_system,
+            test_path_spec,
+            is_virtual=True,
+        )
+        self.assertIsNone(test_file_entry.GetParentFileEntry())
+
+        # Nested non-root parent lookup.
+        nested_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CPIO,
+            location="/syslog/child",
+            parent=self._os_path_spec,
+        )
+        nested_entry = cpio_file_entry.CPIOFileEntry(
+            self._resolver_context, self._file_system, nested_path_spec, is_virtual=True
+        )
+        parent = nested_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent)
+        self.assertEqual(parent.name, "syslog")
+
+        # Non-normalized "/." and "/syslog/sub/.." locations report normalized
+        # names and parents instead of returning self or child entries.
+        dot_root = self._file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_CPIO,
+                location="/.",
+                parent=self._os_path_spec,
+            )
+        )
+        self.assertIsNotNone(dot_root)
+        self.assertEqual(dot_root.name, "")
+        self.assertIsNone(dot_root.GetParentFileEntry())
+
+        dotdot_entry = self._file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_CPIO,
+                location="/syslog/sub/..",
+                parent=self._os_path_spec,
+            )
+        )
+        self.assertIsNotNone(dotdot_entry)
+        self.assertEqual(dotdot_entry.name, "syslog")
+        dotdot_parent = dotdot_entry.GetParentFileEntry()
+        self.assertIsNotNone(dotdot_parent)
+        self.assertTrue(dotdot_parent.IsRoot())
 
 
 if __name__ == "__main__":

@@ -13,15 +13,7 @@ from dfvfs.vfs import zip_directory
 class ZipFileEntry(file_entry.FileEntry):
     """File system file entry that uses zipfile."""
 
-    _CREATOR_SYSTEM_MSDOS_COMPATIBLE = 0
     _CREATOR_SYSTEM_UNIX = 3
-    _CREATOR_SYSTEM_WINDOWS_NT = 10
-    _CREATOR_SYSTEM_VFAT = 14
-    _CREATOR_SYSTEM_MACOSX = 19
-
-    _MSDOS_FILE_ATTRIBUTES_IS_DIRECTORY = 0x10
-
-    _UNIX_FILE_ATTRIBUTES_IS_DIRECTORY = 0x8000
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_ZIP
 
@@ -109,22 +101,21 @@ class ZipFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            zip_file = self._file_system.GetZipFile()
-            if zip_file:
-                for path_spec in self._directory.entries:
-                    location = getattr(path_spec, "location", None)
-                    if location is None:
-                        continue
+            for path_spec in self._directory.entries:
+                location = getattr(path_spec, "location", None)
+                if location is None:
+                    continue
 
-                    kwargs = {}
-                    try:
-                        kwargs["zip_info"] = zip_file.getinfo(location[1:])
-                    except KeyError:
-                        kwargs["is_virtual"] = True
+                zip_info = self._file_system.GetZipInfoByPathSpec(path_spec)
+                kwargs = {}
+                if zip_info is not None:
+                    kwargs["zip_info"] = zip_info
+                else:
+                    kwargs["is_virtual"] = True
 
-                    yield ZipFileEntry(
-                        self._resolver_context, self._file_system, path_spec, **kwargs
-                    )
+                yield ZipFileEntry(
+                    self._resolver_context, self._file_system, path_spec, **kwargs
+                )
 
     @property
     def modification_time(self):
@@ -133,17 +124,38 @@ class ZipFileEntry(file_entry.FileEntry):
             return None
 
         time_elements = getattr(self._zip_info, "date_time", None)
-        return dfdatetime_time_elements.TimeElements(time_elements_tuple=time_elements)
+        if not time_elements or len(time_elements) < 3:
+            return None
+
+        if time_elements[1] == 0 or time_elements[2] == 0:
+            return None
+
+        try:
+            return dfdatetime_time_elements.TimeElements(
+                time_elements_tuple=time_elements
+            )
+        except ValueError:
+            return None
 
     @property
     def name(self):
         """str: name of the file entry, without the full path."""
+        if self._is_root:
+            return ""
+
         path = getattr(self.path_spec, "location", None)
         if path is not None and not isinstance(path, str):
             try:
                 path = path.decode(self._file_system.encoding)
             except UnicodeDecodeError:
                 path = None
+        if path is None:
+            return None
+
+        normalized_path = self._file_system.NormalizeLocation(path)
+        if normalized_path is not None:
+            path = normalized_path
+
         return self._file_system.BasenamePath(path)
 
     @property
@@ -157,9 +169,17 @@ class ZipFileEntry(file_entry.FileEntry):
         Returns:
           ZipFileEntry: parent file entry or None if not available.
         """
+        if self._is_root:
+            return None
+
         location = getattr(self.path_spec, "location", None)
         if location is None:
             return None
+
+        if isinstance(location, str):
+            normalized_location = self._file_system.NormalizeLocation(location)
+            if normalized_location is not None:
+                location = normalized_location
 
         parent_location = self._file_system.DirnamePath(location)
         if parent_location is None:
@@ -169,22 +189,11 @@ class ZipFileEntry(file_entry.FileEntry):
 
         if parent_location == "":
             parent_location = self._file_system.PATH_SEPARATOR
-            is_root = True
-            is_virtual = True
-        else:
-            is_root = False
-            is_virtual = False
 
         path_spec = zip_path_spec.ZipPathSpec(
             location=parent_location, parent=parent_path_spec
         )
-        return ZipFileEntry(
-            self._resolver_context,
-            self._file_system,
-            path_spec,
-            is_root=is_root,
-            is_virtual=is_virtual,
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetZipInfo(self):
         """Retrieves the ZIP info object.
@@ -196,20 +205,6 @@ class ZipFileEntry(file_entry.FileEntry):
           PathSpecError: if the path specification is incorrect.
         """
         if not self._zip_info:
-            location = getattr(self.path_spec, "location", None)
-            if location is None:
-                raise errors.PathSpecError("Path specification missing location.")
-
-            if not location.startswith(self._file_system.LOCATION_ROOT):
-                raise errors.PathSpecError("Invalid location in path specification.")
-
-            if len(location) == 1:
-                return None
-
-            zip_file = self._file_system.GetZipFile()
-            try:
-                self._zip_info = zip_file.getinfo(location[1:])
-            except KeyError:
-                pass
+            self._zip_info = self._file_system.GetZipInfoByPathSpec(self.path_spec)
 
         return self._zip_info

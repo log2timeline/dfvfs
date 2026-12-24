@@ -10,6 +10,17 @@ from dfvfs.vfs import directory
 class TSKDirectory(directory.Directory):
     """File system directory that uses pytsk3."""
 
+    def __init__(self, file_system, path_spec, inode=None):
+        """Initializes a directory.
+
+        Args:
+          file_system (FileSystem): file system.
+          path_spec (PathSpec): path specification.
+          inode (Optional[int]): inode number of the directory.
+        """
+        super().__init__(file_system, path_spec)
+        self._inode = inode
+
     def _EntriesGenerator(self):
         """Retrieves directory entries.
 
@@ -22,9 +33,30 @@ class TSKDirectory(directory.Directory):
         Raises:
           BackEndError: if pytsk3 cannot open the directory.
         """
+        for path_spec, _ in self.GetEntriesWithTSKFile():
+            yield path_spec
+
+    def GetEntriesWithTSKFile(self):
+        """Retrieves directory entries together with their TSK file objects.
+
+        The pytsk3.File objects are already opened while enumerating the directory
+        and can be used to create file entries without opening the file again.
+
+        Since a directory can contain a vast number of entries using
+        a generator is more memory efficient.
+
+        Yields:
+          tuple[TSKPathSpec, pytsk3.File]: a path specification and the TSK file
+              of the directory entry.
+
+        Raises:
+          BackEndError: if pytsk3 cannot open the directory.
+        """
         # Opening a file by inode number is faster than opening a file
         # by location.
-        inode = getattr(self.path_spec, "inode", None)
+        inode = self._inode
+        if inode is None:
+            inode = getattr(self.path_spec, "inode", None)
         location = getattr(self.path_spec, "location", None)
 
         fs_info = self._file_system.GetFsInfo()
@@ -59,7 +91,7 @@ class TSKDirectory(directory.Directory):
                 # we need to check if the attribute exists and has a value other
                 # than None.
                 if getattr(tsk_directory_entry.info, "meta", None) is None:
-                    # Most directory entries will have an "inode" but not all, e.g.
+                    # Most directory entries will have an "inode" but not all, such as
                     # previously deleted files. Currently directory entries without
                     # a pytsk3.TSK_FS_META object are ignored.
                     continue
@@ -89,7 +121,11 @@ class TSKDirectory(directory.Directory):
                     if int(flags) & pytsk3.TSK_FS_NAME_FLAG_UNALLOC:
                         continue
 
-                    directory_entry = getattr(tsk_directory_entry.info.name, "name", "")
+                    directory_entry = getattr(
+                        tsk_directory_entry.info.name, "name", b""
+                    )
+                    if not isinstance(directory_entry, bytes):
+                        continue
 
                     try:
                         # pytsk3 returns an UTF-8 encoded byte string.
@@ -103,7 +139,9 @@ class TSKDirectory(directory.Directory):
                         if directory_entry in [".", ".."]:
                             continue
 
-                        if not location or location == self._file_system.PATH_SEPARATOR:
+                        if location is None:
+                            directory_entry = None
+                        elif location == self._file_system.PATH_SEPARATOR:
                             directory_entry = self._file_system.JoinPath(
                                 [directory_entry]
                             )
@@ -111,9 +149,12 @@ class TSKDirectory(directory.Directory):
                             directory_entry = self._file_system.JoinPath(
                                 [location, directory_entry]
                             )
+                    else:
+                        directory_entry = None
 
-                yield tsk_path_spec.TSKPathSpec(
+                path_spec = tsk_path_spec.TSKPathSpec(
                     inode=directory_entry_inode,
                     location=directory_entry,
                     parent=self.path_spec.parent,
                 )
+                yield path_spec, tsk_directory_entry

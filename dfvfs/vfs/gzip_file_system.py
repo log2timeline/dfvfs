@@ -11,18 +11,7 @@ class GzipFileSystem(root_only_file_system.RootOnlyFileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_GZIP
 
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          GzipFileEntry: a file entry or None if not available.
-        """
-        return gzip_file_entry.GzipFileEntry(
-            self._resolver_context, self, path_spec, is_root=True, is_virtual=True
-        )
+    _FILE_ENTRY_CLASS = gzip_file_entry.GzipFileEntry
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

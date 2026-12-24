@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using pyfsfat."""
 
+import types
 import unittest
 
+import pyfsfat
+
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import fat_file_entry
@@ -371,6 +375,76 @@ class FATFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertFalse(file_entry.IsLink())
         self.assertFalse(file_entry.IsPipe())
         self.assertFalse(file_entry.IsSocket())
+
+    def testEdgeCasesAndSyntheticBranches(self):
+        """Tests FATFileEntry error paths, exFAT timestamps, device type, and
+        extents."""
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAT,
+            location="\\missing.txt",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            fat_file_entry.FATFileEntry(
+                self._resolver_context, self._file_system, missing_path_spec
+            )
+
+        extents_data = [(0, 512, 0x1)]
+        fake_exfat_file_system = types.SimpleNamespace(
+            GetFATVolume=lambda: types.SimpleNamespace(
+                get_file_system_format=lambda: pyfsfat.file_system_formats.EXFAT
+            )
+        )
+        fake_fat_device = types.SimpleNamespace(
+            name="dev",
+            file_attribute_flags=pyfsfat.file_attribute_flags.DEVICE,
+            get_access_time_as_integer=lambda: 12345,
+            get_creation_time_as_integer=lambda: 0,
+            get_modification_time_as_integer=lambda: 12345,
+        )
+        valid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAT,
+            location="\\passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        device_entry = fat_file_entry.FATFileEntry(
+            self._resolver_context,
+            fake_exfat_file_system,
+            valid_path_spec,
+            fsfat_file_entry=fake_fat_device,
+        )
+        self.assertEqual(device_entry.entry_type, definitions.FILE_ENTRY_TYPE_DEVICE)
+        self.assertIsNone(device_entry._GetDirectory())
+        self.assertIsNotNone(device_entry.access_time)
+        self.assertIsNone(device_entry.creation_time)
+        self.assertIsNotNone(device_entry.modification_time)
+        self.assertEqual(device_entry.GetExtents(), [])
+
+        fake_fat_file = types.SimpleNamespace(
+            name="f",
+            file_attribute_flags=0,
+            get_access_time_as_integer=lambda: 0,
+            get_modification_time_as_integer=lambda: 0,
+            number_of_extents=1,
+            get_extent=extents_data.__getitem__,
+        )
+        file_entry = fat_file_entry.FATFileEntry(
+            self._resolver_context,
+            fake_exfat_file_system,
+            valid_path_spec,
+            fsfat_file_entry=fake_fat_file,
+        )
+        self.assertIsNone(file_entry.access_time)
+        self.assertIsNone(file_entry.modification_time)
+        self.assertEqual(
+            file_entry.GetExtents()[0].extent_type, definitions.EXTENT_TYPE_SPARSE
+        )
+
+        # GetParentFileEntry on direct child of root returns root.
+        real_entry = self._file_system.GetFileEntryByPathSpec(valid_path_spec)
+        parent_entry = real_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent_entry)
+        self.assertTrue(parent_entry.IsRoot())
 
 
 if __name__ == "__main__":

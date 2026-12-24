@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the APFS attribute."""
 
+import os
+import types
 import unittest
 
 from dfvfs.lib import definitions
@@ -69,6 +71,32 @@ class APFSExtendedAttributeTest(shared_test_lib.BaseTestCase):
 
         test_attribute = apfs_attribute.APFSExtendedAttribute(fsapfs_attribute)
         self.assertIsNotNone(test_attribute)
+        self.assertEqual(test_attribute.name, "myxattr")
+        self.assertTrue(test_attribute.seekable())
+        self.assertGreater(test_attribute.get_size(), 0)
+        self.assertEqual(test_attribute.get_offset(), 0)
+        self.assertEqual(test_attribute.tell(), 0)
+
+        data = test_attribute.read(4)
+        self.assertEqual(len(data), 4)
+        self.assertEqual(test_attribute.get_offset(), 4)
+        test_attribute.seek(0, os.SEEK_SET)
+        self.assertEqual(test_attribute.tell(), 0)
+
+        extents = test_attribute.GetExtents()
+        self.assertIsInstance(extents, list)
+
+        # Test GetExtents with both data and sparse extent flags.
+        extents_data = [(0, 4096, 0x0), (4096, 4096, 0x1)]
+        fake_attribute = types.SimpleNamespace(
+            number_of_extents=len(extents_data),
+            get_extent=extents_data.__getitem__,
+        )
+        fake_test_attribute = apfs_attribute.APFSExtendedAttribute(fake_attribute)
+        fake_extents = fake_test_attribute.GetExtents()
+        self.assertEqual(len(fake_extents), 2)
+        self.assertEqual(fake_extents[0].extent_type, definitions.EXTENT_TYPE_DATA)
+        self.assertEqual(fake_extents[1].extent_type, definitions.EXTENT_TYPE_SPARSE)
 
         with self.assertRaises(errors.BackEndError):
             apfs_attribute.APFSExtendedAttribute(None)

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the helpers for command line tools."""
 
+import getpass
 import io
 import os
+import sys
+import types
 import unittest
 
 try:
@@ -10,8 +13,9 @@ try:
 except ImportError:
     win32console = None
 
-from dfvfs.lib import definitions
 from dfvfs.helpers import command_line
+from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.volume import apfs_volume_system
 from dfvfs.volume import gpt_volume_system
@@ -165,16 +169,46 @@ class StdoutOutputWriterTest(shared_test_lib.BaseTestCase):
 
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""
-        output_writer = command_line.StdoutOutputWriter(encoding="ascii")
-        output_writer.Write("A first string\n")
+        captured = io.StringIO()
+        original_stdout = sys.stdout
+        sys.stdout = captured
+        try:
+            output_writer = command_line.StdoutOutputWriter(encoding="ascii")
+            output_writer.Write("A first string\n")
+            output_writer.Flush()
+        finally:
+            sys.stdout = original_stdout
+        self.assertEqual(captured.getvalue(), "A first string\n")
 
 
 class CLITabularTableViewTest(shared_test_lib.BaseTestCase):
     """Tests for the command line tabular table view class."""
 
-    # TODO: add tests for _WriteRow
-    # TODO: add tests for AddRow
-    # TODO: add tests for Write
+    # pylint: disable=protected-access
+
+    def testAddRowAndWrite(self):
+        """Tests AddRow and Write with valid and invalid rows."""
+        table_view = command_line.CLITabularTableView(column_names=["Col1", "Col2"])
+        table_view.AddRow(["a", 123])
+
+        with self.assertRaises(ValueError):
+            table_view.AddRow(["only_one"])
+
+        file_object = io.BytesIO()
+        output_writer = command_line.FileObjectOutputWriter(file_object)
+        output_writer.Flush()
+        table_view.Write(output_writer)
+
+        file_object.seek(0, os.SEEK_SET)
+        output = file_object.read()
+        self.assertIn(b"Col1", output)
+        self.assertIn(b"123", output)
+
+        # Table without column headers.
+        test_table_view = command_line.CLITabularTableView()
+        test_table_view._column_sizes = [0, 0]
+        test_table_view.AddRow(["x", "y"])
+        self.assertEqual(len(test_table_view._rows), 1)
 
 
 class CLIVolumeScannerMediatorTest(shared_test_lib.BaseTestCase):
@@ -1122,7 +1156,246 @@ class CLIVolumeScannerMediatorTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(volume_identifiers, [])
 
-    # TODO: add tests for UnlockEncryptedVolume
+    def testParseVolumeIdentifiersStringPublicAndPrintWarning(self):
+        """Tests ParseVolumeIdentifiersString, PrintWarning, and overview errors."""
+        file_object = io.BytesIO()
+        output_writer = command_line.FileObjectOutputWriter(file_object)
+        test_mediator = command_line.CLIVolumeScannerMediator(
+            output_writer=output_writer
+        )
+
+        self.assertEqual(
+            test_mediator.ParseVolumeIdentifiersString("1,3..5"),
+            [1, 3, 4, 5],
+        )
+
+        # Inverted or huge ranges are rejected instead of expanding into RAM.
+        with self.assertRaises(ValueError):
+            test_mediator.ParseVolumeIdentifiersString("5..3")
+        with self.assertRaises(ValueError):
+            test_mediator.ParseVolumeIdentifiersString("1..999999999")
+
+        # CLITabularTableView handles 0 rows with headers and idempotent Write().
+        empty_table = command_line.CLITabularTableView(
+            column_names=["Identifier", "Name"]
+        )
+        table_buffer_1 = io.BytesIO()
+        empty_table.Write(command_line.FileObjectOutputWriter(table_buffer_1))
+        table_buffer_2 = io.BytesIO()
+        empty_table.Write(command_line.FileObjectOutputWriter(table_buffer_2))
+        self.assertEqual(table_buffer_1.getvalue(), table_buffer_2.getvalue())
+
+        # _FormatHumanReadableSize handles petabytes and values beyond yottabytes.
+        self.assertIn("PB", test_mediator._FormatHumanReadableSize(2 * 1000**5))
+        self.assertTrue(test_mediator._FormatHumanReadableSize(1000**10).endswith(" B"))
+
+        test_mediator.PrintWarning("something happened")
+        file_object.seek(0, os.SEEK_SET)
+        self.assertIn(b"[WARNING] something happened", file_object.read())
+
+        # Missing volume in overview methods raises ScannerError.
+        empty_volume_system = types.SimpleNamespace(
+            GetVolumeByIdentifier=lambda _identifier: None
+        )
+        for method in (
+            test_mediator._PrintAPFSVolumeIdentifiersOverview,
+            test_mediator._PrintLVMVolumeIdentifiersOverview,
+            test_mediator._PrintPartitionIdentifiersOverview,
+            test_mediator._PrintVSSStoreIdentifiersOverview,
+        ):
+            with self.assertRaises(errors.ScannerError):
+                method(empty_volume_system, ["v1"])
+
+        # VSS overview with HasExternalData() == True.
+        vss_volume = types.SimpleNamespace(
+            identifier="vss1",
+            GetAttribute=lambda _name: types.SimpleNamespace(value=130000000000000000),
+            HasExternalData=lambda: True,
+        )
+        vss_volume_system = types.SimpleNamespace(
+            GetVolumeByIdentifier=lambda _identifier: vss_volume
+        )
+        file_object.seek(0, os.SEEK_SET)
+        file_object.truncate(0)
+        test_mediator._PrintVSSStoreIdentifiersOverview(vss_volume_system, ["vss1"])
+        file_object.seek(0, os.SEEK_SET)
+        self.assertIn(b"WARNING: data stored outside volume", file_object.read())
+
+    def testUnlockEncryptedVolume(self):
+        """Tests the UnlockEncryptedVolume function."""
+        credentials = types.SimpleNamespace(CREDENTIALS=["key", "password"])
+
+        # Test all encrypted volume type indicators with skip (by name and index).
+        for type_indicator, expected_text in (
+            (definitions.TYPE_INDICATOR_APFS_CONTAINER, b"APFS encrypted volume"),
+            (definitions.TYPE_INDICATOR_BDE, b"BitLocker encrypted volume"),
+            (
+                definitions.TYPE_INDICATOR_CS,
+                b"CoreStorage (FileVault) encrypted volume",
+            ),
+            (definitions.TYPE_INDICATOR_LUKSDE, b"LUKS encrypted volume"),
+            ("OTHER", b"Found an encrypted volume"),
+        ):
+            locked_node = types.SimpleNamespace(
+                type_indicator=type_indicator, path_spec="fake_spec"
+            )
+            input_reader = command_line.FileObjectInputReader(io.BytesIO(b"skip\n"))
+            output_buffer = io.BytesIO()
+            output_writer = command_line.FileObjectOutputWriter(output_buffer)
+            mediator = command_line.CLIVolumeScannerMediator(
+                input_reader=input_reader, output_writer=output_writer
+            )
+            scanner = types.SimpleNamespace()
+
+            result = mediator.UnlockEncryptedVolume(
+                scanner, None, locked_node, credentials
+            )
+            self.assertFalse(result)
+            output_buffer.seek(0, os.SEEK_SET)
+            self.assertIn(expected_text, output_buffer.read())
+
+        # Test invalid credential, invalid hex key (TypeError), BackEndError,
+        # failed unlock, and successful unlock by numeric index.
+        locked_node = types.SimpleNamespace(
+            type_indicator=definitions.TYPE_INDICATOR_BDE, path_spec="fake_spec"
+        )
+        # Inputs:
+        # 1) "99" -> unsupported credential
+        # 2) "key" -> getpass returns non-str -> codecs.decode raises TypeError
+        # 3) "1" (key) -> getpass returns "0102" -> Unlock raises BackEndError
+        # 4) "2" (password) -> getpass returns "wrong" -> Unlock returns False
+        # 5) "password" -> getpass returns "secret" -> Unlock returns True
+        input_reader = command_line.FileObjectInputReader(
+            io.BytesIO(b"99\nkey\n1\n2\npassword\n")
+        )
+        output_buffer = io.BytesIO()
+        output_writer = command_line.FileObjectOutputWriter(output_buffer)
+        mediator = command_line.CLIVolumeScannerMediator(
+            input_reader=input_reader, output_writer=output_writer
+        )
+
+        unlock_results = iter([errors.BackEndError("backend failure"), False, True])
+        unlock_calls = []
+
+        def _Unlock(scan_context, path_spec, credential_type, credential_data):
+            """Simulates unlocking an encrypted volume."""
+            unlock_calls.append(
+                (scan_context, path_spec, credential_type, credential_data)
+            )
+            unlock_result = next(unlock_results)
+            if isinstance(unlock_result, Exception):
+                raise unlock_result
+            return unlock_result
+
+        scanner = types.SimpleNamespace(Unlock=_Unlock)
+
+        getpass_values = iter([12345, "0102", "wrong", "secret"])
+        original_getpass = getpass.getpass
+        getpass.getpass = lambda _prompt="": next(getpass_values)
+        try:
+            result = mediator.UnlockEncryptedVolume(
+                scanner, "ctx", locked_node, credentials
+            )
+        finally:
+            getpass.getpass = original_getpass
+
+        self.assertTrue(result)
+        self.assertEqual(len(unlock_calls), 3)
+        output_buffer.seek(0, os.SEEK_SET)
+        output = output_buffer.read()
+        self.assertIn(b"Unsupported credential: 99", output)
+        self.assertIn(b"Unsupported credential data.", output)
+        self.assertIn(b"Unable to unlock volume.", output)
+
+        # CLITabularTableView handles shorter column_sizes and empty rows.
+        table_view = command_line.CLITabularTableView(
+            column_names=["A", "B", "C"], column_sizes=[4]
+        )
+        table_view.AddRow(["1", "2", "3"])
+        table_buffer = io.BytesIO()
+        table_writer = command_line.FileObjectOutputWriter(table_buffer)
+        table_view.Write(table_writer)
+        table_view._WriteRow(table_writer, [], [])
+
+        # _ParseVolumeIdentifiersString trims whitespace around tokens and ranges
+        # and sorts prefixed identifiers numerically (not lexicographically).
+        self.assertEqual(
+            mediator._ParseVolumeIdentifiersString(" p1 , p3 .. p4 ", prefix="p"),
+            ["p1", "p3", "p4"],
+        )
+        self.assertEqual(
+            mediator._ParseVolumeIdentifiersString("1..12", prefix="vss"),
+            [f"vss{index:d}" for index in range(1, 13)],
+        )
+
+        # _PromptForVolumeIdentifiers flushes output before blocking on Read.
+        events = []
+
+        class _TrackingOutputWriter:
+            """Output writer recording write and flush calls."""
+
+            def Write(self, string):
+                """Records a write."""
+                events.append(("write", string))
+
+            def Flush(self):
+                """Records a flush."""
+                events.append(("flush", None))
+
+        class _TrackingInputReader:
+            """Input reader recording read calls."""
+
+            def Read(self):
+                """Records a read and returns selection."""
+                events.append(("read", None))
+                return "vss1\n"
+
+        flush_mediator = command_line.CLIVolumeScannerMediator(
+            input_reader=_TrackingInputReader(),
+            output_writer=_TrackingOutputWriter(),
+        )
+        fake_volume_system = types.SimpleNamespace(volume_identifiers=["vss1", "vss2"])
+        selected = flush_mediator._PromptForVolumeIdentifiers(
+            fake_volume_system,
+            ["vss1", "vss2"],
+            "Select snapshots",
+            "Snapshots",
+            "snapshots",
+            "vss",
+        )
+        self.assertEqual(selected, ["vss1"])
+        flush_index = events.index(("flush", None))
+        read_index = events.index(("read", None))
+        self.assertLess(flush_index, read_index)
+
+        # _SanitizeTerminalString strips ANSI escape sequences and control chars.
+        self.assertEqual(
+            mediator._SanitizeTerminalString("Vol\x1b[31mName\r\n\x7f"),
+            "Vol[31mName",
+        )
+
+        # EOFError from getpass.getpass exits UnlockEncryptedVolume cleanly.
+        eof_reader = command_line.FileObjectInputReader(io.BytesIO(b"password\n"))
+        eof_output = io.BytesIO()
+        eof_mediator = command_line.CLIVolumeScannerMediator(
+            input_reader=eof_reader,
+            output_writer=command_line.FileObjectOutputWriter(eof_output),
+        )
+
+        def _RaiseEOF(_prompt=""):
+            """Raises EOFError."""
+            raise EOFError("stdin closed")
+
+        original_getpass = getpass.getpass
+        getpass.getpass = _RaiseEOF
+        try:
+            self.assertFalse(
+                eof_mediator.UnlockEncryptedVolume(
+                    scanner, "ctx", locked_node, credentials
+                )
+            )
+        finally:
+            getpass.getpass = original_getpass
 
 
 if __name__ == "__main__":

@@ -16,14 +16,15 @@ class TestDecoder(decoder.Decoder):
 
     ENCODING_METHOD = "test"
 
-    def Decode(self, encoded_data):
+    def Decode(self, encoded_data, finalize=False):
         """Decode the encoded data.
 
         Args:
-          encoded_data (byte): encoded data.
+          encoded_data (bytes): encoded data.
+          finalize (Optional[bool]): True if end of input has been reached.
 
         Returns:
-          tuple(bytes, bytes): decoded data and remaining encoded data.
+          tuple[bytes, bytes]: decoded data and remaining encoded data.
         """
         return b"", b""
 
@@ -31,9 +32,10 @@ class TestDecoder(decoder.Decoder):
 class EncodingManagerTest(shared_test_lib.BaseTestCase):
     """Encoding manager tests."""
 
+    # pylint: disable=protected-access
+
     def testDecoderRegistration(self):
         """Tests the DeregisterDecoder and DeregisterDecoder functions."""
-        # pylint: disable=protected-access
         number_of_decoders = len(manager.EncodingManager._decoders)
 
         manager.EncodingManager.RegisterDecoder(TestDecoder)
