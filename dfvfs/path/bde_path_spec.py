@@ -20,8 +20,8 @@ class BDEPathSpec(path_spec.PathSpec):
     def __init__(
         self,
         location=None,
-        password=None,
         parent=None,
+        password=None,
         recovery_password=None,
         startup_key=None,
         **kwargs,
@@ -32,8 +32,8 @@ class BDEPathSpec(path_spec.PathSpec):
 
         Args:
           location (Optional[str]): location, such as "/bde1" or "/bde{GUID}".
-          password (Optional[str]): password.
           parent (Optional[PathSpec]): parent path specification.
+          password (Optional[str]): password.
           recovery_password (Optional[str]): recovery password.
           startup_key (Optional[str]): name of the startup key file.
 
@@ -52,18 +52,11 @@ class BDEPathSpec(path_spec.PathSpec):
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""
-        string_parts = []
-
+        sub_comparable_string = ""
         if self.location is not None:
-            string_parts.append(f"location: {self.location:s}")
-        if self.password:
-            string_parts.append(f"password: {self.password:s}")
-        if self.recovery_password:
-            string_parts.append(f"recovery_password: {self.recovery_password:s}")
-        if self.startup_key:
-            string_parts.append(f"startup_key: {self.startup_key:s}")
+            sub_comparable_string = f"location: {self.location:s}"
 
-        return self._GetComparable(sub_comparable_string=", ".join(string_parts))
+        return self._GetComparable(sub_comparable_string=sub_comparable_string)
 
 
 factory.Factory.RegisterPathSpec(BDEPathSpec)

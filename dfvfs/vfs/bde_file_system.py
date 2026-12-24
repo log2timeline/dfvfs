@@ -16,6 +16,8 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_BDE
 
+    _FILE_ENTRY_CLASS = bde_file_entry.BDEFileEntry
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a file system.
 
@@ -53,8 +55,6 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
         if not self._path_spec.HasParent():
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
-        resolver.Resolver.key_chain.ExtractCredentialsFromPathSpec(self._path_spec)
-
         bde_volume = pybde.volume()
         file_object = resolver.Resolver.OpenFileObject(
             self._path_spec.parent, resolver_context=self._resolver_context
@@ -76,7 +76,9 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
         Returns:
           bool: True if the file entry exists.
         """
-        return bde_helper.BDEVolumeMatchesPathSpec(self._bde_volume, path_spec)
+        return super().FileEntryExistsByPathSpec(
+            path_spec
+        ) and bde_helper.BDEVolumeMatchesPathSpec(self._bde_volume, path_spec)
 
     def GetBDEVolume(self):
         """Retrieves the BDE volume.
@@ -86,27 +88,16 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
         """
         return self._bde_volume
 
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          BDEFileEntry: file entry or None.
-        """
-        if not bde_helper.BDEVolumeMatchesPathSpec(self._bde_volume, path_spec):
-            return None
-
-        return bde_file_entry.BDEFileEntry(
-            self._resolver_context, self, path_spec, is_root=True, is_virtual=True
-        )
-
     def GetRootFileEntry(self):
         """Retrieves the root file entry.
 
         Returns:
           BDEFileEntry: file entry or None.
         """
-        path_spec = bde_path_spec.BDEPathSpec(parent=self._path_spec.parent)
+        path_spec = bde_path_spec.BDEPathSpec(
+            parent=self._path_spec.parent,
+            password=getattr(self._path_spec, "password", None),
+            recovery_password=getattr(self._path_spec, "recovery_password", None),
+            startup_key=getattr(self._path_spec, "startup_key", None),
+        )
         return self.GetFileEntryByPathSpec(path_spec)

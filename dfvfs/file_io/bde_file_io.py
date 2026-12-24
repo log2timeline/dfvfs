@@ -26,8 +26,6 @@ class BDEFile(file_object_io.FileObjectIO):
         if not path_spec.HasParent():
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
-        resolver.Resolver.key_chain.ExtractCredentialsFromPathSpec(path_spec)
-
         file_object = resolver.Resolver.OpenFileObject(
             path_spec.parent, resolver_context=self._resolver_context
         )
@@ -47,5 +45,12 @@ class BDEFile(file_object_io.FileObjectIO):
 
     @property
     def is_locked(self):
-        """bool: True if the volume is locked."""
+        """bool: True if the volume is locked.
+
+        Raises:
+          OSError: if the file-like object has not been opened.
+        """
+        if not self._is_open:
+            raise OSError("Not opened.")
+
         return self._file_object.is_locked()

@@ -1,5 +1,6 @@
 """The operating system file entry implementation."""
 
+import math
 import os
 import platform
 import stat
@@ -15,7 +16,9 @@ except ImportError:
 from dfdatetime import posix_time as dfdatetime_posix_time
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import os_path_spec
+from dfvfs.resolver import resolver
 from dfvfs.vfs import attribute
 from dfvfs.vfs import file_entry
 from dfvfs.vfs import os_attribute
@@ -30,7 +33,14 @@ class OSFileEntry(file_entry.FileEntry):
     _OS_IS_WINDOWS = platform.system() == "Windows"
     _PY_3_11_AND_EARLIER = bool(tuple(sys.version_info[0:2]) <= (3, 11))
 
-    def __init__(self, resolver_context, file_system, path_spec, is_root=False):
+    def __init__(
+        self,
+        resolver_context,
+        file_system,
+        path_spec,
+        is_root=False,
+        resolved_location=None,
+    ):
         """Initializes a file entry.
 
         Args:
@@ -39,8 +49,22 @@ class OSFileEntry(file_entry.FileEntry):
           path_spec (PathSpec): path specification.
           is_root (Optional[bool]): True if the file entry is the root file entry
               of the corresponding file system.
+          resolved_location (Optional[str]): resolved host filesystem path
+              when path_spec is mounted.
         """
-        location = getattr(path_spec, "location", None)
+        is_mounted = bool(
+            getattr(path_spec, "HasParent", None)
+            and path_spec.HasParent()
+            and path_spec.parent.type_indicator == definitions.TYPE_INDICATOR_MOUNT
+        )
+        if resolved_location is not None:
+            location = resolved_location
+        elif is_mounted:
+            location = resolver.Resolver.ResolveMountPoint(
+                path_spec, resolver_context=resolver_context
+            ).location
+        else:
+            location = getattr(path_spec, "location", None)
 
         # Windows does not support running os.stat on device files so we use
         # libsmdev to do an initial check.
@@ -52,21 +76,29 @@ class OSFileEntry(file_entry.FileEntry):
             except OSError:
                 pass
 
+        lookup_location = location
+        if not self._OS_IS_WINDOWS and location:
+            stripped_location = location.rstrip(file_system.PATH_SEPARATOR)
+            if stripped_location:
+                lookup_location = stripped_location
+
         stat_info = None
-        if not is_windows_device and location:
+        if not is_windows_device and lookup_location:
             # We are only catching OSError. However on the Windows platform
             # a WindowsError can be raised as well. We are not catching that since
             # that error does not exist on non-Windows platforms.
             try:
-                stat_info = os.lstat(location)
+                stat_info = os.lstat(lookup_location)
             except OSError:
                 stat_info = None
 
         super().__init__(
             resolver_context, file_system, path_spec, is_root=is_root, is_virtual=False
         )
+        self._is_mounted = is_mounted
         self._is_windows_device = is_windows_device
         self._location = location
+        self._lookup_location = lookup_location
         self._name = None
         self._stat_info = stat_info
 
@@ -74,14 +106,11 @@ class OSFileEntry(file_entry.FileEntry):
             self.entry_type = definitions.FILE_ENTRY_TYPE_DEVICE
 
         elif stat_info:
-            # If location contains a trailing segment separator and points to
-            # a symbolic link to a directory stat info will not indicate
-            # the file entry as a symbolic link. The following check ensures
-            # that the LINK type is correctly detected.
-            is_link = os.path.islink(location)
+            # On Windows, reparse points / junctions may need os.path.islink().
+            is_link = self._OS_IS_WINDOWS and os.path.islink(location)
 
-            # The stat info member st_mode can have multiple types e.g.
-            # LINK and DIRECTORY in case of a symbolic link to a directory
+            # The stat info member st_mode can have multiple types, for example
+            # LINK and DIRECTORY in case of a symbolic link to a directory.
             # dfVFS currently only supports one type so we need to check
             # for LINK first.
             if stat.S_ISLNK(stat_info.st_mode) or is_link:
@@ -108,9 +137,11 @@ class OSFileEntry(file_entry.FileEntry):
         if self._attributes is None:
             self._attributes = []
 
-            if xattr:
+            if xattr and self._lookup_location:
                 try:
-                    attribute_names = list(xattr.listxattr(self._location))
+                    attribute_names = list(
+                        xattr.listxattr(self._lookup_location, symlink=True)
+                    )
                 except OSError:
                     attribute_names = []
 
@@ -120,7 +151,7 @@ class OSFileEntry(file_entry.FileEntry):
 
                     try:
                         extended_attribute = os_attribute.OSExtendedAttribute(
-                            self._location, name
+                            self._lookup_location, name
                         )
                         self._attributes.append(extended_attribute)
                     except OSError:
@@ -137,7 +168,36 @@ class OSFileEntry(file_entry.FileEntry):
         if self.entry_type != definitions.FILE_ENTRY_TYPE_DIRECTORY:
             return None
 
-        return os_directory.OSDirectory(self._file_system, self.path_spec)
+        return os_directory.OSDirectory(
+            self._file_system, self.path_spec, resolved_location=self._location
+        )
+
+    def _GetRawLink(self):
+        """Retrieves the host-path target of a symbolic link.
+
+        Returns:
+          str: host path of the linked file entry or empty string.
+        """
+        if self._location is None or not self.IsLink():
+            return ""
+
+        try:
+            link = os.readlink(self._lookup_location)
+        except OSError:
+            return ""
+
+        link = os.path.join(os.path.dirname(self._lookup_location), link)
+        separators = os.path.sep + (os.path.altsep or "")
+        stripped_link = link.rstrip(separators)
+        if not stripped_link:
+            return resolver.Resolver.ResolveRealPath(link)
+
+        parent_directory, basename = os.path.split(stripped_link)
+        if basename in ("", ".", ".."):
+            return resolver.Resolver.ResolveRealPath(link)
+
+        resolved_parent = resolver.Resolver.ResolveRealPath(parent_directory or ".")
+        return os.path.join(resolved_parent, basename)
 
     def _GetLink(self):
         """Retrieves the link.
@@ -146,14 +206,44 @@ class OSFileEntry(file_entry.FileEntry):
           str: full path of the linked file entry.
         """
         if self._link is None:
-            self._link = ""
-
-            if self._location is None:
+            raw_link = self._GetRawLink()
+            if not raw_link or not self._is_mounted:
+                self._link = raw_link
                 return self._link
 
-            link = os.readlink(self._location)
-            link = os.path.join(os.path.dirname(self._location), link)
-            self._link = os.path.abspath(link)
+            mount_path_spec = resolver.Resolver.ResolveMountPoint(
+                self.path_spec.parent, resolver_context=self._resolver_context
+            )
+            resolved_mount_path = resolver.Resolver.ResolveRealPath(
+                mount_path_spec.location
+            )
+            link_target = raw_link
+            if os.path.islink(raw_link):
+                link_parent = resolver.Resolver.ResolveRealPath(
+                    os.path.dirname(raw_link)
+                )
+                link_target = os.path.join(link_parent, os.path.basename(raw_link))
+            else:
+                link_target = resolver.Resolver.ResolveRealPath(raw_link)
+
+            try:
+                common_path = os.path.commonpath([resolved_mount_path, link_target])
+            except ValueError:
+                common_path = ""
+
+            if common_path == resolved_mount_path:
+                relative_path = os.path.relpath(link_target, resolved_mount_path)
+                if relative_path == ".":
+                    self._link = self._file_system.PATH_SEPARATOR
+                else:
+                    self._link = self._file_system.JoinPath(
+                        relative_path.split(os.path.sep)
+                    )
+            else:
+                try:
+                    self._link = os.readlink(self._lookup_location)
+                except OSError:
+                    self._link = ""
 
         return self._link
 
@@ -187,8 +277,13 @@ class OSFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
-                yield OSFileEntry(self._resolver_context, self._file_system, path_spec)
+            for path_spec, host_location in self._directory.GetEntriesWithLocations():
+                yield OSFileEntry(
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    resolved_location=host_location,
+                )
 
     @property
     def access_time(self):
@@ -235,13 +330,27 @@ class OSFileEntry(file_entry.FileEntry):
                 return dfdatetime_posix_time.PosixTimeInNanoseconds(timestamp=timestamp)
 
             timestamp = int(self._stat_info.st_ctime)
+            return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
 
-        else:
-            timestamp = getattr(self._stat_info, "st_birthtime", None)
-            if timestamp is None:
+        timestamp = getattr(self._stat_info, "st_birthtime_ns", None)
+        if timestamp is not None:
+            return dfdatetime_posix_time.PosixTimeInNanoseconds(timestamp=timestamp)
+
+        timestamp = getattr(self._stat_info, "st_birthtime", None)
+        if timestamp is None:
+            return None
+
+        if isinstance(timestamp, float):
+            if not math.isfinite(timestamp):
                 return None
 
-        return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
+            if timestamp.is_integer():
+                return dfdatetime_posix_time.PosixTime(timestamp=int(timestamp))
+
+            timestamp_ns = round(timestamp * 1000000000)
+            return dfdatetime_posix_time.PosixTimeInNanoseconds(timestamp=timestamp_ns)
+
+        return dfdatetime_posix_time.PosixTime(timestamp=int(timestamp))
 
     @property
     def modification_time(self):
@@ -260,8 +369,15 @@ class OSFileEntry(file_entry.FileEntry):
     def name(self):
         """str: name of the file entry, without the full path."""
         if self._name is None:
-            if self._location is not None:
-                self._name = self._file_system.BasenamePath(self._location)
+            name_location = (
+                getattr(self.path_spec, "location", None)
+                if self._is_mounted
+                else self._location
+            )
+            if name_location is not None:
+                if name_location:
+                    name_location = os.path.normpath(name_location)
+                self._name = self._file_system.BasenamePath(name_location)
         return self._name
 
     @property
@@ -277,13 +393,63 @@ class OSFileEntry(file_entry.FileEntry):
 
         Returns:
           OSFileEntry: linked file entry or None if not available.
+
+        Raises:
+          AccessError: if a mounted symbolic link targets a path outside its
+              mount point.
         """
-        link = self._GetLink()
+        link = self._GetRawLink()
         if not link:
             return None
 
+        if self._is_mounted:
+            mount_path_spec = resolver.Resolver.ResolveMountPoint(
+                self.path_spec.parent, resolver_context=self._resolver_context
+            )
+            resolved_mount_path = resolver.Resolver.ResolveRealPath(
+                mount_path_spec.location
+            )
+            resolved_link = resolver.Resolver.ResolveRealPath(link)
+            try:
+                common_path = os.path.commonpath([resolved_mount_path, resolved_link])
+            except ValueError:
+                common_path = ""
+
+            if common_path != resolved_mount_path:
+                raise errors.AccessError(
+                    f"Symbolic link target: {link:s} outside mount point."
+                )
+
+            if os.path.islink(link):
+                link_parent = resolver.Resolver.ResolveRealPath(os.path.dirname(link))
+                try:
+                    parent_common = os.path.commonpath(
+                        [resolved_mount_path, link_parent]
+                    )
+                except ValueError:
+                    parent_common = ""
+                if parent_common != resolved_mount_path:
+                    raise errors.AccessError(
+                        f"Symbolic link target: {link:s} outside mount point."
+                    )
+                hop_target = os.path.join(link_parent, os.path.basename(link))
+                relative_path = os.path.relpath(hop_target, resolved_mount_path)
+            else:
+                relative_path = os.path.relpath(resolved_link, resolved_mount_path)
+
+            if relative_path == ".":
+                mounted_location = self._file_system.PATH_SEPARATOR
+            else:
+                mounted_location = self._file_system.JoinPath(
+                    relative_path.split(os.path.sep)
+                )
+            path_spec = os_path_spec.OSPathSpec(
+                location=mounted_location, parent=self.path_spec.parent
+            )
+            return self._file_system.GetFileEntryByPathSpec(path_spec)
+
         path_spec = os_path_spec.OSPathSpec(location=link)
-        return OSFileEntry(self._resolver_context, self._file_system, path_spec)
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.
@@ -291,15 +457,31 @@ class OSFileEntry(file_entry.FileEntry):
         Returns:
           OSFileEntry: parent file entry or None if not available.
         """
-        if self._location is None:
+        if self._is_mounted:
+            mounted_location = getattr(self.path_spec, "location", None)
+            if not mounted_location:
+                return None
+
+            normalized_location = os.path.normpath(mounted_location)
+            parent_location = os.path.dirname(normalized_location)
+            if not parent_location or parent_location == normalized_location:
+                return None
+
+            path_spec = os_path_spec.OSPathSpec(
+                location=parent_location, parent=self.path_spec.parent
+            )
+            return self._file_system.GetFileEntryByPathSpec(path_spec)
+
+        if not self._location:
             return None
 
-        parent_location = self._file_system.DirnamePath(self._location)
-        if parent_location is None:
+        location = os.path.normpath(self._location)
+        parent_location = os.path.dirname(location)
+        if not parent_location or parent_location == location:
             return None
 
-        if parent_location == "":
-            parent_location = self._file_system.PATH_SEPARATOR
-
+        is_root = os.path.dirname(parent_location) == parent_location
         path_spec = os_path_spec.OSPathSpec(location=parent_location)
-        return OSFileEntry(self._resolver_context, self._file_system, path_spec)
+        return OSFileEntry(
+            self._resolver_context, self._file_system, path_spec, is_root=is_root
+        )

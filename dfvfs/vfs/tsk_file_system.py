@@ -102,10 +102,20 @@ class TSKFileSystem(file_system.FileSystem):
         location = getattr(path_spec, "location", None)
 
         root_inode = self.GetRootInode()
-        if location == self.LOCATION_ROOT or (
-            inode is not None and root_inode is not None and inode == root_inode
-        ):
-            tsk_file = self._tsk_file_system.open(self.LOCATION_ROOT)
+        if inode is not None:
+            is_root = root_inode is not None and inode == root_inode
+        else:
+            is_root = location == self.LOCATION_ROOT
+
+        if is_root:
+            try:
+                tsk_file = self._tsk_file_system.open(self.LOCATION_ROOT)
+            except OSError:
+                return None
+
+            if tsk_file is None:
+                return None
+
             return tsk_file_entry.TSKFileEntry(
                 self._resolver_context, self, path_spec, tsk_file=tsk_file, is_root=True
             )

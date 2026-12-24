@@ -28,7 +28,7 @@ class DataRangePathSpec(path_spec.PathSpec):
         Raises:
           ValueError: when range offset, range offset or parent are not set.
         """
-        if not range_offset or not range_size or not parent:
+        if range_offset is None or range_size is None or not parent:
             raise ValueError("Missing range offset, range size or parent value.")
 
         super().__init__(parent=parent, **kwargs)

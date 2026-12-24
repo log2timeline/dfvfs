@@ -62,7 +62,8 @@ class XFSFileSystem(file_system.FileSystem):
 
         self._file_object = file_object
         self._fsxfs_volume = fsxfs_volume
-        self._root_directory_inode_number = fsxfs_root_directory.get_inode_number()
+        if fsxfs_root_directory is not None:
+            self._root_directory_inode_number = fsxfs_root_directory.get_inode_number()
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.
@@ -109,8 +110,20 @@ class XFSFileSystem(file_system.FileSystem):
         location = getattr(path_spec, "location", None)
         inode = getattr(path_spec, "inode", None)
 
-        if location == self.LOCATION_ROOT or inode == self._root_directory_inode_number:
-            fsxfs_file_entry = self._fsxfs_volume.get_root_directory()
+        if inode is not None:
+            is_root = inode == self._root_directory_inode_number
+        else:
+            is_root = location == self.LOCATION_ROOT
+
+        if is_root:
+            try:
+                fsxfs_file_entry = self._fsxfs_volume.get_root_directory()
+            except OSError as exception:
+                raise errors.BackEndError(exception)
+
+            if fsxfs_file_entry is None:
+                return None
+
             return xfs_file_entry.XFSFileEntry(
                 self._resolver_context,
                 self,
@@ -134,6 +147,19 @@ class XFSFileSystem(file_system.FileSystem):
         return xfs_file_entry.XFSFileEntry(
             self._resolver_context, self, path_spec, fsxfs_file_entry=fsxfs_file_entry
         )
+
+    def GetRootFileEntry(self):
+        """Retrieves the root file entry.
+
+        Returns:
+          XFSFileEntry: file entry.
+        """
+        path_spec = xfs_path_spec.XFSPathSpec(
+            location=self.LOCATION_ROOT,
+            inode=self._root_directory_inode_number,
+            parent=self._path_spec.parent,
+        )
+        return self.GetFileEntryByPathSpec(path_spec)
 
     def GetXFSFileEntryByPathSpec(self, path_spec):
         """Retrieves the XFS file entry for a path specification.
@@ -160,16 +186,3 @@ class XFSFileSystem(file_system.FileSystem):
             raise errors.PathSpecError("Path specification missing location and inode.")
 
         return fsxfs_file_entry
-
-    def GetRootFileEntry(self):
-        """Retrieves the root file entry.
-
-        Returns:
-          XFSFileEntry: file entry.
-        """
-        path_spec = xfs_path_spec.XFSPathSpec(
-            location=self.LOCATION_ROOT,
-            inode=self._root_directory_inode_number,
-            parent=self._path_spec.parent,
-        )
-        return self.GetFileEntryByPathSpec(path_spec)

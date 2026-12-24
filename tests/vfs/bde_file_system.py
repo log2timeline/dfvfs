@@ -6,6 +6,7 @@ import unittest
 from dfvfs.lib import definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
 from dfvfs.vfs import bde_file_system
 
 from tests import test_lib as shared_test_lib
@@ -13,6 +14,8 @@ from tests import test_lib as shared_test_lib
 
 class BDEFileSystemTest(shared_test_lib.BaseTestCase):
     """Tests the BDE file system."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -126,6 +129,39 @@ class BDEFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetRootFileEntry()
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
+
+        # Inline path-spec credentials are preserved on the root file entry.
+        resolver.Resolver.key_chain.Empty()
+        credential_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            parent=self._bde_path_spec.parent,
+            password="bde-TEST",
+        )
+        unlocked_fs = bde_file_system.BDEFileSystem(
+            self._resolver_context, credential_path_spec
+        )
+        unlocked_fs.Open()
+        root_entry = unlocked_fs.GetRootFileEntry()
+        self.assertIsNotNone(root_entry)
+        self.assertEqual(root_entry.path_spec.password, "bde-TEST")
+        file_object = root_entry.GetFileObject()
+        self.assertIsNotNone(file_object)
+        self.assertFalse(file_object.is_locked)
+
+        # recovery_password and startup_key are also forwarded on GetRootFileEntry.
+        full_cred_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            parent=self._bde_path_spec.parent,
+            password="bde-TEST",
+            recovery_password="test-recovery",
+            startup_key="test-startup-key",
+        )
+        unlocked_fs._path_spec = full_cred_spec
+        full_root_entry = unlocked_fs.GetRootFileEntry()
+        self.assertIsNotNone(full_root_entry)
+        self.assertEqual(full_root_entry.path_spec.password, "bde-TEST")
+        self.assertEqual(full_root_entry.path_spec.recovery_password, "test-recovery")
+        self.assertEqual(full_root_entry.path_spec.startup_key, "test-startup-key")
 
 
 if __name__ == "__main__":

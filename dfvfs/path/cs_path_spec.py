@@ -22,8 +22,8 @@ class CSPathSpec(path_spec.PathSpec):
         self,
         encrypted_root_plist=None,
         location=None,
-        password=None,
         parent=None,
+        password=None,
         recovery_password=None,
         volume_index=None,
         **kwargs,
@@ -36,8 +36,8 @@ class CSPathSpec(path_spec.PathSpec):
           encrypted_root_plist (Optional[str]): path to the
               EncryptedRoot.plist.wipekey file.
           location (Optional[str]): location.
-          password (Optional[str]): password.
           parent (Optional[PathSpec]): parent path specification.
+          password (Optional[str]): password.
           recovery_password (Optional[str]): recovery password.
           volume_index (Optional[int]): logical volume index.
 
@@ -54,19 +54,21 @@ class CSPathSpec(path_spec.PathSpec):
         self.recovery_password = recovery_password
         self.volume_index = volume_index
 
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (self.type_indicator, (self.location, self.volume_index))
+
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""
         string_parts = []
 
-        if self.encrypted_root_plist:
-            string_parts.append(f"encrypted_root_plist: {self.encrypted_root_plist:s}")
         if self.location is not None:
             string_parts.append(f"location: {self.location:s}")
-        if self.password:
-            string_parts.append(f"password: {self.password:s}")
-        if self.recovery_password:
-            string_parts.append(f"recovery_password: {self.recovery_password:s}")
         if self.volume_index is not None:
             string_parts.append(f"volume index: {self.volume_index:d}")
 

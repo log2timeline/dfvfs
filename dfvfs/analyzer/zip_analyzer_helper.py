@@ -22,8 +22,9 @@ class ZipAnalyzerHelper(analyzer_helper.AnalyzerHelper):
         """
         format_specification = specification.FormatSpecification(self.type_indicator)
 
-        # ZIP file signature.
+        # ZIP file signatures (local file header and empty archive EOCD).
         format_specification.AddNewSignature(b"PK\x03\x04", offset=0)
+        format_specification.AddNewSignature(b"PK\x05\x06", offset=0)
 
         return format_specification
 

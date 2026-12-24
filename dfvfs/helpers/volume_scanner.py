@@ -4,10 +4,10 @@ import abc
 import os
 
 from dfvfs.credentials import manager as credentials_manager
-from dfvfs.lib import definitions
-from dfvfs.lib import errors
 from dfvfs.helpers import source_scanner
 from dfvfs.helpers import windows_path_resolver
+from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver
 from dfvfs.volume import factory as volume_system_factory
@@ -22,8 +22,8 @@ class VolumeScannerOptions:
       scan_mode (str): mode that defines how the VolumeScanner should scan for volumes
           and snapshots.
       snapshots (list[str]): snapshot identifiers.
-      volumes (list[str]): volume identifiers, e.g. those of an APFS or LVM volume
-          system.
+      volumes (list[str]): volume identifiers, such as those of an APFS or LVM
+          volume system.
     """
 
     # Scan all volumes and snapshots for available file systems.
@@ -95,13 +95,27 @@ class VolumeScannerMediator:
           list[str]: selected volume identifiers including prefix or None.
         """
 
+    def GetCSVolumeIdentifiers(
+        self, volume_system, volume_identifiers
+    ):  # pylint: disable=unused-argument
+        """Retrieves CoreStorage volume identifiers.
+
+        Args:
+          volume_system (CSVolumeSystem): volume system.
+          volume_identifiers (list[str]): volume identifiers including prefix.
+
+        Returns:
+          list[str]: selected volume identifiers including prefix or None.
+        """
+        return volume_identifiers
+
     def GetVolumeIdentifiers(self, volume_system, volume_identifiers):
         """Retrieves volume identifiers.
 
         This method can be used to prompt the user to provide volume identifiers.
 
         Args:
-          volume_system (APFSVolumeSystem): volume system.
+          volume_system (VolumeSystem): volume system.
           volume_identifiers (list[str]): volume identifiers including prefix.
 
         Returns:
@@ -109,6 +123,9 @@ class VolumeScannerMediator:
         """
         if volume_system.TYPE_INDICATOR == (definitions.TYPE_INDICATOR_APFS_CONTAINER):
             return self.GetAPFSVolumeIdentifiers(volume_system, volume_identifiers)
+
+        if volume_system.TYPE_INDICATOR == definitions.TYPE_INDICATOR_CS:
+            return self.GetCSVolumeIdentifiers(volume_system, volume_identifiers)
 
         if volume_system.TYPE_INDICATOR == definitions.TYPE_INDICATOR_LVM:
             return self.GetLVMVolumeIdentifiers(volume_system, volume_identifiers)
@@ -146,6 +163,14 @@ class VolumeScannerMediator:
         Returns:
           list[str]: selected volume identifiers including prefix or None.
         """
+
+    def PrintWarning(self, warning):  # pylint: disable=unused-argument
+        """Prints a warning message.
+
+        Args:
+          warning (str): warning message.
+        """
+        return
 
     @abc.abstractmethod
     def UnlockEncryptedVolume(
@@ -204,27 +229,110 @@ class VolumeScanner:
         ):
             return [scan_node.path_spec]
 
-        # Get the first node where where we need to decide what to process.
+        # Get the first node where we need to decide what to process.
         while len(scan_node.sub_nodes) == 1:
-            scan_node = scan_node.sub_nodes[0]
+            sub_scan_node = scan_node.sub_nodes[0]
+            if scan_node.IsVolumeSystemRoot():
+                if (
+                    scan_node.type_indicator
+                    in definitions.PARTITION_TABLE_TYPE_INDICATORS
+                    and (len(sub_scan_node.sub_nodes) != 1 or options.partitions)
+                ):
+                    break
+                if scan_node.type_indicator in (
+                    definitions.TYPE_INDICATOR_APFS_CONTAINER,
+                    definitions.TYPE_INDICATOR_CS,
+                    definitions.TYPE_INDICATOR_LVM,
+                ) and (len(sub_scan_node.sub_nodes) != 1 or options.volumes):
+                    break
+                if scan_node.type_indicator == definitions.TYPE_INDICATOR_VSHADOW:
+                    break
+            scan_node = sub_scan_node
 
         base_path_specs = []
-        if scan_node.type_indicator not in (
-            definitions.TYPE_INDICATOR_GPT,
-            definitions.TYPE_INDICATOR_TSK_PARTITION,
-        ):
-            self._ScanVolume(scan_context, scan_node, options, base_path_specs)
-
-        else:
-            # Determine which partition needs to be processed.
-            partition_identifiers = self._GetPartitionIdentifiers(scan_node, options)
-            for partition_identifier in partition_identifiers:
-                sub_scan_node = scan_node.GetSubNodeByLocation(
-                    f"/{partition_identifier:s}"
-                )
-                self._ScanVolume(scan_context, sub_scan_node, options, base_path_specs)
-
+        self._ScanVolume(scan_context, scan_node, options, base_path_specs)
         return base_path_specs
+
+    def _SelectVolumeIdentifiers(
+        self,
+        volume_system,
+        option_values,
+        mediator_method_name,
+        missing_mediator_message,
+        prompt_when_single=False,
+    ):
+        """Selects volume identifiers from options or via the mediator.
+
+        Args:
+          volume_system (VolumeSystem): volume system.
+          option_values (Optional[list[int|str]]): user-supplied option values.
+          mediator_method_name (str): name of the mediator method to prompt
+              when interactive selection is needed.
+          missing_mediator_message (str): error message raised when interactive
+              selection is needed but no mediator is configured.
+          prompt_when_single (Optional[bool]): True to require selection even
+              when only a single volume exists.
+
+        Returns:
+          list[str]: selected volume identifiers.
+
+        Raises:
+          ScannerError: if the scanner does not know how to proceed.
+          UserAbort: if the user requested to abort.
+        """
+        volume_identifiers = self._source_scanner.GetVolumeIdentifiers(volume_system)
+        if not volume_identifiers:
+            return []
+
+        invalid_option_values = False
+        if option_values:
+            if option_values == ["all"]:
+                requested_volumes = volume_system.volume_identifiers
+            elif option_values == ["none"]:
+                requested_volumes = []
+            else:
+                requested_volumes = option_values
+
+            try:
+                selected_volumes = self._NormalizedVolumeIdentifiers(
+                    volume_system,
+                    requested_volumes,
+                    prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
+                )
+                if not set(selected_volumes).difference(volume_identifiers):
+                    return selected_volumes
+
+            except errors.ScannerError as exception:
+                if self._mediator:
+                    self._mediator.PrintWarning(f"{exception!s}")
+                    invalid_option_values = True
+                else:
+                    raise
+
+            if not self._mediator:
+                raise errors.ScannerError(
+                    f"Unsupported volume identifiers: {option_values!s}."
+                )
+            invalid_option_values = True
+
+        if prompt_when_single or invalid_option_values or len(volume_identifiers) > 1:
+            if not self._mediator:
+                raise errors.ScannerError(missing_mediator_message)
+
+            mediator_method = getattr(self._mediator, mediator_method_name)
+            try:
+                volume_identifiers = mediator_method(volume_system, volume_identifiers)
+            except KeyboardInterrupt:
+                raise errors.UserAbort("Volume scan aborted.")
+
+        if not volume_identifiers:
+            return []
+
+        return self._NormalizedVolumeIdentifiers(
+            volume_system,
+            volume_identifiers,
+            prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
+        )
 
     def _GetPartitionIdentifiers(self, scan_node, options):
         """Determines the partition identifiers.
@@ -251,49 +359,19 @@ class VolumeScanner:
         volume_system = volume_system_factory.Factory.NewVolumeSystem(
             scan_node.type_indicator
         )
-        volume_system.Open(scan_node.path_spec)
-
-        volume_identifiers = self._source_scanner.GetVolumeIdentifiers(volume_system)
-        if not volume_identifiers:
+        try:
+            volume_system.Open(scan_node.path_spec)
+        except errors.BackEndError:
             return []
 
-        if options.partitions:
-            if options.partitions == ["all"]:
-                partitions = volume_system.volume_identifiers
-            else:
-                partitions = options.partitions
-
-            try:
-                selected_volumes = self._NormalizedVolumeIdentifiers(
-                    volume_system,
-                    partitions,
-                    prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
-                )
-                if not set(selected_volumes).difference(volume_identifiers):
-                    return selected_volumes
-
-            except errors.ScannerError as exception:
-                if self._mediator:
-                    self._mediator.PrintWarning(f"{exception!s}")
-
-        if len(volume_identifiers) > 1:
-            if not self._mediator:
-                raise errors.ScannerError(
-                    "Unable to proceed. More than one partitions found but no mediator "
-                    "to determine how they should be used."
-                )
-
-            try:
-                volume_identifiers = self._mediator.GetPartitionIdentifiers(
-                    volume_system, volume_identifiers
-                )
-            except KeyboardInterrupt:
-                raise errors.UserAbort("Volume scan aborted.")
-
-        return self._NormalizedVolumeIdentifiers(
+        return self._SelectVolumeIdentifiers(
             volume_system,
-            volume_identifiers,
-            prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
+            options.partitions,
+            "GetPartitionIdentifiers",
+            (
+                "Unable to proceed. More than one partitions found but no mediator "
+                "to determine how they should be used."
+            ),
         )
 
     def _GetVolumeIdentifiers(self, volume_system, options):
@@ -310,48 +388,15 @@ class VolumeScanner:
           ScannerError: if the scanner does not know how to proceed.
           UserAbort: if the user requested to abort.
         """
-        volume_identifiers = self._source_scanner.GetVolumeIdentifiers(volume_system)
-        if not volume_identifiers:
-            return []
-
-        if options.volumes:
-            if options.volumes == ["all"]:
-                volumes = volume_system.volume_identifiers
-            else:
-                volumes = options.volumes
-
-            try:
-                selected_volumes = self._NormalizedVolumeIdentifiers(
-                    volume_system,
-                    volumes,
-                    prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
-                )
-                if not set(selected_volumes).difference(volume_identifiers):
-                    return selected_volumes
-
-            except errors.ScannerError as exception:
-                if self._mediator:
-                    self._mediator.PrintWarning(f"{exception!s}")
-
-        if len(volume_identifiers) > 1:
-            if not self._mediator:
-                raise errors.ScannerError(
-                    f"Unable to proceed. More than one "
-                    f"{volume_system.TYPE_INDICATOR:s} volume found but no "
-                    f"mediator to determine how they should be used."
-                )
-
-            try:
-                volume_identifiers = self._mediator.GetVolumeIdentifiers(
-                    volume_system, volume_identifiers
-                )
-            except KeyboardInterrupt:
-                raise errors.UserAbort("Volume scan aborted.")
-
-        return self._NormalizedVolumeIdentifiers(
+        return self._SelectVolumeIdentifiers(
             volume_system,
-            volume_identifiers,
-            prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
+            options.volumes,
+            "GetVolumeIdentifiers",
+            (
+                f"Unable to proceed. More than one "
+                f"{volume_system.TYPE_INDICATOR:s} volume found but no "
+                f"mediator to determine how they should be used."
+            ),
         )
 
     def _GetVolumeSnapshotIdentifiers(self, volume_system, options):
@@ -368,49 +413,16 @@ class VolumeScanner:
           ScannerError: if the scanner does not know how to proceed.
           UserAbort: if the user requested to abort.
         """
-        volume_identifiers = self._source_scanner.GetVolumeIdentifiers(volume_system)
-        if not volume_identifiers:
-            return []
-
-        if options.snapshots:
-            if options.snapshots == ["all"]:
-                snapshots = volume_system.volume_identifiers
-            elif options.snapshots == ["none"]:
-                snapshots = []
-            else:
-                snapshots = options.snapshots
-
-            try:
-                selected_volumes = self._NormalizedVolumeIdentifiers(
-                    volume_system,
-                    snapshots,
-                    prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
-                )
-                if not set(selected_volumes).difference(volume_identifiers):
-                    return selected_volumes
-
-            except errors.ScannerError as exception:
-                if self._mediator:
-                    self._mediator.PrintWarning(f"{exception!s}")
-
-        if not self._mediator:
-            raise errors.ScannerError(
+        return self._SelectVolumeIdentifiers(
+            volume_system,
+            options.snapshots,
+            "GetVolumeSnapshotIdentifiers",
+            (
                 f"Unable to proceed. {volume_system.TYPE_INDICATOR:s} volume "
                 f"snapshots found but no mediator to determine how they should "
                 f"be used."
-            )
-
-        try:
-            volume_identifiers = self._mediator.GetVolumeSnapshotIdentifiers(
-                volume_system, volume_identifiers
-            )
-        except KeyboardInterrupt:
-            raise errors.UserAbort("Volume scan aborted.")
-
-        return self._NormalizedVolumeIdentifiers(
-            volume_system,
-            volume_identifiers,
-            prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
+            ),
+            prompt_when_single=True,
         )
 
     def _NormalizedVolumeIdentifiers(
@@ -431,6 +443,9 @@ class VolumeScanner:
           ScannerError: if the volume identifier is not supported or no volume could be
               found that corresponds with the identifier.
         """
+        if not volume_identifiers:
+            return []
+
         normalized_volume_identifiers = []
         for volume_identifier in volume_identifiers:
             if isinstance(volume_identifier, int):
@@ -468,8 +483,8 @@ class VolumeScanner:
         Raises:
           ScannerError: if the format of or within the source is not supported, the scan
               node is invalid, there are no credentials defined for the format or no
-              mediator is provided and a locked scan node was found, e.g. an encrypted
-              volume.
+              mediator is provided and a locked scan node was found, such as an
+              encrypted volume.
         """
         if not scan_node or not scan_node.path_spec:
             raise errors.ScannerError("Invalid or missing scan node.")
@@ -512,9 +527,12 @@ class VolumeScanner:
                     "determine how it should be unlocked."
                 )
 
-            is_unlocked = self._mediator.UnlockEncryptedVolume(
-                self._source_scanner, scan_context, scan_node, credentials
-            )
+            try:
+                is_unlocked = self._mediator.UnlockEncryptedVolume(
+                    self._source_scanner, scan_context, scan_node, credentials
+                )
+            except KeyboardInterrupt:
+                raise errors.UserAbort("Volume scan aborted.")
 
         if is_unlocked:
             self._source_scanner.Scan(scan_context, scan_path_spec=scan_node.path_spec)
@@ -533,8 +551,12 @@ class VolumeScanner:
             raise errors.ScannerError("Invalid or missing file system scan node.")
 
         if scan_node.type_indicator == definitions.TYPE_INDICATOR_APFS:
-            # Note that APFS can have a volume without a root directory.
-            file_entry = resolver.Resolver.OpenFileEntry(scan_node.path_spec)
+            # Note that APFS can have a volume without a root directory or a
+            # damaged volume that cannot be opened.
+            try:
+                file_entry = resolver.Resolver.OpenFileEntry(scan_node.path_spec)
+            except errors.BackEndError:
+                file_entry = None
             if not file_entry:
                 return
 
@@ -619,16 +641,28 @@ class VolumeScanner:
                 return
 
         if scan_node.IsVolumeSystemRoot():
-            if options.scan_mode in (
-                options.SCAN_MODE_ALL,
-                options.SCAN_MODE_SNAPSHOTS_ONLY,
+            if (
+                scan_node.type_indicator != definitions.TYPE_INDICATOR_VSHADOW
+                or options.scan_mode
+                in (options.SCAN_MODE_ALL, options.SCAN_MODE_SNAPSHOTS_ONLY)
             ):
                 self._ScanVolumeSystemRoot(
                     scan_context, scan_node, options, base_path_specs
                 )
 
         elif scan_node.IsFileSystem():
-            self._ScanFileSystem(scan_node, base_path_specs)
+            has_sibling_vshadow = bool(
+                scan_node.parent_node
+                and any(
+                    sibling.type_indicator == definitions.TYPE_INDICATOR_VSHADOW
+                    for sibling in scan_node.parent_node.sub_nodes
+                )
+            )
+            if (
+                options.scan_mode != options.SCAN_MODE_SNAPSHOTS_ONLY
+                or not has_sibling_vshadow
+            ):
+                self._ScanFileSystem(scan_node, base_path_specs)
 
         elif scan_node.type_indicator == definitions.TYPE_INDICATOR_VSHADOW:
             # We "optimize" here for user experience, alternatively we could scan for
@@ -646,7 +680,9 @@ class VolumeScanner:
                 location=location,
                 parent=scan_node.path_spec,
             )
-            base_path_specs.append(path_spec)
+            self._ScanFileSystem(
+                source_scanner.SourceScanNode(path_spec), base_path_specs
+            )
 
         else:
             for sub_scan_node in scan_node.sub_nodes:
@@ -676,14 +712,17 @@ class VolumeScanner:
             volume_system = volume_system_factory.Factory.NewVolumeSystem(
                 scan_node.type_indicator
             )
-            volume_system.Open(scan_node.path_spec)
+            try:
+                volume_system.Open(scan_node.path_spec)
+                volume_identifiers = self._GetVolumeIdentifiers(volume_system, options)
+            except errors.BackEndError:
+                volume_identifiers = []
+            # Release the volume system reference so un-credentialed file
+            # systems (such as CSFileSystem before encrypted_root_plist is set)
+            # are not pinned in the resolver's WeakValueDictionary cache.
+            volume_system = None
 
-            volume_identifiers = self._GetVolumeIdentifiers(volume_system, options)
-
-        elif scan_node.type_indicator in (
-            definitions.TYPE_INDICATOR_GPT,
-            definitions.TYPE_INDICATOR_TSK_PARTITION,
-        ):
+        elif scan_node.type_indicator in definitions.PARTITION_TABLE_TYPE_INDICATORS:
             volume_identifiers = self._GetPartitionIdentifiers(scan_node, options)
 
         elif scan_node.type_indicator == definitions.TYPE_INDICATOR_VSHADOW:
@@ -701,6 +740,7 @@ class VolumeScanner:
 
             except errors.BackEndError:
                 volume_identifiers = []
+            volume_system = None
 
         else:
             raise errors.ScannerError(
@@ -782,7 +822,11 @@ class WindowsVolumeScanner(VolumeScanner):
         if not scan_node or not scan_node.path_spec:
             raise errors.ScannerError("Invalid or missing file system scan node.")
 
-        file_system = resolver.Resolver.OpenFileSystem(scan_node.path_spec)
+        try:
+            file_system = resolver.Resolver.OpenFileSystem(scan_node.path_spec)
+        except errors.BackEndError:
+            return
+
         if file_system:
             path_resolver = windows_path_resolver.WindowsPathResolver(
                 file_system, scan_node.path_spec.parent
@@ -819,6 +863,9 @@ class WindowsVolumeScanner(VolumeScanner):
         Returns:
           FileIO: file-like object or None if the file does not exist.
         """
+        if not self._path_resolver or not self._file_system:
+            return None
+
         path_spec = self._path_resolver.ResolvePath(windows_path)
         if path_spec is None:
             return None
@@ -844,6 +891,11 @@ class WindowsVolumeScanner(VolumeScanner):
         """
         if not options:
             options = VolumeScannerOptions()
+            options.scan_mode = VolumeScannerOptions.SCAN_MODE_VOLUMES_ONLY
+
+        self._file_system = None
+        self._path_resolver = None
+        self._windows_directory = None
 
         scan_context = self._ScanSource(source_path)
 
@@ -858,7 +910,17 @@ class WindowsVolumeScanner(VolumeScanner):
         ):
             return False
 
-        file_system_path_spec = base_path_specs[0]
+        file_system_path_spec = None
+        for path_spec in base_path_specs:
+            if (
+                not path_spec.HasParent()
+                or path_spec.parent.type_indicator != definitions.TYPE_INDICATOR_VSHADOW
+            ):
+                file_system_path_spec = path_spec
+                break
+        if file_system_path_spec is None:
+            file_system_path_spec = base_path_specs[0]
+
         self._file_system = resolver.Resolver.OpenFileSystem(file_system_path_spec)
 
         if file_system_path_spec.type_indicator == definitions.TYPE_INDICATOR_OS:
@@ -869,11 +931,14 @@ class WindowsVolumeScanner(VolumeScanner):
         self._path_resolver = windows_path_resolver.WindowsPathResolver(
             self._file_system, mount_point
         )
-        # The source is a directory or single volume storage media image.
-        if not self._windows_directory:
-            self._ScanFileSystemForWindowsDirectory(self._path_resolver)
+        # Re-detect the Windows directory on the selected base volume so
+        # dual-boot images never mix a Windows directory from another volume.
+        self._windows_directory = None
+        self._ScanFileSystemForWindowsDirectory(self._path_resolver)
 
         if not self._windows_directory:
+            self._file_system = None
+            self._path_resolver = None
             return False
 
         self._path_resolver.SetEnvironmentVariable(

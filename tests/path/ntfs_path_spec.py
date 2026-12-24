@@ -69,6 +69,20 @@ class NTFSPathSpecTest(test_lib.PathSpecTestCase):
 
         self.assertEqual(path_spec.comparable, expected_comparable)
 
+        # Embedded field delimiters in location must not collide with distinct
+        # structured fields in equality or hash comparisons.
+        tricky_location = ntfs_path_spec.NTFSPathSpec(
+            location="\\foo, MFT entry: 5", parent=self._path_spec
+        )
+        structured_entry = ntfs_path_spec.NTFSPathSpec(
+            location="\\foo", mft_entry=5, parent=self._path_spec
+        )
+        self.assertNotEqual(tricky_location, structured_entry)
+        self.assertNotEqual(
+            tricky_location.GetOwnComparableKey(),
+            structured_entry.GetOwnComparableKey(),
+        )
+
         path_spec = ntfs_path_spec.NTFSPathSpec(
             data_stream="test", location="\\test", parent=self._path_spec
         )
