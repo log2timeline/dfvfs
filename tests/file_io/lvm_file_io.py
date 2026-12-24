@@ -96,6 +96,17 @@ class LVMFileTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.PathSpecError):
             file_object.Open()
 
+        # Closed-state operations raise OSError.
+        closed_file = lvm_file_io.LVMFile(self._resolver_context, path_spec)
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
     def testSeek(self):
         """Test the seek functionality."""
         path_spec = path_spec_factory.Factory.NewPathSpec(

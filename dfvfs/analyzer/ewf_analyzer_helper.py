@@ -9,12 +9,7 @@ from dfvfs.lib import definitions
 class EWFAnalyzerHelper(analyzer_helper.AnalyzerHelper):
     """EWF analyzer helper."""
 
-    FORMAT_CATEGORIES = frozenset(
-        [
-            definitions.FORMAT_CATEGORY_ARCHIVE,
-            definitions.FORMAT_CATEGORY_STORAGE_MEDIA_IMAGE,
-        ]
-    )
+    FORMAT_CATEGORIES = frozenset([definitions.FORMAT_CATEGORY_STORAGE_MEDIA_IMAGE])
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_EWF
 

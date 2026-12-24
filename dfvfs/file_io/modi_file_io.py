@@ -48,7 +48,6 @@ class MODIFile(file_object_io.FileObjectIO):
         modi_file.open_file_object(file_object)
 
         self._sub_file_objects.append(file_object)
-        self._sub_file_objects.reverse()
 
         return modi_file
 

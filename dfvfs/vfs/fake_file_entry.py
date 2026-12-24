@@ -2,8 +2,8 @@
 
 from dfdatetime import fake_time as dfdatetime_fake_time
 
-from dfvfs.lib import definitions
 from dfvfs.file_io import fake_file_io
+from dfvfs.lib import definitions
 from dfvfs.path import fake_path_spec
 from dfvfs.vfs import fake_directory
 from dfvfs.vfs import file_entry
@@ -141,6 +141,8 @@ class FakeFileEntry(file_entry.FileEntry):
             return None
 
         file_data = self._file_system.GetDataByPath(location)
+        if file_data is None:
+            file_data = b""
         file_object = fake_file_io.FakeFile(
             self._resolver_context, self.path_spec, file_data
         )

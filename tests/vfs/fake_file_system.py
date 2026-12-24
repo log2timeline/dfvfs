@@ -3,6 +3,8 @@
 
 import unittest
 
+from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import fake_path_spec
 from dfvfs.resolver import context
 from dfvfs.vfs import fake_file_system
@@ -95,6 +97,37 @@ class FakeFileSystemTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
+
+    def testErrorBranches(self):
+        """Tests FakeFileSystem _Open, AddFileEntry, and GetFileEntryByPath errors."""
+        # _Open with parent raises PathSpecError.
+        parent_path_spec = fake_path_spec.FakePathSpec(location="/")
+        parent_path_spec.parent = parent_path_spec
+        with self.assertRaises(errors.PathSpecError):
+            fake_file_system.FakeFileSystem(
+                self._resolver_context, parent_path_spec
+            ).Open()
+
+        # AddFileEntry duplicate path, file_data on non-file, link_data on non-link.
+        file_system = fake_file_system.FakeFileSystem(
+            self._resolver_context, fake_path_spec.FakePathSpec(location="/")
+        )
+        with self.assertRaises(KeyError):
+            file_system.AddFileEntry("/")
+        with self.assertRaises(ValueError):
+            file_system.AddFileEntry(
+                "/dir_with_data",
+                file_entry_type=definitions.FILE_ENTRY_TYPE_DIRECTORY,
+                file_data=b"data",
+            )
+        with self.assertRaises(ValueError):
+            file_system.AddFileEntry(
+                "/file_with_link",
+                file_entry_type=definitions.FILE_ENTRY_TYPE_FILE,
+                link_data="/target",
+            )
+
+        self.assertIsNone(file_system.GetFileEntryByPath(None))
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Tests for the Keramics attribute."""
 
+import os
+import types
 import unittest
 
 try:
@@ -83,6 +84,65 @@ class KeramicsExtendedAttributeTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(errors.BackEndError):
             keramics_attribute.KeramicsExtendedAttribute(None)
+
+    def testReadSeekAndProperties(self):
+        """Tests KeramicsExtendedAttribute read, seek, extents, and properties."""
+        # Exercise real attribute + synthetic error/delegation paths.
+        path_spec = self.GetPathSpec("/a_directory/a_file")
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        raw_attribute = file_entry._keramics_file_entry.get_extended_attribute_by_index(
+            0
+        )
+        test_attribute = keramics_attribute.KeramicsExtendedAttribute(raw_attribute)
+
+        self.assertEqual(test_attribute.name, "user.myxattr")
+        self.assertEqual(test_attribute.GetExtents(), [])
+        self.assertTrue(test_attribute.seekable())
+        size = test_attribute.get_size()
+        self.assertGreater(size, 0)
+        self.assertEqual(test_attribute.get_offset(), 0)
+        self.assertEqual(test_attribute.tell(), 0)
+        full_data = test_attribute.read()
+        self.assertEqual(len(full_data), size)
+        self.assertEqual(test_attribute.get_offset(), size)
+        test_attribute.seek(0, os.SEEK_SET)
+        self.assertEqual(test_attribute.get_offset(), 0)
+        self.assertEqual(test_attribute.read(-1), full_data)
+
+        # Synthetic attribute for error handling when data_stream raises RuntimeError.
+        def _FailRead(_size):
+            """Raises RuntimeError."""
+            raise RuntimeError("read error")
+
+        def _FailSeek(_offset, _whence):
+            """Raises ValueError."""
+            raise ValueError("seek error")
+
+        seek_calls = []
+        fake_data_stream = types.SimpleNamespace(
+            get_offset=lambda: 2,
+            get_size=lambda: 5,
+            read=_FailRead,
+            seek=lambda offset, whence: seek_calls.append((offset, whence)),
+        )
+        fake_attribute = types.SimpleNamespace(
+            name=types.SimpleNamespace(to_string=lambda: "user.fake"),
+            get_data_stream=lambda: fake_data_stream,
+        )
+        fake_test_attribute = keramics_attribute.KeramicsExtendedAttribute(
+            fake_attribute
+        )
+        with self.assertRaises(OSError):
+            fake_test_attribute.read()
+        fake_test_attribute.seek(2, os.SEEK_SET)
+        self.assertEqual(seek_calls, [(2, os.SEEK_SET)])
+        self.assertEqual(fake_test_attribute.get_offset(), 2)
+        self.assertEqual(fake_test_attribute.tell(), 2)
+        self.assertEqual(fake_test_attribute.get_size(), 5)
+
+        fake_data_stream.seek = _FailSeek
+        with self.assertRaises(OSError):
+            fake_test_attribute.seek(0, os.SEEK_SET)
 
 
 if __name__ == "__main__":

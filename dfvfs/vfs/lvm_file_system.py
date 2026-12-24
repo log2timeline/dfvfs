@@ -4,6 +4,7 @@ import pyvslvm
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
+from dfvfs.lib import image_helper
 from dfvfs.path import lvm_path_spec
 from dfvfs.resolver import resolver
 from dfvfs.vfs import file_system
@@ -26,8 +27,8 @@ class LVMFileSystem(file_system.FileSystem):
         """
         super().__init__(resolver_context, path_spec)
         self._file_object = None
-        self._vslvm_volume_group = None
         self._vslvm_handle = None
+        self._vslvm_volume_group = None
 
     def _Close(self):
         """Closes the file system object.
@@ -62,9 +63,13 @@ class LVMFileSystem(file_system.FileSystem):
 
         vslvm_handle = pyvslvm.handle()
         vslvm_handle.open_file_object(file_object)
-        # TODO: implement multi physical volume support.
-        vslvm_handle.open_physical_volume_files_as_file_objects([file_object])
-        vslvm_volume_group = vslvm_handle.get_volume_group()
+        try:
+            # TODO: implement multi physical volume support.
+            vslvm_handle.open_physical_volume_files_as_file_objects([file_object])
+            vslvm_volume_group = vslvm_handle.get_volume_group()
+        except Exception:
+            vslvm_handle.close()
+            raise
 
         self._file_object = file_object
         self._vslvm_handle = vslvm_handle
@@ -84,6 +89,8 @@ class LVMFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding volume index but
         # should have a location.
         if volume_index is None:
+            if getattr(path_spec, "volume_index", None) is not None:
+                return False
             location = getattr(path_spec, "location", None)
             return location is not None and location == self.LOCATION_ROOT
 
@@ -103,6 +110,8 @@ class LVMFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding volume index but
         # should have a location.
         if volume_index is None:
+            if getattr(path_spec, "volume_index", None) is not None:
+                return None
             location = getattr(path_spec, "location", None)
             if location is None or location != self.LOCATION_ROOT:
                 return None
@@ -131,7 +140,11 @@ class LVMFileSystem(file_system.FileSystem):
           pyvslvm.logical_volume: a LVM logical volume or None if not available.
         """
         volume_index = self.GetVolumeIndexByPathSpec(path_spec)
-        if volume_index is None:
+        if (
+            volume_index is None
+            or volume_index < 0
+            or volume_index >= self._vslvm_volume_group.number_of_logical_volumes
+        ):
             return None
 
         return self._vslvm_volume_group.get_logical_volume(volume_index)
@@ -165,30 +178,23 @@ class LVMFileSystem(file_system.FileSystem):
           int: volume index or None if the index cannot be determined.
         """
         volume_index = getattr(path_spec, "volume_index", None)
-        if volume_index is not None:
-            return volume_index
-
         location = getattr(path_spec, "location", None)
-        if location is None or location[:4] != self._LVM_LOCATION_PREFIX:
-            return None
 
-        volume_index = None
-
-        if len(location) > 5 and location[4] == "{" and location[-1] == "}":
+        if (
+            volume_index is None
+            and location is not None
+            and len(location) > 5
+            and location[:5] == "/lvm{"
+            and location[-1] == "}"
+        ):
             for index, vslvm_logical_volume in enumerate(
                 self._vslvm_volume_group.logical_volumes
             ):
                 if vslvm_logical_volume.identifier == location[5:-1]:
-                    volume_index = index
-                    break
+                    return index
 
-        else:
-            try:
-                volume_index = int(location[4:], 10) - 1
-            except (TypeError, ValueError):
-                pass
+            return None
 
-        if volume_index is None or volume_index < 0:
-            volume_index = None
-
-        return volume_index
+        return image_helper.GetPathSpecIndex(
+            path_spec, "volume_index", self._LVM_LOCATION_PREFIX
+        )

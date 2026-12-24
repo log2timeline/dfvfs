@@ -35,6 +35,14 @@ class LVMPathSpec(path_spec.PathSpec):
         self.location = location
         self.volume_index = volume_index
 
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (self.type_indicator, (self.location, self.volume_index))
+
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""
