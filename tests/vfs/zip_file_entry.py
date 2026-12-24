@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using the zipfile."""
 
+import types
 import unittest
+import zipfile
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import zip_file_entry
@@ -438,7 +441,182 @@ class ZIPFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertTrue(file_entry.IsVirtual())
 
-    # TODO: add tests for GetZipInfo function.
+    def testEdgeCasesAndGetZipInfo(self):
+        """Tests _GetStatAttribute, GetZipInfo, GetParentFileEntry, and errors."""
+        # Missing zip_info on non-virtual entry raises BackEndError.
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP,
+            location="/nonexistent",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            zip_file_entry.ZipFileEntry(
+                self._resolver_context, self._file_system, missing_path_spec
+            )
+
+        # _GetDirectory on regular file returns None, and _GetStatAttribute
+        # extracts Unix mode from external_attr when create_system == 3.
+        info = zipfile.ZipInfo("syslog")
+        info.create_system = 3
+        info.external_attr = 0o100644 << 16
+        info.file_size = 1247
+        syslog_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP,
+            location="/syslog",
+            parent=self._os_path_spec,
+        )
+        entry = zip_file_entry.ZipFileEntry(
+            self._resolver_context, self._file_system, syslog_path_spec, zip_info=info
+        )
+        self.assertIsNone(entry._GetDirectory())
+        stat_attribute = entry._GetStatAttribute()
+        self.assertEqual(stat_attribute.mode, 0o100644)
+
+        # Virtual root entry: modification_time, GetParentFileEntry, GetZipInfo.
+        root_entry = zip_file_entry.ZipFileEntry(
+            self._resolver_context,
+            self._file_system,
+            self._zip_path_spec,
+            is_root=True,
+            is_virtual=True,
+        )
+        self.assertIsNone(root_entry.modification_time)
+        self.assertIsNone(root_entry.GetParentFileEntry())
+        self.assertIsNone(root_entry.GetZipInfo())
+
+        # name with bytes location (valid and invalid UTF-8).
+        bytes_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP,
+            location="/syslog",
+            parent=self._os_path_spec,
+        )
+        bytes_path_spec.location = b"/syslog"
+        bytes_entry = zip_file_entry.ZipFileEntry(
+            self._resolver_context, self._file_system, bytes_path_spec, is_virtual=True
+        )
+        self.assertEqual(bytes_entry.name, "syslog")
+
+        bytes_path_spec.location = b"/\xff"
+        self.assertIsNone(bytes_entry.name)
+
+        # location=None for GetParentFileEntry and GetZipInfo.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP,
+            location="/syslog",
+            parent=self._os_path_spec,
+        )
+        test_path_spec.location = None
+        test_file_entry = zip_file_entry.ZipFileEntry(
+            self._resolver_context,
+            self._file_system,
+            test_path_spec,
+            is_virtual=True,
+        )
+        self.assertIsNone(test_file_entry.GetParentFileEntry())
+        with self.assertRaises(errors.PathSpecError):
+            test_file_entry.GetZipInfo()
+
+        # Invalid location, valid lookup, and missing lookup in GetZipInfo.
+        invalid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP,
+            location="syslog",
+            parent=self._os_path_spec,
+        )
+        invalid_entry = zip_file_entry.ZipFileEntry(
+            self._resolver_context,
+            self._file_system,
+            invalid_path_spec,
+            is_virtual=True,
+        )
+        with self.assertRaises(errors.PathSpecError):
+            invalid_entry.GetZipInfo()
+
+        virtual_syslog = zip_file_entry.ZipFileEntry(
+            self._resolver_context, self._file_system, syslog_path_spec, is_virtual=True
+        )
+        self.assertIsNotNone(virtual_syslog.GetZipInfo())
+
+        virtual_missing = zip_file_entry.ZipFileEntry(
+            self._resolver_context,
+            self._file_system,
+            missing_path_spec,
+            is_virtual=True,
+        )
+        self.assertIsNone(virtual_missing.GetZipInfo())
+
+        # Non-root GetParentFileEntry using with_directory.zip and
+        # without_directory.zip.
+        for zip_name, expect_virtual in (
+            ("with_directory.zip", False),
+            ("without_directory.zip", True),
+        ):
+            test_path = self._GetTestFilePath(["zip", zip_name])
+            self._SkipIfPathNotExists(test_path)
+            os_path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location=test_path
+            )
+            file_system = zip_file_system.ZipFileSystem(
+                self._resolver_context,
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_ZIP, location="/", parent=os_path_spec
+                ),
+            )
+            file_system.Open()
+            nested_entry = file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_ZIP,
+                    location="/folder/syslog",
+                    parent=os_path_spec,
+                )
+            )
+            parent = nested_entry.GetParentFileEntry()
+            self.assertIsNotNone(parent)
+            self.assertEqual(parent.name, "folder")
+            self.assertEqual(parent.IsVirtual(), expect_virtual)
+            if not expect_virtual:
+                self.assertIsNotNone(file_system.GetZipInfoByPathSpec(parent.path_spec))
+
+            # Non-normalized "/." and "/folder/sub/.." locations report
+            # normalized names and parents.
+            dot_root = file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_ZIP,
+                    location="/.",
+                    parent=os_path_spec,
+                )
+            )
+            self.assertIsNotNone(dot_root)
+            self.assertEqual(dot_root.name, "")
+            self.assertIsNone(dot_root.GetParentFileEntry())
+
+            dotdot_entry = file_system.GetFileEntryByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_ZIP,
+                    location="/folder/sub/..",
+                    parent=os_path_spec,
+                )
+            )
+            self.assertIsNotNone(dotdot_entry)
+            self.assertEqual(dotdot_entry.name, "folder")
+            dotdot_parent = dotdot_entry.GetParentFileEntry()
+            self.assertIsNotNone(dotdot_parent)
+            self.assertTrue(dotdot_parent.IsRoot())
+
+        # Invalid/zeroed DOS date_time tuple returns None instead of ValueError.
+        bad_date_zip_info = types.SimpleNamespace(
+            create_system=0,
+            date_time=(1980, 0, 0, 0, 0, 0),
+            external_attr=0,
+            file_size=0,
+            is_dir=lambda: False,
+        )
+        bad_date_entry = zip_file_entry.ZipFileEntry(
+            self._resolver_context,
+            self._file_system,
+            syslog_path_spec,
+            zip_info=bad_date_zip_info,
+        )
+        self.assertIsNone(bad_date_entry.modification_time)
 
 
 if __name__ == "__main__":

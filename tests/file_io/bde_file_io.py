@@ -3,6 +3,7 @@
 
 import unittest
 
+from dfvfs.file_io import bde_file_io
 from dfvfs.file_io import tsk_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
@@ -73,6 +74,10 @@ class BDEFileWithKeyChainTest(test_lib.FAT12ImageFileTestCase):
 
         with self.assertRaises(errors.PathSpecError):
             self._TestOpenCloseLocation(file_object)
+
+        closed_bde = bde_file_io.BDEFile(self._resolver_context, self._bde_path_spec)
+        with self.assertRaises(OSError):
+            _ = closed_bde.is_locked
 
     def testSeek(self):
         """Test the seek functionality."""
@@ -158,6 +163,10 @@ class BDEFileWithPathSpecCredentialsTest(test_lib.FAT12ImageFileTestCase):
 
         with self.assertRaises(errors.PathSpecError):
             self._TestOpenCloseLocation(file_object)
+
+        closed_bde = bde_file_io.BDEFile(self._resolver_context, self._bde_path_spec)
+        with self.assertRaises(OSError):
+            _ = closed_bde.is_locked
 
     def testSeek(self):
         """Test the seek functionality."""

@@ -23,9 +23,10 @@ class TestCredentials(credentials.Credentials):
 class CredentialsManagerTest(shared_test_lib.BaseTestCase):
     """Credentials manager tests."""
 
+    # pylint: disable=protected-access
+
     def testCredentialsRegistration(self):
         """Tests the DeregisterCredentials and DeregisterCredentials functions."""
-        # pylint: disable=protected-access
         test_credentials = TestCredentials()
 
         number_of_credentials = len(manager.CredentialsManager._credentials)

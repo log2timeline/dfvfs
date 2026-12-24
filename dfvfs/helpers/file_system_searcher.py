@@ -63,7 +63,7 @@ class FindSpec:
         location_arguments = [
             argument
             for argument in (location, location_glob, location_regex)
-            if argument
+            if argument is not None
         ]
 
         if len(location_arguments) > 1:
@@ -85,6 +85,7 @@ class FindSpec:
         self._file_entry_types = file_entry_types
         self._is_allocated = is_allocated
         self._is_case_sensitive = case_sensitive
+        self._compiled_location_segments = None
         self._is_regex = False
         self._location = None
         self._location_regex = None
@@ -96,7 +97,7 @@ class FindSpec:
                 self._location = location
 
             elif isinstance(location, list):
-                self._location_segments = location
+                self._location_segments = list(location)
 
             else:
                 location_type = type(location)
@@ -104,7 +105,11 @@ class FindSpec:
 
         elif location_glob is not None:
             if isinstance(location_glob, str):
-                self._location_regex = self._ConvertLocationGlob2Regex(location_glob)
+                location_segments = self._SplitPath(location_glob, location_separator)
+                self._location_segments = [
+                    self._ConvertLocationGlob2Regex(location_segment)
+                    for location_segment in location_segments
+                ]
 
             elif isinstance(location_glob, list):
                 self._location_segments = []
@@ -126,7 +131,7 @@ class FindSpec:
                 self._location_regex = location_regex
 
             elif isinstance(location_regex, list):
-                self._location_segments = location_regex
+                self._location_segments = list(location_regex)
 
             else:
                 location_regex_type = type(location_regex)
@@ -136,12 +141,12 @@ class FindSpec:
 
             self._is_regex = True
 
-        if self._location:
+        if self._location is not None:
             self._location_segments = self._SplitPath(
                 self._location, location_separator
             )
 
-        elif self._location_regex:
+        elif self._location_regex is not None:
             if location_separator == "\\":
                 # The backslash '\' is escaped within a regular expression.
                 location_separator = "\\\\"
@@ -150,6 +155,7 @@ class FindSpec:
             )
 
         if self._location_segments is not None:
+            self._compiled_location_segments = self._CompileLocationSegments()
             self._number_of_location_segments = len(self._location_segments)
 
         # TODO: add support for name
@@ -157,7 +163,7 @@ class FindSpec:
         # TODO: add support for permissions (mode)
         # TODO: add support for size
         # TODO: add support for time values
-        # TODO: add support for expression e.g.
+        # TODO: add support for expression, for example:
         # attribute['$FILE_NAME'].creation_type == 'x'
 
     def _CheckFileEntryType(self, file_entry):
@@ -180,6 +186,7 @@ class FindSpec:
             or self._CheckIsLink(file_entry)
             or self._CheckIsPipe(file_entry)
             or self._CheckIsSocket(file_entry)
+            or self._CheckIsWhiteout(file_entry)
         )
 
     def _CheckIsAllocated(self, file_entry):
@@ -205,14 +212,22 @@ class FindSpec:
         Returns:
           bool: True if the file entry matches the find specification, False if not.
         """
+        if definitions.FILE_ENTRY_TYPE_DEVICE in self._file_entry_types:
+            return file_entry.IsDevice()
+
         if (
-            definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE not in (self._file_entry_types)
-            and definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE
-            not in (self._file_entry_types)
-            and definitions.FILE_ENTRY_TYPE_DEVICE not in self._file_entry_types
+            definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE in self._file_entry_types
+            and file_entry.entry_type == definitions.FILE_ENTRY_TYPE_BLOCK_DEVICE
         ):
-            return False
-        return file_entry.IsDevice()
+            return True
+
+        if (
+            definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE in self._file_entry_types
+            and file_entry.entry_type == definitions.FILE_ENTRY_TYPE_CHARACTER_DEVICE
+        ):
+            return True
+
+        return False
 
     def _CheckIsDirectory(self, file_entry):
         """Checks the is_directory find specification.
@@ -279,13 +294,30 @@ class FindSpec:
             return False
         return file_entry.IsSocket()
 
-    def _CompareWithLocationSegment(self, location_segment, segment_index):
+    def _CheckIsWhiteout(self, file_entry):
+        """Checks the is_whiteout find specification.
+
+        Args:
+          file_entry (FileEntry): file entry.
+
+        Returns:
+          bool: True if the file entry matches the find specification, False if not.
+        """
+        if definitions.FILE_ENTRY_TYPE_WHITEOUT not in self._file_entry_types:
+            return False
+        return file_entry.entry_type == definitions.FILE_ENTRY_TYPE_WHITEOUT
+
+    def _CompareWithLocationSegment(
+        self, location_segment, segment_index, location_segment_lower=None
+    ):
         """Compares a location segment against a find specification.
 
         Args:
           location_segment (str): location segment.
           segment_index (int): index of the location segment to compare against,
               where 0 represents the root segment.
+          location_segment_lower (Optional[str]): lower case variant of the
+              location segment, which is determined if not provided.
 
         Returns:
           bool: True if the location segment of the file entry matches that of the
@@ -304,37 +336,57 @@ class FindSpec:
         if segment_index == 0:
             return True
 
-        segment_name = self._location_segments[segment_index - 1]
+        segment_name = self._compiled_location_segments[segment_index - 1]
 
         if self._is_regex:
-            if isinstance(segment_name, str):
-                # Allow '\n' to be matched by '.' and make '\w', '\W', '\b', '\B',
-                # '\d', '\D', '\s' and '\S' Unicode safe.
-                flags = re.DOTALL | re.UNICODE
-                if not self._is_case_sensitive:
-                    flags |= re.IGNORECASE
+            # A location segment with an invalid regular expression never matches.
+            if segment_name is None:
+                return False
 
-                try:
-                    segment_name = re.compile(f"^{segment_name:s}$", flags=flags)
-                except sre_constants.error:
-                    # TODO: set self._location_segments[segment_index - 1] to None ?
-                    return False
-
-                self._location_segments[segment_index - 1] = segment_name
-
-        elif not self._is_case_sensitive:
-            segment_name = segment_name.lower()
-            self._location_segments[segment_index - 1] = segment_name
-
-        if self._is_regex:
             return bool(
-                segment_name.match(location_segment)
+                segment_name.fullmatch(location_segment)
             )  # pylint: disable=no-member
 
         if self._is_case_sensitive:
             return bool(segment_name == location_segment)
 
-        return bool(segment_name == location_segment.lower())
+        if location_segment_lower is None:
+            location_segment_lower = location_segment.lower()
+
+        return bool(segment_name == location_segment_lower)
+
+    def _CompileLocationSegments(self):
+        """Compiles the location segments for comparison.
+
+        Regular expression location segments are compiled, where a location
+        segment with an invalid regular expression is represented by None.
+        Location segments of a case insensitive find specification are converted
+        to lower case.
+
+        Returns:
+          list[object]: compiled location segments.
+        """
+        # Allow '\n' to be matched by '.' and make '\w', '\W', '\b', '\B',
+        # '\d', '\D', '\s' and '\S' Unicode safe.
+        flags = re.DOTALL | re.UNICODE
+        if not self._is_case_sensitive:
+            flags |= re.IGNORECASE
+
+        compiled_location_segments = []
+        for location_segment in self._location_segments:
+            if isinstance(location_segment, str):
+                if self._is_regex:
+                    try:
+                        location_segment = re.compile(location_segment, flags=flags)
+                    except sre_constants.error:
+                        location_segment = None
+
+                elif not self._is_case_sensitive:
+                    location_segment = location_segment.lower()
+
+            compiled_location_segments.append(location_segment)
+
+        return compiled_location_segments
 
     def _ConvertLocationGlob2Regex(self, location_glob):
         """Converts a location glob into a regular expression.
@@ -345,11 +397,7 @@ class FindSpec:
         Returns:
           str: location regular expression pattern.
         """
-        location_regex = glob2regex.Glob2Regex(location_glob)
-
-        # The regular expression from glob2regex contains escaped forward
-        # slashes "/", which needs to be undone.
-        return location_regex.replace("\\/", "/")
+        return glob2regex.Glob2Regex(location_glob)
 
     def _SplitPath(self, path, path_separator):
         """Splits the path into path segments.
@@ -407,22 +455,35 @@ class FindSpec:
             file_entry.path_spec, file_system, mount_point=mount_point
         )
 
-    def CompareNameWithLocationSegment(self, file_entry, segment_index):
+    def CompareNameWithLocationSegment(
+        self, file_entry, segment_index, name=None, name_lower=None
+    ):
         """Compares a file entry name against a find specification location segment.
 
         Args:
           file_entry (FileEntry): file entry.
           segment_index (int): index of the location segment to compare against,
               where 0 represents the root segment.
+          name (Optional[str]): name of the file entry, which is determined
+              if not provided.
+          name_lower (Optional[str]): lower case variant of the name of the
+              file entry, which is determined if not provided.
 
         Returns:
           bool: True if the location segment of the file entry matches that of the
               find specification, False if not or if the find specification has no
               location defined.
         """
-        return self._CompareWithLocationSegment(file_entry.name, segment_index)
+        if name is None:
+            name = file_entry.name
 
-    def ComparePathSpecLocation(self, path_spec, file_system, mount_point=None):
+        return self._CompareWithLocationSegment(
+            name, segment_index, location_segment_lower=name_lower
+        )
+
+    def ComparePathSpecLocation(
+        self, path_spec, file_system, mount_point=None, mount_point_segments=None
+    ):
         """Compares a path specification location against the find specification.
 
         Args:
@@ -431,6 +492,8 @@ class FindSpec:
           mount_point (Optional[PathSpec]): mount point path specification that
               refers to the base location of the file system. The mount point
               is ignored if it is not an OS path specification.
+          mount_point_segments (Optional[list[str]]): pre-split mount point
+              location segments.
 
         Returns:
           bool: True if the location of the file entry matches that of the find
@@ -446,25 +509,33 @@ class FindSpec:
         if self._location_segments is None or location is None:
             return False
 
+        location_segments = file_system.SplitPath(location)
+
         if (
             mount_point
-            and mount_point.type_indicator == definitions.TYPE_INDICATOR_OS
-            and path_spec.type_indicator == definitions.TYPE_INDICATOR_OS
+            and mount_point.IsSystemLevel()
+            and path_spec.type_indicator == mount_point.type_indicator
         ):
-            if not location.startswith(mount_point.location):
+            if getattr(path_spec, "parent", None) != getattr(
+                mount_point, "parent", None
+            ):
+                raise ValueError(
+                    "File entry path specification parent does not match mount point."
+                )
+            if mount_point_segments is None:
+                mount_point_segments = file_system.SplitPath(mount_point.location)
+            if location_segments[: len(mount_point_segments)] != mount_point_segments:
                 raise ValueError(
                     "File entry path specification location not inside mount point."
                 )
 
-            location = location[len(mount_point.location) :]
+            location_segments = location_segments[len(mount_point_segments) :]
 
-        location_segments = file_system.SplitPath(location)
+        if len(location_segments) != self._number_of_location_segments:
+            return False
 
         for segment_index in range(self._number_of_location_segments):
-            try:
-                location_segment = location_segments[segment_index]
-            except IndexError:
-                return False
+            location_segment = location_segments[segment_index]
 
             if not self._CompareWithLocationSegment(
                 location_segment, segment_index + 1
@@ -499,7 +570,7 @@ class FindSpec:
         Returns:
           bool: True if find specification has a location defined, False if not.
         """
-        return bool(self._location_segments)
+        return self._location_segments is not None
 
     def IsLastLocationSegment(self, segment_index):
         """Determines if the a location segment is the last one.
@@ -518,6 +589,8 @@ class FindSpec:
 
 class FileSystemSearcher:
     """Searcher to find file entries within a file system."""
+
+    _MAXIMUM_DEPTH = 256
 
     def __init__(self, file_system, mount_point):
         """Initializes a file system searcher.
@@ -545,24 +618,72 @@ class FileSystemSearcher:
         super().__init__()
         self._file_system = file_system
         self._mount_point = mount_point
+        self._mount_point_segments = None
+        if (
+            mount_point.IsSystemLevel()
+            and file_system.type_indicator == mount_point.type_indicator
+            and getattr(mount_point, "location", None)
+        ):
+            self._mount_point_segments = file_system.SplitPath(mount_point.location)
 
-    def _FindInFileEntry(self, file_entry, find_specs, segment_index):
+    @classmethod
+    def _GetDirectoryKey(cls, file_entry):
+        """Determines a stable identity key for directory cycle detection.
+
+        Args:
+          file_entry (FileEntry): directory file entry.
+
+        Returns:
+          tuple: identity key for the directory.
+        """
+        path_spec = file_entry.path_spec
+        for attribute_name in ("inode", "mft_entry", "identifier"):
+            value = getattr(path_spec, attribute_name, None)
+            if value is not None:
+                return (path_spec.type_indicator, attribute_name, value)
+
+        return (path_spec.type_indicator, getattr(path_spec, "location", None))
+
+    def _FindInFileEntry(
+        self, file_entry, find_specs, segment_index, visited_directories=None
+    ):
         """Searches for matching file entries within the file entry.
 
         Args:
           file_entry (FileEntry): file entry.
           find_specs (list[FindSpec]): find specifications.
           segment_index (int): index of the location path segment to compare.
+          visited_directories (Optional[set[tuple]]): active ancestor directory
+              keys along the current recursion path for cycle detection.
 
         Yields:
           PathSpec: path specification of a matching file entry.
         """
+        if visited_directories is None:
+            visited_directories = set()
+
+        name = None
+        name_lower = None
+
         sub_find_specs = []
         for find_spec in find_specs:
             has_location = find_spec.HasLocation()
+            if not has_location:
+                if find_spec.CompareTraits(file_entry):
+                    yield file_entry.path_spec
+                sub_find_specs.append(find_spec)
+                continue
+
+            if name is None:
+                name = file_entry.name
+                name_lower = name.lower() if name is not None else None
+
+            if name is None:
+                continue
+
             # Do a quick check to see if the current location segment matches.
             location_match = find_spec.CompareNameWithLocationSegment(
-                file_entry, segment_index
+                file_entry, segment_index, name=name, name_lower=name_lower
             )
             is_last_location_segment = find_spec.IsLastLocationSegment(segment_index)
 
@@ -572,26 +693,41 @@ class FileSystemSearcher:
                     file_entry.path_spec,
                     self._file_system,
                     mount_point=self._mount_point,
+                    mount_point_segments=self._mount_point_segments,
                 )
 
-            if not has_location or (location_match and is_last_location_segment):
+            if location_match and is_last_location_segment:
                 if find_spec.CompareTraits(file_entry):
                     yield file_entry.path_spec
 
             at_last_location_segment = find_spec.AtLastLocationSegment(segment_index)
-            if (not has_location or location_match) and not at_last_location_segment:
+            if location_match and not at_last_location_segment:
                 sub_find_specs.append(find_spec)
 
-        if sub_find_specs:
+        if (
+            sub_find_specs
+            and segment_index < self._MAXIMUM_DEPTH
+            and file_entry.IsDirectory()
+        ):
+            directory_key = self._GetDirectoryKey(file_entry)
+            if directory_key in visited_directories:
+                return
+
+            visited_directories.add(directory_key)
             segment_index += 1
             try:
                 for sub_file_entry in file_entry.sub_file_entries:
                     yield from self._FindInFileEntry(
-                        sub_file_entry, sub_find_specs, segment_index
+                        sub_file_entry,
+                        sub_find_specs,
+                        segment_index,
+                        visited_directories=visited_directories,
                     )
 
-            except errors.AccessError:
+            except (errors.AccessError, errors.BackEndError):
                 pass
+            finally:
+                visited_directories.discard(directory_key)
 
     def Find(self, find_specs=None):
         """Searches for matching file entries within the file system.
@@ -604,7 +740,7 @@ class FileSystemSearcher:
           PathSpec: path specification of a matching file entry.
         """
         if not find_specs:
-            find_specs.append(FindSpec())
+            find_specs = [FindSpec()]
 
         if path_spec_factory.Factory.IsSystemLevelTypeIndicator(
             self._file_system.type_indicator
@@ -648,13 +784,30 @@ class FileSystemSearcher:
         if location is None:
             raise errors.PathSpecError("Path specification missing location.")
 
+        path_segments = self._file_system.SplitPath(location)
+
         if path_spec_factory.Factory.IsSystemLevelTypeIndicator(
             self._file_system.type_indicator
         ):
-            if not location.startswith(self._mount_point.location):
+            if getattr(path_spec, "parent", None) != getattr(
+                self._mount_point, "parent", None
+            ):
                 raise errors.PathSpecError(
                     "Path specification does not contain mount point."
                 )
+
+            mount_point_path_segments = self._file_system.SplitPath(
+                self._mount_point.location
+            )
+            if (
+                path_segments[: len(mount_point_path_segments)]
+                != mount_point_path_segments
+            ):
+                raise errors.PathSpecError(
+                    "Path specification does not contain mount point."
+                )
+
+            path_segments = path_segments[len(mount_point_path_segments) :]
         else:
             if not hasattr(path_spec, "parent"):
                 raise errors.PathSpecError("Path specification missing parent.")
@@ -663,16 +816,6 @@ class FileSystemSearcher:
                 raise errors.PathSpecError(
                     "Path specification does not contain mount point."
                 )
-
-        path_segments = self._file_system.SplitPath(location)
-
-        if path_spec_factory.Factory.IsSystemLevelTypeIndicator(
-            self._file_system.type_indicator
-        ):
-            mount_point_path_segments = self._file_system.SplitPath(
-                self._mount_point.location
-            )
-            path_segments = path_segments[len(mount_point_path_segments) :]
 
         return "".join(
             [

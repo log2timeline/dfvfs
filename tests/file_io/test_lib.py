@@ -1,7 +1,6 @@
 """Shared test cases."""
 
 import os
-import unittest
 
 from dfvfs.file_io import tsk_file_io
 from dfvfs.file_io import tsk_partition_file_io
@@ -739,14 +738,8 @@ class PaddedSyslogTestCase(SyslogTestCase):
 
         Args:
           file_object (file): file-like object with the test data.
-
-        Raises:
-          SkipTest: if the path does not exist and the test should be skipped.
         """
-        try:
-            self.assertEqual(file_object.get_size(), 1247 + self.padding_size)
-        except errors.BackEndError:
-            raise unittest.SkipTest("missing cryptography support")
+        self.assertEqual(file_object.get_size(), 1247 + self.padding_size)
 
     def _TestReadFileObject(self, file_object, base_offset=167):
         """Runs the read tests on the file-like object.
@@ -754,14 +747,8 @@ class PaddedSyslogTestCase(SyslogTestCase):
         Args:
           file_object (file): file-like object with the test data.
           base_offset (Optional[int]): base offset use in the tests.
-
-        Raises:
-          SkipTest: if the path does not exist and the test should be skipped.
         """
-        try:
-            super()._TestReadFileObject(file_object, base_offset=base_offset)
-        except errors.BackEndError:
-            raise unittest.SkipTest("missing cryptography support")
+        super()._TestReadFileObject(file_object, base_offset=base_offset)
 
     def _TestSeekFileObject(self, file_object, base_offset=167):
         """Runs the seek tests on the file-like object.
@@ -769,15 +756,9 @@ class PaddedSyslogTestCase(SyslogTestCase):
         Args:
           file_object (file): file-like object with the test data.
           base_offset (Optional[int]): base offset use in the tests.
-
-        Raises:
-          SkipTest: if the path does not exist and the test should be skipped.
         """
         file_object.seek(base_offset + 10)
-        try:
-            self.assertEqual(file_object.read(5), b"53:01")
-        except errors.BackEndError:
-            raise unittest.SkipTest("missing cryptography support")
+        self.assertEqual(file_object.read(5), b"53:01")
 
         expected_offset = base_offset + 15
         self.assertEqual(file_object.get_offset(), expected_offset)

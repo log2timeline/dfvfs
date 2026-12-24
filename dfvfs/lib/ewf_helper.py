@@ -1,7 +1,7 @@
 """Helper functions for EWF image support."""
 
 from dfvfs.lib import errors
-from dfvfs.path import factory as path_spec_factory
+from dfvfs.lib import image_helper
 
 
 def EWFGlobPathSpec(file_system, path_spec):
@@ -16,8 +16,6 @@ def EWFGlobPathSpec(file_system, path_spec):
 
     Raises:
       PathSpecError: if the path specification is invalid.
-      RuntimeError: if the maximum number of supported segment files is
-          reached.
     """
     if not path_spec.HasParent():
         raise errors.PathSpecError("Unsupported path specification without parent.")
@@ -30,7 +28,15 @@ def EWFGlobPathSpec(file_system, path_spec):
             "Unsupported parent path specification without location."
         )
 
-    parent_location, _, segment_extension = parent_location.rpartition(".")
+    parent_location, dot, segment_extension = parent_location.rpartition(".")
+    if not dot or not segment_extension:
+        raise errors.PathSpecError(
+            (
+                f"Unsupported parent path specification invalid segment file "
+                f"extension: {segment_extension:s}"
+            )
+        )
+
     segment_extension_start = segment_extension[0]
     segment_extension_length = len(segment_extension)
 
@@ -39,9 +45,9 @@ def EWFGlobPathSpec(file_system, path_spec):
         or not segment_extension.endswith("01")
         or (
             segment_extension_length == 3
-            and segment_extension_start not in ["E", "e", "s"]
+            and segment_extension_start not in ["E", "S", "e", "s"]
         )
-        or (segment_extension_length == 4 and not segment_extension.startswith("Ex"))
+        or (segment_extension_length == 4 and segment_extension[:2] not in ["Ex", "ex"])
     ):
         raise errors.PathSpecError(
             (
@@ -54,18 +60,8 @@ def EWFGlobPathSpec(file_system, path_spec):
     segment_files = []
     while True:
         segment_location = f"{parent_location:s}.{segment_extension:s}"
-
-        # Note that we don't want to set the keyword arguments when not used
-        # because the path specification base class will check for unused
-        # keyword arguments and raise.
-        kwargs = path_spec_factory.Factory.GetProperties(parent_path_spec)
-
-        kwargs["location"] = segment_location
-        if parent_path_spec.parent is not None:
-            kwargs["parent"] = parent_path_spec.parent
-
-        segment_path_spec = path_spec_factory.Factory.NewPathSpec(
-            parent_path_spec.type_indicator, **kwargs
+        segment_path_spec = image_helper.NewSiblingPathSpec(
+            file_system, parent_path_spec, sibling_location=segment_location
         )
 
         if not file_system.FileEntryExistsByPathSpec(segment_path_spec):
@@ -83,7 +79,7 @@ def EWFGlobPathSpec(file_system, path_spec):
         else:
             segment_index = segment_number - 100
 
-            if segment_extension_start in ["e", "s"]:
+            if segment_extension_start.islower():
                 letter_offset = ord("a")
             else:
                 letter_offset = ord("A")
@@ -94,15 +90,20 @@ def EWFGlobPathSpec(file_system, path_spec):
             segment_index, remainder = divmod(segment_index, 26)
             second_letter = chr(letter_offset + remainder)
 
-            first_letter = chr(ord(segment_extension_start) + segment_index)
-            if first_letter in ["[", "{"]:
-                raise RuntimeError("Unsupported number of segment files.")
-
             if segment_extension_length == 3:
+                first_letter = chr(ord(segment_extension_start) + segment_index)
+                if first_letter in ["[", "{"]:
+                    break
+
                 segment_extension = f"{first_letter:s}{second_letter:s}{third_letter:s}"
             elif segment_extension_length == 4:
+                second_prefix_letter = chr(ord("x") + segment_index)
+                if second_prefix_letter > "z":
+                    break
+
                 segment_extension = (
-                    f"{first_letter:s}x{second_letter:s}{third_letter:s}"
+                    f"{segment_extension_start:s}{second_prefix_letter:s}"
+                    f"{second_letter:s}{third_letter:s}"
                 )
 
     return segment_files

@@ -110,6 +110,19 @@ class GPTFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
+        # Negative/bool entry_index and loose-int locations are rejected.
+        for bad_kwargs in (
+            {"entry_index": -1},
+            {"entry_index": True},
+            {"location": "/p+1"},
+            {"location": "/p1_0"},
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_GPT, parent=self._raw_path_spec, **bad_kwargs
+            )
+            self.assertIsNone(file_system.GetEntryIndexByPathSpec(bad_spec))
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+
     # TODO: add tests for GetEntryIndexByPathSpec
 
     def testGetFileEntryByPathSpec(self):

@@ -30,6 +30,20 @@ class LZMADecompressorTestCase(test_lib.DecompressorTestCase):
         expected_uncompressed_data = b"This is a test."
         self.assertEqual(uncompressed_data, expected_uncompressed_data)
 
+        # Bounded max_length decompression yields chunks until complete.
+        bounded_decompressor = xz_decompressor.LZMADecompressor()
+        chunks = []
+        remaining = compressed_data
+        while not bounded_decompressor.eof and (
+            remaining or not bounded_decompressor.needs_input
+        ):
+            chunk, remaining = bounded_decompressor.Decompress(remaining, max_length=4)
+            self.assertLessEqual(len(chunk), 4)
+            chunks.append(chunk)
+            if not bounded_decompressor.needs_input:
+                remaining = b""
+        self.assertEqual(b"".join(chunks), expected_uncompressed_data)
+
         # Test to trigger lzma raising EOFError.
         with self.assertRaises(errors.BackEndError):
             decompressor.Decompress(b"This is a test.")
@@ -58,6 +72,19 @@ class XZDecompressorTestCase(test_lib.DecompressorTestCase):
         uncompressed_data, _ = decompressor.Decompress(compressed_data)
         expected_uncompressed_data = b"This is a test."
         self.assertEqual(uncompressed_data, expected_uncompressed_data)
+        self.assertTrue(decompressor.eof)
+
+        # Bounded max_length decompression yields chunks until EOF.
+        bounded_decompressor = xz_decompressor.XZDecompressor()
+        chunks = []
+        remaining = compressed_data
+        while not bounded_decompressor.eof:
+            chunk, remaining = bounded_decompressor.Decompress(remaining, max_length=4)
+            self.assertLessEqual(len(chunk), 4)
+            chunks.append(chunk)
+            if not bounded_decompressor.needs_input:
+                remaining = b""
+        self.assertEqual(b"".join(chunks), expected_uncompressed_data)
 
         # Test to trigger xz raising EOFError.
         with self.assertRaises(errors.BackEndError):

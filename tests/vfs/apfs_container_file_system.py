@@ -124,6 +124,21 @@ class APFSContainerFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
+        # Negative/bool volume_index and loose-int locations are rejected.
+        for bad_kwargs in (
+            {"volume_index": -1},
+            {"volume_index": True},
+            {"location": "/apfs+1"},
+            {"location": "/apfs1_0"},
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_APFS_CONTAINER,
+                parent=self._raw_path_spec,
+                **bad_kwargs,
+            )
+            self.assertIsNone(file_system.GetVolumeIndexByPathSpec(bad_spec))
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+
     # TODO: add tests for GetAPFSVolumeByPathSpec function.
 
     def testGetFileEntryByPathSpec(self):

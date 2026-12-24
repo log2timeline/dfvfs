@@ -1,5 +1,7 @@
 """The CPIO archive file system implementation."""
 
+import stat
+
 from dfvfs.lib import cpio
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
@@ -9,10 +11,14 @@ from dfvfs.vfs import cpio_file_entry
 from dfvfs.vfs import file_system
 
 
-class CPIOFileSystem(file_system.FileSystem):
+class CPIOFileSystem(file_system.ArchiveFileSystem):
     """CPIO archive file system."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_CPIO
+
+    _FILE_ENTRY_CLASS = cpio_file_entry.CPIOFileEntry
+    _FILE_ENTRY_MEMBER_ARGUMENT = "cpio_archive_file_entry"
+    _PATH_SPEC_CLASS = cpio_path_spec.CPIOPathSpec
 
     def __init__(self, resolver_context, path_spec, encoding="utf-8"):
         """Initializes a CPIO archive file system.
@@ -22,10 +28,8 @@ class CPIOFileSystem(file_system.FileSystem):
           path_spec (PathSpec): a path specification.
           encoding (Optional[str]): file entry name encoding.
         """
-        super().__init__(resolver_context, path_spec)
+        super().__init__(resolver_context, path_spec, encoding=encoding)
         self._cpio_archive_file = None
-        self._file_object = None
-        self.encoding = encoding
 
     def _Close(self):
         """Closes the file system.
@@ -33,6 +37,7 @@ class CPIOFileSystem(file_system.FileSystem):
         Raises:
           OSError: if the close failed.
         """
+        self._ClearArchiveIndex()
         self._cpio_archive_file.Close()
         self._cpio_archive_file = None
         self._file_object = None
@@ -57,29 +62,51 @@ class CPIOFileSystem(file_system.FileSystem):
             self._path_spec.parent, resolver_context=self._resolver_context
         )
 
-        cpio_archive_file = cpio.CPIOArchiveFile()
+        cpio_archive_file = cpio.CPIOArchiveFile(encoding=self.encoding)
         cpio_archive_file.Open(file_object)
 
-        self._file_object = file_object
-        self._cpio_archive_file = cpio_archive_file
+        children_by_directory = {}
+        directory_paths = set()
+        members_by_path = {}
 
-    def FileEntryExistsByPathSpec(self, path_spec):
-        """Determines if a file entry for a path specification exists.
+        for archive_file_entry in cpio_archive_file.GetFileEntries():
+            path = archive_file_entry.path
+            if not path:
+                continue
+
+            is_directory = stat.S_ISDIR(getattr(archive_file_entry, "mode", 0)) or (
+                path.endswith("/")
+            )
+            self._IndexArchiveMember(
+                children_by_directory,
+                directory_paths,
+                members_by_path,
+                path,
+                archive_file_entry,
+                is_directory,
+                lambda member: stat.S_ISDIR(getattr(member, "mode", 0)),
+            )
+
+        self._children_by_directory = {
+            directory_path: list(children.values())
+            for directory_path, children in children_by_directory.items()
+        }
+        self._cpio_archive_file = cpio_archive_file
+        self._directory_paths = directory_paths
+        self._members_by_path = members_by_path
+        self._file_object = file_object
+
+    @classmethod
+    def _IsArchiveMemberDirectory(cls, member):
+        """Determines if a CPIO member represents a directory.
 
         Args:
-          path_spec (PathSpec): a path specification.
+          member (CPIOArchiveFileEntry): CPIO archive file entry.
 
         Returns:
-          bool: True if the file entry exists.
+          bool: True if the CPIO entry represents a directory.
         """
-        location = getattr(path_spec, "location", None)
-        if location is None or not location.startswith(self.LOCATION_ROOT):
-            return False
-
-        if len(location) == 1:
-            return True
-
-        return self._cpio_archive_file.FileEntryExistsByPath(location[1:])
+        return stat.S_ISDIR(getattr(member, "mode", 0))
 
     def GetCPIOArchiveFile(self):
         """Retrieves the CPIO archive file.
@@ -108,50 +135,4 @@ class CPIOFileSystem(file_system.FileSystem):
         if not location.startswith(self.LOCATION_ROOT):
             raise errors.PathSpecError("Invalid location in path specification.")
 
-        if len(location) == 1:
-            return None
-
-        return self._cpio_archive_file.GetFileEntryByPath(location[1:])
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          CPIOFileEntry: a file entry or None if not available.
-        """
-        location = getattr(path_spec, "location", None)
-
-        if location is None or not location.startswith(self.LOCATION_ROOT):
-            return None
-
-        if len(location) == 1:
-            return cpio_file_entry.CPIOFileEntry(
-                self._resolver_context, self, path_spec, is_root=True, is_virtual=True
-            )
-
-        cpio_archive_file_entry = self._cpio_archive_file.GetFileEntryByPath(
-            location[1:]
-        )
-        if cpio_archive_file_entry is None:
-            return None
-
-        return cpio_file_entry.CPIOFileEntry(
-            self._resolver_context,
-            self,
-            path_spec,
-            cpio_archive_file_entry=cpio_archive_file_entry,
-        )
-
-    def GetRootFileEntry(self):
-        """Retrieves the root file entry.
-
-        Returns:
-          CPIOFileEntry: a file entry or None if not available.
-        """
-        path_spec = cpio_path_spec.CPIOPathSpec(
-            location=self.LOCATION_ROOT, parent=self._path_spec.parent
-        )
-        return self.GetFileEntryByPathSpec(path_spec)
+        return self._GetArchiveMemberByLocation(location)

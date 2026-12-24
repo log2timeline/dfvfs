@@ -13,10 +13,6 @@ class BackEndError(Error):
     """Error indicating that a dependency has encountered a problem."""
 
 
-class CacheFullError(Error):
-    """Error indicating a cache is full."""
-
-
 class FileFormatError(Error):
     """Error indicating a problem in the format of a file."""
 

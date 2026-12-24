@@ -205,27 +205,36 @@ class CLITabularTableView:
               of the next tab.
         """
         super().__init__()
+        self._column_sizes = list(column_sizes) if column_sizes else []
         self._columns = column_names or []
-        self._column_sizes = column_sizes or []
         self._number_of_columns = len(self._columns)
+        if self._column_sizes and len(self._column_sizes) < self._number_of_columns:
+            self._column_sizes.extend(
+                len(column) for column in self._columns[len(self._column_sizes) :]
+            )
         self._rows = []
 
-    def _WriteRow(self, output_writer, values, in_bold=False):
+    def _WriteRow(self, output_writer, values, column_sizes, in_bold=False):
         """Writes a row of values aligned with the width to the output writer.
 
         Args:
           output_writer (CLIOutputWriter): output writer.
           values (list[object]): values.
+          column_sizes (list[int]): padded column widths.
           in_bold (Optional[bool]): True if the row should be written in bold.
         """
         row_strings = []
         for value_index, value_string in enumerate(values):
-            padding_size = self._column_sizes[value_index] - len(value_string)
+            column_size = (
+                column_sizes[value_index] if value_index < len(column_sizes) else 0
+            )
+            padding_size = max(column_size - len(value_string), 0)
             padding_string = " " * padding_size
 
             row_strings.extend([value_string, padding_string])
 
-        row_strings.pop()
+        if row_strings:
+            row_strings.pop()
 
         row_strings = "".join(row_strings)
 
@@ -248,8 +257,13 @@ class CLITabularTableView:
         if self._number_of_columns and len(values) != self._number_of_columns:
             raise ValueError("Number of values is out of bounds.")
 
-        if not self._column_sizes and self._columns:
-            self._column_sizes = [len(column) for column in self._columns]
+        if not self._column_sizes:
+            if self._columns:
+                self._column_sizes = [len(column) for column in self._columns]
+            else:
+                self._column_sizes = [0] * len(values)
+        elif len(self._column_sizes) < len(values):
+            self._column_sizes.extend([0] * (len(values) - len(self._column_sizes)))
 
         value_strings = []
         for value_index, value_string in enumerate(values):
@@ -272,24 +286,42 @@ class CLITabularTableView:
         Args:
           output_writer (CLIOutputWriter): output writer.
         """
-        # Round up the column sizes to the nearest tab.
-        for column_index, column_size in enumerate(self._column_sizes):
+        if self._column_sizes:
+            base_column_sizes = list(self._column_sizes)
+        elif self._columns:
+            base_column_sizes = [len(column) for column in self._columns]
+        else:
+            base_column_sizes = []
+
+        for column_index, column_name in enumerate(self._columns):
+            if column_index < len(base_column_sizes):
+                base_column_sizes[column_index] = max(
+                    base_column_sizes[column_index], len(column_name)
+                )
+
+        # Round up the column sizes to the nearest tab without mutating state.
+        padded_column_sizes = []
+        for column_size in base_column_sizes:
             column_size, _ = divmod(column_size, self._NUMBER_OF_SPACES_IN_TAB)
             column_size = (column_size + 1) * self._NUMBER_OF_SPACES_IN_TAB
-            self._column_sizes[column_index] = column_size
+            padded_column_sizes.append(column_size)
 
         if self._columns:
-            self._WriteRow(output_writer, self._columns, in_bold=True)
+            self._WriteRow(
+                output_writer, self._columns, padded_column_sizes, in_bold=True
+            )
 
         for values in self._rows:
-            self._WriteRow(output_writer, values)
+            self._WriteRow(output_writer, values, padded_column_sizes)
 
 
 class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
     """Command line volume scanner mediator."""
 
-    _UNITS_1000 = ["B", "kB", "MB", "GB", "TB", "EB", "ZB", "YB"]
-    _UNITS_1024 = ["B", "KiB", "MiB", "GiB", "TiB", "EiB", "ZiB", "YiB"]
+    _MAXIMUM_RANGE_SIZE = 10000
+
+    _UNITS_1000 = ["B", "kB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
+    _UNITS_1024 = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB", "ZiB", "YiB"]
 
     _USER_PROMPT_PARTITIONS = (
         "Please specify the identifier of the partition that should be "
@@ -357,12 +389,12 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
             magnitude_1024 += 1
 
         size_string_1000 = None
-        if 0 < magnitude_1000 <= 7:
+        if 0 < magnitude_1000 < len(self._UNITS_1000):
             units_1000 = self._UNITS_1000[magnitude_1000]
             size_string_1000 = f"{size_1000:.1f}{units_1000:s}"
 
         size_string_1024 = None
-        if 0 < magnitude_1024 <= 7:
+        if 0 < magnitude_1024 < len(self._UNITS_1024):
             units_1024 = self._UNITS_1024[magnitude_1024]
             size_string_1024 = f"{size_1024:.1f}{units_1024:s}"
 
@@ -401,10 +433,13 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
 
         volume_identifiers = set()
         for identifiers_range in volume_identifiers_string.split(","):
+            identifiers_range = identifiers_range.strip()
             # Determine if the range is formatted as 1..3 otherwise it indicates
             # a single volume identifier.
             if ".." in identifiers_range:
                 first_identifier, last_identifier = identifiers_range.split("..")
+                first_identifier = first_identifier.strip()
+                last_identifier = last_identifier.strip()
 
                 if prefix and first_identifier.startswith(prefix):
                     first_identifier = first_identifier[prefix_length:]
@@ -420,11 +455,16 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
                         f"Invalid volume identifiers range: {identifiers_range:s}."
                     )
 
+                if (
+                    first_identifier > last_identifier
+                    or (last_identifier - first_identifier) > self._MAXIMUM_RANGE_SIZE
+                ):
+                    raise ValueError(
+                        f"Invalid volume identifiers range: {identifiers_range:s}."
+                    )
+
                 for volume_identifier in range(first_identifier, last_identifier + 1):
-                    if volume_identifier not in volume_identifiers:
-                        if prefix:
-                            volume_identifier = f"{prefix:s}{volume_identifier:d}"
-                        volume_identifiers.add(volume_identifier)
+                    volume_identifiers.add(volume_identifier)
             else:
                 identifier = identifiers_range
                 if prefix and identifier.startswith(prefix):
@@ -437,12 +477,67 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
                         f"Invalid volume identifier range: {identifiers_range:s}."
                     )
 
-                if prefix:
-                    volume_identifier = f"{prefix:s}{volume_identifier:d}"
                 volume_identifiers.add(volume_identifier)
 
-        # Note that sorted will return a list.
-        return sorted(volume_identifiers)
+        sorted_identifiers = sorted(volume_identifiers)
+        if prefix:
+            return [
+                f"{prefix:s}{volume_identifier:d}"
+                for volume_identifier in sorted_identifiers
+            ]
+
+        return sorted_identifiers
+
+    def _GetSortedVolumes(
+        self, volume_system, volume_identifiers, missing_label="Volume"
+    ):
+        """Retrieves volumes sorted by numeric identifier.
+
+        Args:
+          volume_system (VolumeSystem): volume system.
+          volume_identifiers (list[str]): allowed volume identifiers.
+          missing_label (Optional[str]): label used in error messages if a
+              volume is missing.
+
+        Yields:
+          Volume: volume objects in alphanumeric identifier order.
+
+        Raises:
+          ScannerError: if a volume cannot be resolved from its identifier.
+        """
+        for volume_identifier in sorted(
+            volume_identifiers,
+            key=lambda string: int(
+                "".join([character for character in string if character.isdigit()])
+                or "0"
+            ),
+        ):
+            volume = volume_system.GetVolumeByIdentifier(volume_identifier)
+            if not volume:
+                raise errors.ScannerError(
+                    f"{missing_label:s} missing for identifier: {volume_identifier:s}."
+                )
+
+            yield volume
+
+    @classmethod
+    def _SanitizeTerminalString(cls, value):
+        """Removes ASCII and C1 control characters from an untrusted string.
+
+        Args:
+          value (object): untrusted value to sanitize for terminal display.
+
+        Returns:
+          str: sanitized string safe for terminal output.
+        """
+        if not value:
+            return ""
+        text = value if isinstance(value, str) else f"{value!s}"
+        return "".join(
+            character
+            for character in text
+            if ord(character) >= 0x20 and not 0x7F <= ord(character) <= 0x9F
+        )
 
     def _PrintAPFSVolumeIdentifiersOverview(self, volume_system, volume_identifiers):
         """Prints an overview of APFS volume identifiers.
@@ -460,21 +555,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
         column_names = ["Identifier", "Name"]
         table_view = CLITabularTableView(column_names=column_names)
 
-        # Sort the volume identifiers in alphanumeric order.
-        for volume_identifier in sorted(
-            volume_identifiers,
-            key=lambda string: int(
-                "".join([character for character in string if character.isdigit()])
-            ),
-        ):
-            volume = volume_system.GetVolumeByIdentifier(volume_identifier)
-            if not volume:
-                raise errors.ScannerError(
-                    f"Volume missing for identifier: {volume_identifier:s}."
-                )
-
+        for volume in self._GetSortedVolumes(volume_system, volume_identifiers):
             volume_attribute = volume.GetAttribute("name")
-            table_view.AddRow([volume.identifier, volume_attribute.value])
+            name = (
+                self._SanitizeTerminalString(volume_attribute.value)
+                if volume_attribute
+                else ""
+            )
+            table_view.AddRow([volume.identifier, name])
 
         self._output_writer.Write("\n")
         table_view.Write(self._output_writer)
@@ -495,19 +583,7 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
         column_names = ["Identifier"]
         table_view = CLITabularTableView(column_names=column_names)
 
-        # Sort the volume identifiers in alphanumeric order.
-        for volume_identifier in sorted(
-            volume_identifiers,
-            key=lambda string: int(
-                "".join([character for character in string if character.isdigit()])
-            ),
-        ):
-            volume = volume_system.GetVolumeByIdentifier(volume_identifier)
-            if not volume:
-                raise errors.ScannerError(
-                    f"Volume missing for identifier: {volume_identifier:s}."
-                )
-
+        for volume in self._GetSortedVolumes(volume_system, volume_identifiers):
             table_view.AddRow([volume.identifier])
 
         self._output_writer.Write("\n")
@@ -529,22 +605,18 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
         column_names = ["Identifier", "Offset (in bytes)", "Size (in bytes)"]
         table_view = CLITabularTableView(column_names=column_names)
 
-        # Sort the volume identifiers in alphanumeric order.
-        for volume_identifier in sorted(
-            volume_identifiers,
-            key=lambda string: int(
-                "".join([character for character in string if character.isdigit()])
-            ),
+        for volume in self._GetSortedVolumes(
+            volume_system, volume_identifiers, missing_label="Partition"
         ):
-            volume = volume_system.GetVolumeByIdentifier(volume_identifier)
-            if not volume:
-                raise errors.ScannerError(
-                    f"Partition missing for identifier: {volume_identifier:s}."
+            if volume.extents:
+                volume_extent = volume.extents[0]
+                volume_offset = (
+                    f"{volume_extent.offset:d} (0x{volume_extent.offset:08x})"
                 )
-
-            volume_extent = volume.extents[0]
-            volume_offset = f"{volume_extent.offset:d} (0x{volume_extent.offset:08x})"
-            volume_size = self._FormatHumanReadableSize(volume_extent.size)
+                volume_size = self._FormatHumanReadableSize(volume_extent.size)
+            else:
+                volume_offset = ""
+                volume_size = ""
 
             table_view.AddRow([volume.identifier, volume_offset, volume_size])
 
@@ -567,22 +639,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
         column_names = ["Identifier", "Creation Time"]
         table_view = CLITabularTableView(column_names=column_names)
 
-        # Sort the volume identifiers in alphanumeric order.
-        for volume_identifier in sorted(
-            volume_identifiers,
-            key=lambda string: int(
-                "".join([character for character in string if character.isdigit()])
-            ),
-        ):
-            volume = volume_system.GetVolumeByIdentifier(volume_identifier)
-            if not volume:
-                raise errors.ScannerError(
-                    f"Volume missing for identifier: {volume_identifier:s}."
-                )
-
+        for volume in self._GetSortedVolumes(volume_system, volume_identifiers):
             volume_attribute = volume.GetAttribute("creation_time")
-            filetime = dfdatetime_filetime.Filetime(timestamp=volume_attribute.value)
-            creation_time = filetime.CopyToDateTimeString()
+            creation_time = ""
+            if volume_attribute and volume_attribute.value is not None:
+                filetime = dfdatetime_filetime.Filetime(
+                    timestamp=volume_attribute.value
+                )
+                creation_time = filetime.CopyToDateTimeString() or ""
 
             if volume.HasExternalData():
                 creation_time = "".join(
@@ -593,6 +657,57 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
 
         self._output_writer.Write("\n")
         table_view.Write(self._output_writer)
+
+    def _PromptForVolumeIdentifiers(
+        self,
+        volume_system,
+        volume_identifiers,
+        prompt_text,
+        input_label,
+        error_label,
+        prefix,
+    ):
+        """Prompts the user to select volume identifiers.
+
+        Args:
+          volume_system (VolumeSystem): volume system.
+          volume_identifiers (list[str]): allowed volume identifiers.
+          prompt_text (str): instruction text displayed to the user.
+          input_label (str): label shown before the input cursor.
+          error_label (str): label shown when invalid input is entered.
+          prefix (str): volume identifier prefix.
+
+        Returns:
+          list[str]: selected volume identifiers including prefix.
+        """
+        while True:
+            self._output_writer.Write("\n")
+
+            lines = self._textwrapper.wrap(prompt_text)
+            self._output_writer.Write("\n".join(lines))
+            self._output_writer.Write(f"\n\n{input_label:s}: ")
+            self._output_writer.Flush()
+
+            try:
+                selected_volumes = self._ReadSelectedVolumes(
+                    volume_system, prefix=prefix
+                )
+                if not selected_volumes or not set(selected_volumes).difference(
+                    volume_identifiers
+                ):
+                    break
+            except ValueError:
+                pass
+
+            self._output_writer.Write("\n")
+
+            lines = self._textwrapper.wrap(
+                f"Unsupported {error_label:s}, please try again or abort with Ctrl^C."
+            )
+            self._output_writer.Write("\n".join(lines))
+            self._output_writer.Write("\n\n")
+
+        return selected_volumes
 
     def _ReadSelectedVolumes(self, volume_system, prefix="v"):
         """Reads the selected volumes provided by the user.
@@ -637,35 +752,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
           list[str]: selected volume identifiers including prefix or None.
         """
         self._PrintAPFSVolumeIdentifiersOverview(volume_system, volume_identifiers)
-
-        while True:
-            self._output_writer.Write("\n")
-
-            lines = self._textwrapper.wrap(self._USER_PROMPT_VOLUMES.format("APFS"))
-            self._output_writer.Write("\n".join(lines))
-            self._output_writer.Write("\n\nVolume identifier(s): ")
-
-            try:
-                selected_volumes = self._ReadSelectedVolumes(
-                    volume_system, prefix="apfs"
-                )
-                if not selected_volumes or not set(selected_volumes).difference(
-                    volume_identifiers
-                ):
-                    break
-            except ValueError:
-                pass
-
-            self._output_writer.Write("\n")
-
-            lines = self._textwrapper.wrap(
-                "Unsupported volume identifier(s), please try again or abort with "
-                "Ctrl^C."
-            )
-            self._output_writer.Write("\n".join(lines))
-            self._output_writer.Write("\n\n")
-
-        return selected_volumes
+        return self._PromptForVolumeIdentifiers(
+            volume_system,
+            volume_identifiers,
+            self._USER_PROMPT_VOLUMES.format("APFS"),
+            "Volume identifier(s)",
+            "volume identifier(s)",
+            "apfs",
+        )
 
     def GetLVMVolumeIdentifiers(self, volume_system, volume_identifiers):
         """Retrieves LVM volume identifiers.
@@ -681,35 +775,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
           list[str]: selected volume identifiers including prefix or None.
         """
         self._PrintLVMVolumeIdentifiersOverview(volume_system, volume_identifiers)
-
-        while True:
-            self._output_writer.Write("\n")
-
-            lines = self._textwrapper.wrap(self._USER_PROMPT_VOLUMES.format("LVM"))
-            self._output_writer.Write("\n".join(lines))
-            self._output_writer.Write("\n\nVolume identifier(s): ")
-
-            try:
-                selected_volumes = self._ReadSelectedVolumes(
-                    volume_system, prefix="lvm"
-                )
-                if not selected_volumes or not set(selected_volumes).difference(
-                    volume_identifiers
-                ):
-                    break
-            except ValueError:
-                pass
-
-            self._output_writer.Write("\n")
-
-            lines = self._textwrapper.wrap(
-                "Unsupported volume identifier(s), please try again or abort with "
-                "Ctrl^C."
-            )
-            self._output_writer.Write("\n".join(lines))
-            self._output_writer.Write("\n\n")
-
-        return selected_volumes
+        return self._PromptForVolumeIdentifiers(
+            volume_system,
+            volume_identifiers,
+            self._USER_PROMPT_VOLUMES.format("LVM"),
+            "Volume identifier(s)",
+            "volume identifier(s)",
+            "lvm",
+        )
 
     def GetPartitionIdentifiers(self, volume_system, volume_identifiers):
         """Retrieves partition identifiers.
@@ -724,33 +797,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
           list[str]: selected volume identifiers including prefix or None.
         """
         self._PrintPartitionIdentifiersOverview(volume_system, volume_identifiers)
-
-        while True:
-            self._output_writer.Write("\n")
-
-            lines = self._textwrapper.wrap(self._USER_PROMPT_PARTITIONS)
-            self._output_writer.Write("\n".join(lines))
-            self._output_writer.Write("\n\nPartition identifier(s): ")
-
-            try:
-                selected_volumes = self._ReadSelectedVolumes(volume_system, prefix="p")
-                if not selected_volumes or not set(selected_volumes).difference(
-                    volume_identifiers
-                ):
-                    break
-            except ValueError:
-                pass
-
-            self._output_writer.Write("\n")
-
-            lines = self._textwrapper.wrap(
-                "Unsupported partition identifier(s), please try again or abort with "
-                "Ctrl^C."
-            )
-            self._output_writer.Write("\n".join(lines))
-            self._output_writer.Write("\n\n")
-
-        return selected_volumes
+        return self._PromptForVolumeIdentifiers(
+            volume_system,
+            volume_identifiers,
+            self._USER_PROMPT_PARTITIONS,
+            "Partition identifier(s)",
+            "partition identifier(s)",
+            "p",
+        )
 
     def GetVSSStoreIdentifiers(self, volume_system, volume_identifiers):
         """Retrieves VSS store identifiers.
@@ -765,35 +819,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
           list[str]: selected volume identifiers including prefix or None.
         """
         self._PrintVSSStoreIdentifiersOverview(volume_system, volume_identifiers)
-
-        while True:
-            self._output_writer.Write("\n")
-
-            lines = self._textwrapper.wrap(self._USER_PROMPT_SNAPSHOTS.format("VSS"))
-            self._output_writer.Write("\n".join(lines))
-            self._output_writer.Write("\n\nVSS identifier(s): ")
-
-            try:
-                selected_volumes = self._ReadSelectedVolumes(
-                    volume_system, prefix="vss"
-                )
-                if not selected_volumes or not set(selected_volumes).difference(
-                    volume_identifiers
-                ):
-                    break
-            except ValueError:
-                pass
-
-            self._output_writer.Write("\n")
-
-            lines = self._textwrapper.wrap(
-                "Unsupported VSS identifier(s), please try again or abort with "
-                "Ctrl^C."
-            )
-            self._output_writer.Write("\n".join(lines))
-            self._output_writer.Write("\n\n")
-
-        return selected_volumes
+        return self._PromptForVolumeIdentifiers(
+            volume_system,
+            volume_identifiers,
+            self._USER_PROMPT_SNAPSHOTS.format("VSS"),
+            "VSS identifier(s)",
+            "VSS identifier(s)",
+            "vss",
+        )
 
     def ParseVolumeIdentifiersString(self, volume_identifiers_string):
         """Parses a user specified volume identifiers string.
@@ -873,15 +906,20 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
             self._output_writer.Write("Select a credential to unlock the volume: ")
             self._output_writer.Flush()
 
-            input_line = self._input_reader.Read()
-            input_line = input_line.strip()
+            raw_input_line = self._input_reader.Read()
+            if not raw_input_line:
+                break
+
+            input_line = raw_input_line.strip()
 
             if input_line in credentials_list:
                 credential_type = input_line
             else:
                 try:
-                    credential_type = int(input_line, 10)
-                    credential_type = credentials_list[credential_type - 1]
+                    credential_index = int(input_line, 10)
+                    if credential_index <= 0:
+                        raise ValueError("Invalid credential index.")
+                    credential_type = credentials_list[credential_index - 1]
                 except (IndexError, ValueError):
                     self._output_writer.Write(
                         f"Unsupported credential: {input_line:s}\n"
@@ -891,13 +929,16 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
             if credential_type == "skip":
                 break
 
-            credential_data = getpass.getpass("Enter credential data: ")
+            try:
+                credential_data = getpass.getpass("Enter credential data: ")
+            except EOFError:
+                break
             self._output_writer.Write("\n")
 
             if credential_type == "key":
                 try:
                     credential_data = codecs.decode(credential_data, "hex")
-                except TypeError:
+                except (TypeError, ValueError):
                     self._output_writer.Write("Unsupported credential data.\n")
                     continue
 

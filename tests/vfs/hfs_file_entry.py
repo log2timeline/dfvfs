@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using pyfshfs."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
 from dfvfs.vfs import hfs_attribute
 from dfvfs.vfs import hfs_file_entry
 from dfvfs.vfs import hfs_file_system
@@ -355,6 +358,22 @@ class HFSFileEntryTest(shared_test_lib.BaseTestCase):
         extents = file_entry.GetExtents()
         self.assertEqual(len(extents), 0)
 
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            identifier=self._IDENTIFIER_A_LINK,
+            location="/a_link",
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+
+        extents = file_entry.GetExtents()
+        self.assertEqual(len(extents), 1)
+
+        self.assertEqual(extents[0].extent_type, definitions.EXTENT_TYPE_SYMBOLIC_LINK)
+        self.assertEqual(extents[0].offset, 1134592)
+        self.assertEqual(extents[0].size, 4096)
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -365,6 +384,50 @@ class HFSFileEntryTest(shared_test_lib.BaseTestCase):
         file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
 
         self.assertIsNotNone(file_entry)
+
+    def testGetFileObjectPathSpec(self):
+        """Tests the path specification used by the GetFileObject function."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            identifier=25,
+            location="/a_directory/a_resourcefork",
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+        original_comparable = file_entry.path_spec.comparable
+
+        opened_path_specs = []
+        original_function = resolver.Resolver.__dict__["OpenFileObject"]
+
+        def OpenFileObject(cls, path_spec_object, resolver_context=None):
+            """Records the path specification and opens the file object."""
+            opened_path_specs.append(path_spec_object)
+            return original_function.__func__(
+                cls, path_spec_object, resolver_context=resolver_context
+            )
+
+        resolver.Resolver.OpenFileObject = classmethod(OpenFileObject)
+        try:
+            # The default data stream does not need a copy of the path specification.
+            file_object = file_entry.GetFileObject()
+            self.assertIsNotNone(file_object)
+            self.assertIs(opened_path_specs[0], file_entry.path_spec)
+            number_of_calls = len(opened_path_specs)
+
+            # A named data stream is opened using a shallow copy.
+            file_object = file_entry.GetFileObject(data_stream_name="rsrc")
+            self.assertIsNotNone(file_object)
+            self.assertIsNot(opened_path_specs[number_of_calls], file_entry.path_spec)
+            self.assertIs(
+                opened_path_specs[number_of_calls].parent, file_entry.path_spec.parent
+            )
+            self.assertEqual(opened_path_specs[number_of_calls].data_stream, "rsrc")
+        finally:
+            resolver.Resolver.OpenFileObject = original_function
+
+        self.assertEqual(file_entry.path_spec.comparable, original_comparable)
+        self.assertIsNone(getattr(file_entry.path_spec, "data_stream", None))
 
     def testGetFileObject(self):
         """Tests the GetFileObject function."""
@@ -503,6 +566,132 @@ class HFSFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertFalse(file_entry.IsLink())
         self.assertFalse(file_entry.IsPipe())
         self.assertFalse(file_entry.IsSocket())
+
+    def testEdgeCasesAndSyntheticBranches(self):
+        """Tests HFSFileEntry error paths, None timestamps, sparse extents, and
+        links."""
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            location="/missing.txt",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            hfs_file_entry.HFSFileEntry(
+                self._resolver_context, self._file_system, missing_path_spec
+            )
+
+        extents_data = [(0, 4096, 0x1)]
+        fake_hfs = types.SimpleNamespace(
+            name="f",
+            file_mode=0x81A4,
+            symbolic_link_target=None,
+            get_access_time_as_integer=lambda: None,
+            get_added_time_as_integer=lambda: 100,
+            get_entry_modification_time_as_integer=lambda: None,
+            get_backup_time_as_integer=lambda: 100,
+            get_creation_time_as_integer=lambda: 100,
+            get_modification_time_as_integer=lambda: 100,
+            number_of_extents=1,
+            get_extent=extents_data.__getitem__,
+        )
+        valid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        entry = hfs_file_entry.HFSFileEntry(
+            self._resolver_context,
+            self._file_system,
+            valid_path_spec,
+            fshfs_file_entry=fake_hfs,
+        )
+        self.assertIsNone(entry._GetDirectory())
+        self.assertIsNone(entry.access_time)
+        self.assertIsNotNone(entry.added_time)
+        self.assertIsNone(entry.change_time)
+        self.assertIsNone(entry.GetLinkedFileEntry())
+        self.assertEqual(
+            entry.GetExtents()[0].extent_type, definitions.EXTENT_TYPE_SPARSE
+        )
+        self.assertIsNone(entry.GetFileObject(data_stream_name="other"))
+
+        # GetParentFileEntry on direct child of root sets parent_location to "/".
+        real_entry = self._file_system.GetFileEntryByPathSpec(valid_path_spec)
+        parent_entry = real_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent_entry)
+        self.assertTrue(parent_entry.IsRoot())
+
+        # Missing resource fork returns None instead of raising BackEndError.
+        self.assertIsNone(real_entry.GetFileObject(data_stream_name="rsrc"))
+
+        # Identifier-only path spec resolves parent via parent_identifier.
+        id_only_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            identifier=self._IDENTIFIER_ANOTHER_FILE,
+            parent=self._raw_path_spec,
+        )
+        id_only_entry = self._file_system.GetFileEntryByPathSpec(id_only_spec)
+        self.assertIsNotNone(id_only_entry)
+        id_parent = id_only_entry.GetParentFileEntry()
+        self.assertIsNotNone(id_parent)
+        self.assertEqual(id_parent.name, "a_directory")
+
+        # Classic HFS entries with file_mode=None infer directory vs file type
+        # without misclassifying empty directories (size=0) as regular files.
+        for fake_mode_none, is_root, expected_type in (
+            (
+                types.SimpleNamespace(
+                    name="",
+                    file_mode=None,
+                    has_resource_fork=lambda: False,
+                    number_of_sub_file_entries=2,
+                    size=0,
+                ),
+                True,
+                definitions.FILE_ENTRY_TYPE_DIRECTORY,
+            ),
+            (
+                types.SimpleNamespace(
+                    name="classic_file",
+                    file_mode=None,
+                    has_resource_fork=lambda: False,
+                    number_of_sub_file_entries=0,
+                    size=128,
+                ),
+                False,
+                definitions.FILE_ENTRY_TYPE_FILE,
+            ),
+            (
+                types.SimpleNamespace(
+                    name="rsrc_only_file",
+                    file_mode=None,
+                    has_resource_fork=lambda: True,
+                    number_of_sub_file_entries=0,
+                    size=0,
+                ),
+                False,
+                definitions.FILE_ENTRY_TYPE_FILE,
+            ),
+            (
+                types.SimpleNamespace(
+                    name="empty_dir",
+                    file_mode=None,
+                    has_resource_fork=lambda: False,
+                    number_of_sub_file_entries=0,
+                    size=0,
+                ),
+                False,
+                None,
+            ),
+        ):
+            classic_entry = hfs_file_entry.HFSFileEntry(
+                self._resolver_context,
+                self._file_system,
+                valid_path_spec,
+                fshfs_file_entry=fake_mode_none,
+                is_root=is_root,
+            )
+            self.assertEqual(classic_entry.entry_type, expected_type)
 
 
 if __name__ == "__main__":

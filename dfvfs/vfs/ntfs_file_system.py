@@ -90,6 +90,8 @@ class NTFSFileSystem(file_system.FileSystem):
                 fsntfs_file_entry = self._fsntfs_volume.get_file_entry(mft_entry)
             elif location is not None:
                 fsntfs_file_entry = self._fsntfs_volume.get_file_entry_by_path(location)
+            elif mft_entry is not None:
+                fsntfs_file_entry = self._fsntfs_volume.get_file_entry(mft_entry)
 
         except OSError as exception:
             raise errors.BackEndError(exception)
@@ -115,8 +117,24 @@ class NTFSFileSystem(file_system.FileSystem):
         mft_attribute = getattr(path_spec, "mft_attribute", None)
         mft_entry = getattr(path_spec, "mft_entry", None)
 
-        if location == self.LOCATION_ROOT or mft_entry == self.MFT_ENTRY_ROOT_DIRECTORY:
-            fsntfs_file_entry = self._fsntfs_volume.get_root_directory()
+        if mft_attribute is not None and mft_entry is not None:
+            is_root = mft_entry == self.MFT_ENTRY_ROOT_DIRECTORY
+        elif location is not None:
+            is_root = location == self.LOCATION_ROOT
+        elif mft_entry is not None:
+            is_root = mft_entry == self.MFT_ENTRY_ROOT_DIRECTORY
+        else:
+            is_root = False
+
+        if is_root:
+            try:
+                fsntfs_file_entry = self._fsntfs_volume.get_root_directory()
+            except OSError as exception:
+                raise errors.BackEndError(exception)
+
+            if fsntfs_file_entry is None:
+                return None
+
             return ntfs_file_entry.NTFSFileEntry(
                 self._resolver_context,
                 self,
@@ -130,6 +148,8 @@ class NTFSFileSystem(file_system.FileSystem):
                 fsntfs_file_entry = self._fsntfs_volume.get_file_entry(mft_entry)
             elif location is not None:
                 fsntfs_file_entry = self._fsntfs_volume.get_file_entry_by_path(location)
+            elif mft_entry is not None:
+                fsntfs_file_entry = self._fsntfs_volume.get_file_entry(mft_entry)
 
         except OSError as exception:
             raise errors.BackEndError(exception)
@@ -164,6 +184,8 @@ class NTFSFileSystem(file_system.FileSystem):
             fsntfs_file_entry = self._fsntfs_volume.get_file_entry(mft_entry)
         elif location is not None:
             fsntfs_file_entry = self._fsntfs_volume.get_file_entry_by_path(location)
+        elif mft_entry is not None:
+            fsntfs_file_entry = self._fsntfs_volume.get_file_entry(mft_entry)
         else:
             raise errors.PathSpecError(
                 "Path specification missing location and MFT entry."

@@ -5,9 +5,9 @@ from dfdatetime import apfs_time as dfdatetime_apfs_time
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import apfs_path_spec
-from dfvfs.vfs import attribute
 from dfvfs.vfs import apfs_attribute
 from dfvfs.vfs import apfs_directory
+from dfvfs.vfs import attribute
 from dfvfs.vfs import extent
 from dfvfs.vfs import file_entry
 
@@ -142,9 +142,15 @@ class APFSFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
+            for (
+                path_spec,
+                fsapfs_sub_file_entry,
+            ) in self._directory.GetEntriesWithFileEntries():
                 yield APFSFileEntry(
-                    self._resolver_context, self._file_system, path_spec
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    fsapfs_file_entry=fsapfs_sub_file_entry,
                 )
 
     @property
@@ -211,26 +217,10 @@ class APFSFileEntry(file_entry.FileEntry):
         if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
             return []
 
-        extents = []
-        for extent_index in range(self._fsapfs_file_entry.number_of_extents):
-            extent_offset, extent_size, extent_flags = (
-                self._fsapfs_file_entry.get_extent(extent_index)
-            )
-
-            if extent_flags & 0x1:
-                extent_type = definitions.EXTENT_TYPE_SPARSE
-            else:
-                extent_type = definitions.EXTENT_TYPE_DATA
-
-            data_stream_extent = extent.Extent(
-                extent_type=extent_type, offset=extent_offset, size=extent_size
-            )
-            extents.append(data_stream_extent)
-
-        return extents
+        return extent.GetExtentsFromLibyalObject(self._fsapfs_file_entry)
 
     def GetLinkedFileEntry(self):
-        """Retrieves the linked file entry, e.g. for a symbolic link.
+        """Retrieves the linked file entry, for example for a symbolic link.
 
         Returns:
           APFSFileEntry: linked file entry or None if not available.
@@ -239,20 +229,15 @@ class APFSFileEntry(file_entry.FileEntry):
         if not link:
             return None
 
-        # TODO: is there a way to determine the identifier here?
-        link_identifier = None
+        resolved_link = self._ResolveSymbolicLinkTarget(link)
+        if not resolved_link:
+            return None
 
         parent_path_spec = getattr(self.path_spec, "parent", None)
-        path_spec = apfs_path_spec.APFSPathSpec(location=link, parent=parent_path_spec)
-
-        is_root = bool(
-            link == self._file_system.LOCATION_ROOT
-            or link_identifier == self._file_system.ROOT_DIRECTORY_IDENTIFIER
+        path_spec = apfs_path_spec.APFSPathSpec(
+            location=resolved_link, parent=parent_path_spec
         )
-
-        return APFSFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.
@@ -260,6 +245,9 @@ class APFSFileEntry(file_entry.FileEntry):
         Returns:
           APFSFileEntry: parent file entry or None if not available.
         """
+        if self._is_root:
+            return None
+
         parent_location = None
 
         location = getattr(self.path_spec, "location", None)
@@ -268,22 +256,18 @@ class APFSFileEntry(file_entry.FileEntry):
             if parent_location == "":
                 parent_location = self._file_system.PATH_SEPARATOR
 
+        parent_path_spec = getattr(self.path_spec, "parent", None)
+        if parent_location is not None:
+            path_spec = apfs_path_spec.APFSPathSpec(
+                location=parent_location, parent=parent_path_spec
+            )
+            return self._file_system.GetFileEntryByPathSpec(path_spec)
+
         parent_identifier = self._fsapfs_file_entry.parent_identifier
         if parent_identifier is None:
             return None
 
-        parent_path_spec = getattr(self.path_spec, "parent", None)
         path_spec = apfs_path_spec.APFSPathSpec(
-            location=parent_location,
-            identifier=parent_identifier,
-            parent=parent_path_spec,
+            identifier=parent_identifier, parent=parent_path_spec
         )
-
-        is_root = bool(
-            parent_location == self._file_system.LOCATION_ROOT
-            or parent_identifier == self._file_system.ROOT_DIRECTORY_IDENTIFIER
-        )
-
-        return APFSFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)

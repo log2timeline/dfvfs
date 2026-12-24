@@ -33,8 +33,40 @@ class PathSpecTest(test_lib.PathSpecTestCase):
         with self.assertRaises(ValueError):
             path_spec.PathSpec()
 
-    # TODO: add tests for __eq__
-    # TODO: add tests for __hash__
+    def testEqualityAndHashPreventNewlineCollision(self):
+        """Tests __eq__ and __hash__ reject newline-injected comparable collisions."""
+        parent = TestPathSpec()
+        nested = TestPathSpec(parent=parent)
+        same_nested = TestPathSpec(parent=TestPathSpec())
+
+        self.assertEqual(nested, same_nested)
+        self.assertEqual(hash(nested), hash(same_nested))
+
+        # A flat PathSpec whose comparable matches a nested PathSpec's string
+        # must still compare unequal and hash distinctly.
+        class _LocationPathSpec(path_spec.PathSpec):
+            """Minimal location path spec for collision testing."""
+
+            TYPE_INDICATOR = "LOC"
+
+            def __init__(self, location, parent=None):
+                super().__init__(parent=parent)
+                self.location = location
+
+            @property
+            def comparable(self):
+                """str: comparable representation."""
+                return self._GetComparable(f"location: {self.location:s}")
+
+        injected = _LocationPathSpec(location="/foo\ntype: LOC, location: /bar")
+        real_nested = _LocationPathSpec(
+            location="/bar", parent=_LocationPathSpec(location="/foo")
+        )
+        self.assertEqual(injected.comparable, real_nested.comparable)
+        self.assertNotEqual(injected, real_nested)
+        self.assertNotEqual(
+            injected.GetComparableTuple(), real_nested.GetComparableTuple()
+        )
 
     def testGetComparable(self):
         """Tests the _GetComparable function."""

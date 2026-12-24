@@ -3,8 +3,9 @@
 import pyphdi
 
 from dfvfs.file_io import file_object_io
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
-from dfvfs.path import factory as path_spec_factory
+from dfvfs.lib import image_helper
 from dfvfs.resolver import resolver
 
 
@@ -28,6 +29,12 @@ class PHDIFile(file_object_io.FileObjectIO):
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
         parent_path_spec = path_spec.parent
+        if parent_path_spec.type_indicator == definitions.TYPE_INDICATOR_MOUNT:
+            parent_path_spec = resolver.Resolver.ResolveMountPoint(
+                parent_path_spec,
+                resolver_context=self._resolver_context,
+                preserve_os_mount=True,
+            )
 
         parent_location = getattr(parent_path_spec, "location", None)
         if not parent_location:
@@ -50,65 +57,48 @@ class PHDIFile(file_object_io.FileObjectIO):
         phdi_handle = pyphdi.handle()
         phdi_handle.open_file_object(file_object)
 
-        parent_location_path_segments = file_system.SplitPath(parent_location)
+        try:
+            number_of_image_descriptors = 0
+            extent_data_files = []
+            for extent_descriptor in iter(phdi_handle.extent_descriptors):
+                for image_descriptor in iter(extent_descriptor.image_descriptors):
+                    number_of_image_descriptors += 1
 
-        number_of_image_descriptors = 0
-        extent_data_files = []
-        for extent_descriptor in iter(phdi_handle.extent_descriptors):
-            for image_descriptor in iter(extent_descriptor.image_descriptors):
-                number_of_image_descriptors += 1
+                    filename = image_helper.SanitizeImageFilename(
+                        image_descriptor.filename,
+                        error_message="Unsupported extent data filename.",
+                    )
+                    extent_data_file_path_spec = image_helper.NewSiblingPathSpec(
+                        file_system, parent_path_spec, sibling_filename=filename
+                    )
 
-                extent_data_filename = image_descriptor.filename
+                    if not file_system.FileEntryExistsByPathSpec(
+                        extent_data_file_path_spec
+                    ):
+                        break
 
-                _, path_separator, filename = extent_data_filename.rpartition("/")
-                if not path_separator:
-                    _, path_separator, filename = extent_data_filename.rpartition("\\")
+                    extent_data_files.append(extent_data_file_path_spec)
 
-                if not path_separator:
-                    filename = extent_data_filename
+            if len(extent_data_files) != number_of_image_descriptors:
+                raise OSError("Unable to locate all extent data files.")
 
-                # The last parent location path segment contains the extent data
-                # filename. Since we want to check if the next extent data file exists
-                # we remove the previous one form the path segments list and add the new
-                # filename. After that the path segments list can be used to create
-                # the location string.
-                parent_location_path_segments.pop()
-                parent_location_path_segments.append(filename)
-                extent_data_file_location = file_system.JoinPath(
-                    parent_location_path_segments
+            file_objects = []
+            for extent_data_file_path_spec in extent_data_files:
+                file_object = resolver.Resolver.OpenFileObject(
+                    extent_data_file_path_spec, resolver_context=self._resolver_context
                 )
+                file_objects.append(file_object)
 
-                # Note that we don't want to set the keyword arguments when not used
-                # because the path specification base class will check for unused
-                # keyword arguments and raise.
-                kwargs = path_spec_factory.Factory.GetProperties(parent_path_spec)
-
-                kwargs["location"] = extent_data_file_location
-                if parent_path_spec.parent is not None:
-                    kwargs["parent"] = parent_path_spec.parent
-
-                extent_data_file_path_spec = path_spec_factory.Factory.NewPathSpec(
-                    parent_path_spec.type_indicator, **kwargs
-                )
-
-                if not file_system.FileEntryExistsByPathSpec(
-                    extent_data_file_path_spec
-                ):
-                    break
-
-                extent_data_files.append(extent_data_file_path_spec)
-
-        if len(extent_data_files) != number_of_image_descriptors:
-            raise OSError("Unable to locate all extent data files.")
-
-        file_objects = []
-        for extent_data_file_path_spec in extent_data_files:
-            file_object = resolver.Resolver.OpenFileObject(
-                extent_data_file_path_spec, resolver_context=self._resolver_context
-            )
-            file_objects.append(file_object)
-
-        phdi_handle.open_extent_data_files_as_file_objects(file_objects)
+            phdi_handle.open_extent_data_files_as_file_objects(file_objects)
+        except (
+            errors.AccessError,
+            errors.BackEndError,
+            errors.PathSpecError,
+            OSError,
+            ValueError,
+        ):
+            phdi_handle.close()
+            raise
 
         return phdi_handle
 

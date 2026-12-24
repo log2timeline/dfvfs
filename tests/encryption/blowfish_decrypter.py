@@ -98,6 +98,14 @@ class BlowfishDecrypterTestCase(test_lib.DecrypterTestCase):
         self.assertEqual(decrypted_data, b"This is ")
         self.assertEqual(remaining_encrypted_data, b"y\xef")
 
+        # Test partial block with finalize=True and ECB mode.
+        ecb_decrypter = blowfish_decrypter.BlowfishDecrypter(
+            cipher_mode=definitions.ENCRYPTION_MODE_ECB, key=self._BLOWFISH_KEY
+        )
+        decrypted_ecb, remaining_ecb = ecb_decrypter.Decrypt(b"\x00" * 5, finalize=True)
+        self.assertEqual(remaining_ecb, b"")
+        self.assertEqual(decrypted_ecb, b"")
+
 
 if __name__ == "__main__":
     unittest.main()
