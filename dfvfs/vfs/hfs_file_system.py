@@ -111,11 +111,23 @@ class HFSFileSystem(file_system.FileSystem):
         location = getattr(path_spec, "location", None)
         identifier = getattr(path_spec, "identifier", None)
 
-        if (
-            location == self.LOCATION_ROOT
-            or identifier == self.ROOT_DIRECTORY_IDENTIFIER_NUMBER
-        ):
-            fshfs_file_entry = self._fshfs_volume.get_root_directory()
+        if location is not None:
+            is_root = location == self.LOCATION_ROOT
+        else:
+            is_root = (
+                identifier is not None
+                and identifier == self.ROOT_DIRECTORY_IDENTIFIER_NUMBER
+            )
+
+        if is_root:
+            try:
+                fshfs_file_entry = self._fshfs_volume.get_root_directory()
+            except OSError as exception:
+                raise errors.BackEndError(exception)
+
+            if fshfs_file_entry is None:
+                return None
+
             return hfs_file_entry.HFSFileEntry(
                 self._resolver_context,
                 self,

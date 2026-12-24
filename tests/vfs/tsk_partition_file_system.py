@@ -151,7 +151,8 @@ class TSKPartitionFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetFileEntryByPathSpec(path_spec)
 
         self.assertIsNotNone(file_entry)
-        self.assertEqual(file_entry.name, "p2")
+        self.assertEqual(file_entry.name, "p5")
+        self.assertEqual(file_entry.path_spec.location, "/p5")
 
         path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_TSK_PARTITION,
@@ -189,6 +190,47 @@ class TSKPartitionFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetFileEntryByPathSpec(path_spec)
 
         self.assertIsNone(file_entry)
+
+        # Invalid part_index paired with location="/" must not fall back to root.
+        bad_root_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK_PARTITION,
+            location="/",
+            part_index=99,
+            parent=self._os_path_spec,
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_root_spec))
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_root_spec))
+
+        # Conflicting location paired with part_index or start_offset adopts the
+        # canonical partition name matching the resolved slot.
+        for kwargs, expected_name in (
+            ({"location": "/", "part_index": 2}, "p1"),
+            ({"location": "/p5", "part_index": 2}, "p1"),
+            ({"location": "/p1", "part_index": 0}, ""),
+            ({"location": "/", "start_offset": 512}, "p1"),
+        ):
+            mixed_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK_PARTITION,
+                parent=self._os_path_spec,
+                **kwargs,
+            )
+            mixed_entry = file_system.GetFileEntryByPathSpec(mixed_spec)
+            self.assertIsNotNone(mixed_entry)
+            self.assertEqual(mixed_entry.name, expected_name)
+
+        # Boolean or non-integer part_index / start_offset returns False / None.
+        for bad_kwargs in (
+            {"part_index": True},
+            {"part_index": "1"},
+            {"start_offset": False},
+        ):
+            bad_type_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK_PARTITION,
+                parent=self._os_path_spec,
+                **bad_kwargs,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_type_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_type_spec))
 
     def testGetRootFileEntry(self):
         """Test the get root file entry functionality."""

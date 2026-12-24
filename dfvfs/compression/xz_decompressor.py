@@ -2,8 +2,6 @@
 
 import lzma
 
-from lzma import LZMAError
-
 from dfvfs.compression import decompressor
 from dfvfs.compression import manager
 from dfvfs.lib import definitions
@@ -15,30 +13,45 @@ class XZDecompressor(decompressor.Decompressor):
 
     COMPRESSION_METHOD = definitions.COMPRESSION_METHOD_XZ
 
+    _FORMAT = lzma.FORMAT_XZ
+    _MAXIMUM_MEMORY_LIMIT = 256 * 1024 * 1024
+
     def __init__(self):
         """Initializes a decompressor."""
         super().__init__()
-        # Note that lzma.FORMAT_XZ does not work for every implementation of lzma.
-        self._lzma_decompressor = lzma.LZMADecompressor(1)
+        self._lzma_decompressor = lzma.LZMADecompressor(
+            format=self._FORMAT, memlimit=self._MAXIMUM_MEMORY_LIMIT
+        )
 
-    def Decompress(self, compressed_data):
+    @property
+    def eof(self):
+        """bool: True if the end of the compressed stream has been reached."""
+        return self._lzma_decompressor.eof
+
+    @property
+    def needs_input(self):
+        """bool: True if more compressed input is needed to produce output."""
+        return self._lzma_decompressor.needs_input
+
+    def Decompress(self, compressed_data, max_length=None):
         """Decompresses the compressed data.
 
         Args:
           compressed_data (bytes): compressed data.
+          max_length (Optional[int]): maximum number of uncompressed bytes to
+              return, where None or 0 represents unlimited.
 
         Returns:
-          tuple(bytes, bytes): uncompressed data and remaining compressed data.
+          tuple[bytes, bytes]: uncompressed data and remaining compressed data.
 
         Raises:
-          BackEndError: if the XZ compressed stream cannot be decompressed.
+          BackEndError: if the XZ or LZMA compressed stream cannot be
+              decompressed.
         """
         try:
-            if hasattr(lzma, "LZMA_VERSION"):
-                # Note that we cannot use max_length=0 here due to different
-                # versions of the lzma code.
+            if max_length is not None and max_length > 0:
                 uncompressed_data = self._lzma_decompressor.decompress(
-                    compressed_data, 0
+                    compressed_data, max_length=max_length
                 )
             else:
                 uncompressed_data = self._lzma_decompressor.decompress(compressed_data)
@@ -47,11 +60,12 @@ class XZDecompressor(decompressor.Decompressor):
                 self._lzma_decompressor, "unused_data", b""
             )
 
-        except (EOFError, OSError, LZMAError) as exception:
+        except (EOFError, OSError, lzma.LZMAError) as exception:
+            compression_method = self.COMPRESSION_METHOD.upper()
             raise errors.BackEndError(
                 (
-                    f"Unable to decompress XZ compressed stream with error: "
-                    f"{exception!s}."
+                    f"Unable to decompress {compression_method:s} compressed stream "
+                    f"with error: {exception!s}."
                 )
             )
 
@@ -63,12 +77,7 @@ class LZMADecompressor(XZDecompressor):
 
     COMPRESSION_METHOD = definitions.COMPRESSION_METHOD_LZMA
 
-    def __init__(self):
-        """Initializes a decompressor."""
-        super().__init__()
-        # Note that lzma.FORMAT_ALONE does not work for every implementation
-        # of lzma.
-        self._lzma_decompressor = lzma.LZMADecompressor(2)
+    _FORMAT = lzma.FORMAT_ALONE
 
 
 manager.CompressionManager.RegisterDecompressors([LZMADecompressor, XZDecompressor])

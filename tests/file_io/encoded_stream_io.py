@@ -6,6 +6,7 @@ import unittest
 
 from dfvfs.file_io import encoded_stream_io
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 
@@ -14,6 +15,8 @@ from tests.file_io import test_lib
 
 class Base16EncodedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a base16 encoded stream file-like object."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -80,6 +83,114 @@ class Base16EncodedStreamTest(test_lib.SyslogTestCase):
         file_object.Open()
 
         self._TestReadFileObject(file_object)
+
+    def testReadWithSmallBuffer(self):
+        """Test reading across many encoded data buffer boundaries."""
+        file_object = encoded_stream_io.EncodedStream(
+            self._resolver_context, self._encoded_stream_path_spec
+        )
+        # Note that setattr is used since the attribute is a class constant.
+        setattr(file_object, "_ENCODED_DATA_BUFFER_SIZE", 16)
+        file_object.Open()
+
+        expected_data = file_object.read()
+        self.assertEqual(len(expected_data), file_object.get_size())
+
+        file_object.seek(0, os.SEEK_SET)
+        data_parts = []
+        data = file_object.read(100)
+        while data:
+            data_parts.append(data)
+            data = file_object.read(100)
+
+        self.assertEqual(b"".join(data_parts), expected_data)
+
+        file_object.seek(7, os.SEEK_SET)
+        self.assertEqual(file_object.read(700), expected_data[7:707])
+
+        # Read straddling a buffer boundary with size <= decoded buffer size.
+        file_object.seek(5, os.SEEK_SET)
+        self.assertEqual(file_object.read(6), expected_data[5:11])
+
+        file_object.seek(0, os.SEEK_SET)
+        self.assertEqual(file_object.read(0), b"")
+
+    def testSetDecodedStreamSizeAndErrors(self):
+        """Tests SetDecodedStreamSize and error handling."""
+        # Missing parent path spec.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCODED_STREAM,
+            encoding_method=definitions.ENCODING_METHOD_BASE16,
+            parent=self._encoded_stream_path_spec.parent,
+        )
+        test_path_spec.parent = None
+        test_file = encoded_stream_io.EncodedStream(
+            self._resolver_context, test_path_spec
+        )
+        with self.assertRaises(errors.PathSpecError):
+            test_file.Open()
+
+        # Missing encoding_method attribute.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCODED_STREAM,
+            encoding_method=definitions.ENCODING_METHOD_BASE16,
+            parent=self._encoded_stream_path_spec.parent,
+        )
+        test_path_spec.encoding_method = None
+        test_file = encoded_stream_io.EncodedStream(
+            self._resolver_context, test_path_spec
+        )
+        with self.assertRaises(errors.PathSpecError):
+            test_file.Open()
+
+        # Unknown encoding_method raises PathSpecError on Open().
+        unknown_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCODED_STREAM,
+            encoding_method="unknown_encoding",
+            parent=self._encoded_stream_path_spec.parent,
+        )
+        with self.assertRaises(errors.PathSpecError):
+            encoded_stream_io.EncodedStream(
+                self._resolver_context, unknown_path_spec
+            ).Open()
+
+        file_object = encoded_stream_io.EncodedStream(
+            self._resolver_context, self._encoded_stream_path_spec
+        )
+
+        with self.assertRaises(OSError):
+            file_object.read(1)
+        with self.assertRaises(OSError):
+            file_object.seek(0)
+        with self.assertRaises(OSError):
+            file_object.get_offset()
+        with self.assertRaises(OSError):
+            file_object.get_size()
+
+        with self.assertRaises(ValueError):
+            file_object.SetDecodedStreamSize(-1)
+
+        file_object.SetDecodedStreamSize(1247)
+        file_object.Open()
+        try:
+            with self.assertRaises(OSError):
+                file_object.SetDecodedStreamSize(100)
+
+            file_object.seek(177, os.SEEK_CUR)
+            self.assertEqual(file_object.read(5), b"53:01")
+
+            file_object._current_offset = -1
+            with self.assertRaises(OSError):
+                file_object.read(1)
+            with self.assertRaises(OSError):
+                file_object.seek(0)
+            file_object._current_offset = 0
+
+            file_object._stream_size = -1
+            with self.assertRaises(OSError):
+                file_object.read(1)
+        finally:
+            file_object.close()
 
 
 class Base32EncodedStreamTest(test_lib.SyslogTestCase):

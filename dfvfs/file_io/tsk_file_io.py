@@ -4,7 +4,6 @@ import os
 
 import pytsk3
 
-from dfvfs.lib import errors
 from dfvfs.file_io import file_io
 from dfvfs.resolver import resolver
 
@@ -85,45 +84,26 @@ class TSKFile(file_io.FileIO):
                 if getattr(pytsk_attribute, "info", None) is None:
                     continue
 
-                attribute_name = getattr(pytsk_attribute.info, "name", None)
-                if attribute_name:
-                    try:
-                        # pytsk3 returns an UTF-8 encoded byte string.
-                        attribute_name = attribute_name.decode("utf8")
-                    except UnicodeError:
-                        raise errors.BackEndError(
-                            "pytsk3 returned a non UTF-8 formatted name."
+                attribute_type = getattr(pytsk_attribute.info, "type", None)
+                if (
+                    attribute_type == pytsk3.TSK_FS_ATTR_TYPE_HFS_RSRC
+                    and data_stream_name == "rsrc"
+                ):
+                    tsk_attribute = pytsk_attribute
+                    break
+
+                if attribute_type == pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA:
+                    attribute_name = getattr(pytsk_attribute.info, "name", None)
+                    if attribute_name:
+                        # pytsk3 returns an UTF-8 encoded byte string; match
+                        # TSKDataStream backslash escapes for malformed bytes.
+                        attribute_name = attribute_name.decode(
+                            "utf8", errors="backslashreplace"
                         )
 
-                attribute_type = getattr(pytsk_attribute.info, "type", None)
-                if attribute_type == pytsk3.TSK_FS_ATTR_TYPE_HFS_DATA and (
-                    not data_stream_name and not attribute_name
-                ):
-                    tsk_attribute = pytsk_attribute
-                    break
-
-                if attribute_type == pytsk3.TSK_FS_ATTR_TYPE_HFS_RSRC and (
-                    data_stream_name == "rsrc"
-                ):
-                    tsk_attribute = pytsk_attribute
-                    break
-
-                if attribute_type == pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA and (
-                    (not data_stream_name and not attribute_name)
-                    or (data_stream_name == attribute_name)
-                ):
-                    tsk_attribute = pytsk_attribute
-                    break
-
-                # The data stream is returned as a name-less attribute of type
-                # pytsk3.TSK_FS_ATTR_TYPE_DEFAULT.
-                if (
-                    attribute_type == pytsk3.TSK_FS_ATTR_TYPE_DEFAULT
-                    and not data_stream_name
-                    and not attribute_name
-                ):
-                    tsk_attribute = pytsk_attribute
-                    break
+                    if data_stream_name == attribute_name:
+                        tsk_attribute = pytsk_attribute
+                        break
 
             if tsk_attribute is None:
                 raise OSError(f"Unable to open data stream: {data_stream_name:s}.")
@@ -172,7 +152,10 @@ class TSKFile(file_io.FileIO):
         if self._current_offset >= self._size:
             return b""
 
-        if size is None or self._current_offset + size > self._size:
+        if size == 0:
+            return b""
+
+        if size is None or size < 0 or self._current_offset + size > self._size:
             size = self._size - self._current_offset
 
         if self._tsk_attribute:

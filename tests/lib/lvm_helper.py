@@ -4,8 +4,8 @@
 import unittest
 
 from dfvfs.lib import lvm_helper
-from dfvfs.path import lvm_path_spec
 from dfvfs.path import fake_path_spec
+from dfvfs.path import lvm_path_spec
 
 from tests import test_lib as shared_test_lib
 

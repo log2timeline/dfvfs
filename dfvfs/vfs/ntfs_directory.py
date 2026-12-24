@@ -29,13 +29,23 @@ class NTFSDirectory(directory.Directory):
         Yields:
           NTFSPathSpec: NTFS path specification.
         """
+        for path_spec, _ in self.GetEntriesWithFileEntries():
+            yield path_spec
+
+    def GetEntriesWithFileEntries(self):
+        """Retrieves directory entries paired with their native file entries.
+
+        Yields:
+          tuple[NTFSPathSpec, pyfsntfs.file_entry]: path specification and
+              native NTFS file entry.
+        """
         location = getattr(self.path_spec, "location", None)
 
         for fsntfs_sub_file_entry in self._fsntfs_file_entry.sub_file_entries:
             directory_entry = fsntfs_sub_file_entry.name
 
-            # Ignore references to self or parent.
-            if directory_entry in (".", ".."):
+            # Ignore missing names and references to self or parent.
+            if not directory_entry or directory_entry in (".", ".."):
                 continue
 
             file_reference = fsntfs_sub_file_entry.file_reference
@@ -43,16 +53,19 @@ class NTFSDirectory(directory.Directory):
                 file_reference & self._FILE_REFERENCE_MFT_ENTRY_BITMASK
             )
 
-            if not location or location == self._file_system.PATH_SEPARATOR:
+            if location is None:
+                directory_entry = None
+            elif location == self._file_system.PATH_SEPARATOR:
                 directory_entry = self._file_system.JoinPath([directory_entry])
             else:
                 directory_entry = self._file_system.JoinPath(
                     [location, directory_entry]
                 )
 
-            yield ntfs_path_spec.NTFSPathSpec(
+            path_spec = ntfs_path_spec.NTFSPathSpec(
                 location=directory_entry,
                 mft_attribute=fsntfs_sub_file_entry.name_attribute_index,
                 mft_entry=directory_entry_mft_entry,
                 parent=self.path_spec.parent,
             )
+            yield path_spec, fsntfs_sub_file_entry

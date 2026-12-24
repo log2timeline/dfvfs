@@ -77,6 +77,8 @@ class APFSContainerFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding volume index but
         # should have a location.
         if volume_index is None:
+            if getattr(path_spec, "volume_index", None) is not None:
+                return False
             location = getattr(path_spec, "location", None)
             return location is not None and location == self.LOCATION_ROOT
 
@@ -100,7 +102,11 @@ class APFSContainerFileSystem(file_system.FileSystem):
           pyfsapfs.volume: an APFS volume or None if not available.
         """
         volume_index = self.GetVolumeIndexByPathSpec(path_spec)
-        if volume_index is None:
+        if (
+            volume_index is None
+            or volume_index < 0
+            or volume_index >= self._fsapfs_container.number_of_volumes
+        ):
             return None
 
         return self._fsapfs_container.get_volume(volume_index)
@@ -119,6 +125,8 @@ class APFSContainerFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding volume index but
         # should have a location.
         if volume_index is None:
+            if getattr(path_spec, "volume_index", None) is not None:
+                return None
             location = getattr(path_spec, "location", None)
             if location is None or location != self.LOCATION_ROOT:
                 return None
@@ -156,6 +164,13 @@ class APFSContainerFileSystem(file_system.FileSystem):
         """
         volume_index = getattr(path_spec, "volume_index", None)
         if volume_index is not None:
+            if (
+                isinstance(volume_index, bool)
+                or not isinstance(volume_index, int)
+                or volume_index < 0
+                or volume_index > 99
+            ):
+                return None
             return volume_index
 
         location = getattr(path_spec, "location", None)
@@ -171,10 +186,9 @@ class APFSContainerFileSystem(file_system.FileSystem):
                     break
 
         else:
-            try:
-                volume_index = int(location[5:], 10) - 1
-            except (TypeError, ValueError):
-                pass
+            suffix = location[5:]
+            if suffix.isascii() and suffix.isdigit():
+                volume_index = int(suffix, 10) - 1
 
         if volume_index is None or volume_index < 0 or volume_index > 99:
             volume_index = None

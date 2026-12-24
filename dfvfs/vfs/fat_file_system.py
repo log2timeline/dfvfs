@@ -64,7 +64,8 @@ class FATFileSystem(file_system.FileSystem):
 
         self._file_object = file_object
         self._fsfat_volume = fsfat_volume
-        self._root_directory_identifier = fsfat_root_directory.identifier
+        if fsfat_root_directory is not None:
+            self._root_directory_identifier = fsfat_root_directory.identifier
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.
@@ -96,55 +97,6 @@ class FATFileSystem(file_system.FileSystem):
             raise errors.BackEndError(exception)
 
         return fsfat_file_entry is not None
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          FATFileEntry: file entry or None if not available.
-
-        Raises:
-          BackEndError: if the file entry cannot be opened.
-        """
-        # Opening a file by identifier is faster than opening a file by location,
-        # but does not preserve the VFAT long file name.
-        fsfat_file_entry = None
-        location = getattr(path_spec, "location", None)
-        identifier = getattr(path_spec, "identifier", None)
-
-        if (
-            location == self.LOCATION_ROOT
-            or identifier == self._root_directory_identifier
-        ):
-            fsfat_file_entry = self._fsfat_volume.get_root_directory()
-            return fat_file_entry.FATFileEntry(
-                self._resolver_context,
-                self,
-                path_spec,
-                fsfat_file_entry=fsfat_file_entry,
-                is_root=True,
-            )
-
-        try:
-            if location is not None:
-                fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
-            elif identifier is not None:
-                fsfat_file_entry = self._fsfat_volume.get_file_entry_by_identifier(
-                    identifier
-                )
-
-        except OSError as exception:
-            raise errors.BackEndError(exception)
-
-        if fsfat_file_entry is None:
-            return None
-
-        return fat_file_entry.FATFileEntry(
-            self._resolver_context, self, path_spec, fsfat_file_entry=fsfat_file_entry
-        )
 
     def GetFATFileEntryByPathSpec(self, path_spec):
         """Retrieves the FAT file entry for a path specification.
@@ -184,6 +136,66 @@ class FATFileSystem(file_system.FileSystem):
           pyfsfat.volume: a FAT volume.
         """
         return self._fsfat_volume
+
+    def GetFileEntryByPathSpec(self, path_spec):
+        """Retrieves a file entry for a path specification.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          FATFileEntry: file entry or None if not available.
+
+        Raises:
+          BackEndError: if the file entry cannot be opened.
+        """
+        # Opening a file by identifier is faster than opening a file by location,
+        # but does not preserve the VFAT long file name.
+        fsfat_file_entry = None
+        location = getattr(path_spec, "location", None)
+        identifier = getattr(path_spec, "identifier", None)
+
+        if location is not None:
+            is_root = location == self.LOCATION_ROOT
+        else:
+            is_root = (
+                identifier is not None and identifier == self._root_directory_identifier
+            )
+
+        if is_root:
+            try:
+                fsfat_file_entry = self._fsfat_volume.get_root_directory()
+            except OSError as exception:
+                raise errors.BackEndError(exception)
+
+            if fsfat_file_entry is None:
+                return None
+
+            return fat_file_entry.FATFileEntry(
+                self._resolver_context,
+                self,
+                path_spec,
+                fsfat_file_entry=fsfat_file_entry,
+                is_root=True,
+            )
+
+        try:
+            if location is not None:
+                fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
+            elif identifier is not None:
+                fsfat_file_entry = self._fsfat_volume.get_file_entry_by_identifier(
+                    identifier
+                )
+
+        except OSError as exception:
+            raise errors.BackEndError(exception)
+
+        if fsfat_file_entry is None:
+            return None
+
+        return fat_file_entry.FATFileEntry(
+            self._resolver_context, self, path_spec, fsfat_file_entry=fsfat_file_entry
+        )
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

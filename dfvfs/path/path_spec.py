@@ -1,6 +1,10 @@
 """The Virtual File System (VFS) path specification interface."""
 
+import threading
+
 from dfvfs.lib import definitions
+
+_COMPARABLE_LOCAL = threading.local()
 
 
 class PathSpec:
@@ -38,11 +42,14 @@ class PathSpec:
 
     def __eq__(self, other):
         """Determines if the path specification is equal to the other."""
-        return isinstance(other, PathSpec) and self.comparable == other.comparable
+        return (
+            isinstance(other, PathSpec)
+            and self.GetComparableTuple() == other.GetComparableTuple()
+        )
 
     def __hash__(self):
         """Returns the hash of a path specification."""
-        return hash(self.comparable)
+        return hash(self.GetComparableTuple())
 
     def _GetComparable(self, sub_comparable_string=""):
         """Retrieves the comparable representation.
@@ -57,7 +64,8 @@ class PathSpec:
         """
         string_parts = []
 
-        string_parts.append(getattr(self.parent, "comparable", ""))
+        if not getattr(_COMPARABLE_LOCAL, "skip_parent", False):
+            string_parts.append(getattr(self.parent, "comparable", ""))
         string_parts.append(f"type: {self.type_indicator:s}")
 
         if sub_comparable_string:
@@ -65,6 +73,45 @@ class PathSpec:
         string_parts.append("\n")
 
         return "".join(string_parts)
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, object]: type indicator and key for this path specification
+              level without its parent chain.
+        """
+        previous = getattr(_COMPARABLE_LOCAL, "skip_parent", False)
+        _COMPARABLE_LOCAL.skip_parent = True
+        try:
+            own_comparable = self.comparable
+        finally:
+            _COMPARABLE_LOCAL.skip_parent = previous
+
+        return (self.type_indicator, own_comparable)
+
+    def GetComparableTuple(self):
+        """Retrieves a structured, collision-resistant key for the path spec.
+
+        Unlike the flat comparable string, this tuple separates each parent
+        level and type indicator so embedded newlines in a location cannot
+        collide with a nested path specification.
+
+        Returns:
+          tuple: nested tuple representing this path specification.
+        """
+        chain = []
+        current = self
+        while current is not None:
+            chain.append(current)
+            current = current.parent
+
+        result = None
+        for node in reversed(chain):
+            type_indicator, own_key = node.GetOwnComparableKey()
+            result = (result, type_indicator, own_key)
+
+        return result
 
     @property
     def comparable(self):
@@ -137,3 +184,29 @@ class PathSpec:
           bool: True if the path specification is the root of a volume system.
         """
         return self.IsVolumeSystem() and getattr(self, "location", None) == "/"
+
+
+class ParentOnlyPathSpec(PathSpec):
+    """Base class for path specifications that only require a parent."""
+
+    def __init__(self, parent=None, **kwargs):
+        """Initializes a path specification.
+
+        Args:
+          parent (Optional[PathSpec]): parent path specification.
+
+        Raises:
+          ValueError: when parent is not set.
+        """
+        if not parent:
+            raise ValueError("Missing parent value.")
+
+        super().__init__(parent=parent, **kwargs)
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, None]: type indicator and None.
+        """
+        return (self.type_indicator, None)

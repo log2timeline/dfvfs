@@ -61,6 +61,48 @@ class CPIOBinaryFileTest(test_lib.SyslogTestCase):
 
         self._TestReadFileObject(file_object)
 
+    def testClosedAndMissingEntryErrors(self):
+        """Tests CPIOFile error handling and closed-state operations."""
+        closed_file = cpio_file_io.CPIOFile(
+            self._resolver_context, self._cpio_path_spec
+        )
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CPIO,
+            location="/missing",
+            parent=self._cpio_path_spec.parent,
+        )
+        with self.assertRaises(OSError):
+            cpio_file_io.CPIOFile(self._resolver_context, missing_path_spec).Open()
+
+        # Opening a non-regular entry (root directory) raises OSError.
+        root_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CPIO,
+            location="/",
+            parent=self._cpio_path_spec.parent,
+        )
+        with self.assertRaises(OSError):
+            cpio_file_io.CPIOFile(self._resolver_context, root_path_spec).Open()
+
+        # Default read() and read(-1) return all remaining bytes.
+        file_object = cpio_file_io.CPIOFile(
+            self._resolver_context, self._cpio_path_spec
+        )
+        file_object.Open()
+        data_all = file_object.read()
+        self.assertEqual(len(data_all), 1247)
+        file_object.seek(10)
+        self.assertEqual(file_object.read(0), b"")
+        self.assertEqual(file_object.read(-1), data_all[10:])
+
 
 class CPIOPortableASCIIFileTest(test_lib.SyslogTestCase):
     """The unit test for a CPIO extracted file-like object."""

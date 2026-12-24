@@ -14,19 +14,23 @@ class MountPathSpec(path_spec.PathSpec):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_MOUNT
 
-    def __init__(self, identifier=None, **kwargs):
+    def __init__(self, identifier=None, parent=None, **kwargs):
         """Initializes a path specification.
 
         Note that the mount path specification cannot have a parent.
 
         Args:
           identifier (Optional[str]): identifier of the mount point.
+          parent (Optional[PathSpec]): parent path specification.
 
         Raises:
-          ValueError: when identifier is not set.
+          ValueError: when identifier is not set or parent is set.
         """
         if not identifier:
             raise ValueError("Missing identifier value.")
+
+        if parent:
+            raise ValueError("Parent value set.")
 
         super().__init__(parent=None, **kwargs)
         self.identifier = identifier
