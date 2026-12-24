@@ -290,6 +290,24 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
                     )
                 )
                 self.assertEqual(win_parent_entry._GetLink(), safe_dir)
+                self.assertEqual(
+                    resolver.Resolver._StripWindowsExtendedPrefix(
+                        "\\\\?\\C:\\Users\\test\\file.txt"
+                    ),
+                    "C:\\Users\\test\\file.txt",
+                )
+                self.assertEqual(
+                    resolver.Resolver._StripWindowsExtendedPrefix(
+                        "\\\\?\\UNC\\server\\share\\file.txt"
+                    ),
+                    "\\\\server\\share\\file.txt",
+                )
+                self.assertEqual(
+                    resolver.Resolver._StripWindowsExtendedPrefix(
+                        "\\\\?\\Volume{1234}\\file.txt"
+                    ),
+                    "\\\\?\\Volume{1234}\\file.txt",
+                )
             finally:
                 resolver.Resolver._OS_IS_WINDOWS = original_os_is_windows
                 os.path.realpath = original_realpath
