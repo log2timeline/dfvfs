@@ -1,6 +1,7 @@
 """The SleuthKit (TSK) volume system."""
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.lib import tsk_partition
 from dfvfs.volume import factory
 from dfvfs.volume import volume_system
@@ -17,8 +18,8 @@ class TSKVolume(volume_system.Volume):
           bytes_per_sector (int): number of bytes per sector.
         """
         super().__init__(file_entry.name)
-        self._file_entry = file_entry
         self._bytes_per_sector = bytes_per_sector
+        self._file_entry = file_entry
 
     def _Parse(self):
         """Extracts attributes and extents from the volume."""
@@ -43,11 +44,12 @@ class TSKVolume(volume_system.Volume):
 
         start_sector = tsk_partition.TSKVsPartGetStartSector(tsk_vs_part)
         number_of_sectors = tsk_partition.TSKVsPartGetNumberOfSectors(tsk_vs_part)
-        volume_extent = volume_system.VolumeExtent(
-            start_sector * self._bytes_per_sector,
-            number_of_sectors * self._bytes_per_sector,
-        )
-        self._extents.append(volume_extent)
+        if start_sector is not None and number_of_sectors is not None:
+            volume_extent = volume_system.VolumeExtent(
+                start_sector * self._bytes_per_sector,
+                number_of_sectors * self._bytes_per_sector,
+            )
+            self._extents.append(volume_extent)
 
 
 class TSKVolumeSystem(volume_system.VolumeSystem):
@@ -67,7 +69,14 @@ class TSKVolumeSystem(volume_system.VolumeSystem):
         self.bytes_per_sector = 512
 
     def _Parse(self):
-        """Extracts sections and volumes from the volume system."""
+        """Extracts sections and volumes from the volume system.
+
+        Raises:
+          VolumeSystemError: if the volume system has not been opened.
+        """
+        if self._file_system is None:
+            raise errors.VolumeSystemError("Volume system not opened.")
+
         root_file_entry = self._file_system.GetRootFileEntry()
         tsk_volume = self._file_system.GetTSKVolume()
         self.bytes_per_sector = tsk_partition.TSKVolumeGetBytesPerSector(tsk_volume)
