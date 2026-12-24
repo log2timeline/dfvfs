@@ -1,6 +1,6 @@
 ## Supported Formats
 
-The information below is based of version 20261029
+The information below is based of version 20261221
 
 ### Storage media types
 
@@ -11,12 +11,10 @@ The information below is based of version 20261029
   * Universal Disk Image Format (UDIF) image
 * Parallels Hard Disk image format version 2 (Requires: [libphdi/pyphdi](https://github.com/libyal/libphdi))
 * QCOW version 1, 2, 3 (Requires: [libqcow/pyqcow](https://github.com/libyal/libqcow))
-  * currently no differential image support
 * Storage Media device (Requires: [libsmdev/pysmdev](https://github.com/libyal/libsmdev))
 * (split) Storage Media RAW (Requires: [libsmraw/pysmraw](https://github.com/libyal/libsmraw))
 * VHD and VHDX (Requires: [libvhdi/pyvhdi](https://github.com/libyal/libvhdi))
 * VMDK (Requires: [libvmdk/pyvmdk](https://github.com/libyal/libvmdk))
-  * currently no differential image support
 
 ### Volume systems
 

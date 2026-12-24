@@ -105,6 +105,8 @@ application that uses the volume scanner can subclass the mediator to prompt
 the user, by implementing:
 
 * `GetAPFSVolumeIdentifiers`, to select APFS volumes;
+* `GetCSVolumeIdentifiers`, to select Core Storage (CS) volumes, where the
+  default is all volumes;
 * `GetLVMVolumeIdentifiers`, to select LVM volumes;
 * `GetPartitionIdentifiers`, to select partitions;
 * `GetVSSStoreIdentifiers`, to select Volume Shadow Snapshots (VSS);

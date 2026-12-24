@@ -145,7 +145,6 @@ class SupportedFormatsGenerator:
                 ),
                 DataFormatDescriptor(
                     "QCOW version 1, 2, 3",
-                    notes=["currently no differential image support"],
                     requirements=["pyqcow"],
                     type_indicators=[definitions.TYPE_INDICATOR_QCOW],
                 ),
@@ -162,7 +161,6 @@ class SupportedFormatsGenerator:
                 ),
                 DataFormatDescriptor(
                     "VMDK",
-                    notes=["currently no differential image support"],
                     requirements=["pyvmdk"],
                     type_indicators=[definitions.TYPE_INDICATOR_VMDK],
                 ),
