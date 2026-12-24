@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the VFS data stream interface."""
 
+import types
 import unittest
 
 from dfvfs.vfs import data_stream
@@ -15,6 +16,15 @@ class DataStreamTest(shared_test_lib.BaseTestCase):
         """Test the name property."""
         test_data_stream = data_stream.DataStream(None)
         self.assertEqual(test_data_stream.name, "")
+
+    def testSize(self):
+        """Test the size property."""
+        test_data_stream = data_stream.DataStream(None)
+        self.assertEqual(test_data_stream.size, 0)
+
+        fake_file_entry = types.SimpleNamespace(size=4096)
+        default_data_stream = data_stream.DataStream(fake_file_entry)
+        self.assertEqual(default_data_stream.size, 4096)
 
     def testGetExtents(self):
         """Test the GetExtents function."""

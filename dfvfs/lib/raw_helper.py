@@ -1,7 +1,7 @@
 """Helper functions for RAW storage media image support."""
 
 from dfvfs.lib import errors
-from dfvfs.path import factory as path_spec_factory
+from dfvfs.lib import image_helper
 
 
 def _RawGlobPathSpecWithAlphabeticalSchema(
@@ -39,21 +39,14 @@ def _RawGlobPathSpecWithAlphabeticalSchema(
             else:
                 segment_letters.append(chr(ord("a") + remainder))
 
+        if segment_index > 0:
+            raise RuntimeError("Unsupported number of segment files.")
+
         # Reverse the segment letters list to form the extension.
         segment_letters = "".join(segment_letters[::-1])
         segment_location = segment_format.format(location, segment_letters)
-
-        # Note that we don't want to set the keyword arguments when not used
-        # because the path specification base class will check for unused
-        # keyword arguments and raise.
-        kwargs = path_spec_factory.Factory.GetProperties(parent_path_spec)
-
-        kwargs["location"] = segment_location
-        if parent_path_spec.parent is not None:
-            kwargs["parent"] = parent_path_spec.parent
-
-        segment_path_spec = path_spec_factory.Factory.NewPathSpec(
-            parent_path_spec.type_indicator, **kwargs
+        segment_path_spec = image_helper.NewSiblingPathSpec(
+            file_system, parent_path_spec, sibling_location=segment_location
         )
         if not file_system.FileEntryExistsByPathSpec(segment_path_spec):
             break
@@ -84,18 +77,8 @@ def _RawGlobPathSpecWithNumericSchema(
 
     while True:
         segment_location = segment_format.format(location, segment_number)
-
-        # Note that we don't want to set the keyword arguments when not used
-        # because the path specification base class will check for unused
-        # keyword arguments and raise.
-        kwargs = path_spec_factory.Factory.GetProperties(parent_path_spec)
-
-        kwargs["location"] = segment_location
-        if parent_path_spec.parent is not None:
-            kwargs["parent"] = parent_path_spec.parent
-
-        segment_path_spec = path_spec_factory.Factory.NewPathSpec(
-            parent_path_spec.type_indicator, **kwargs
+        segment_path_spec = image_helper.NewSiblingPathSpec(
+            file_system, parent_path_spec, sibling_location=segment_location
         )
         if not file_system.FileEntryExistsByPathSpec(segment_path_spec):
             break
@@ -133,8 +116,14 @@ def RawGlobPathSpec(file_system, path_spec):
             "Unsupported parent path specification without location."
         )
 
-    path_segments = file_system.SplitPath(parent_location)
-    last_path_segment = path_segments.pop()
+    separator = file_system.PATH_SEPARATOR
+    stripped_location = parent_location.rstrip(separator)
+    if not stripped_location:
+        raise errors.PathSpecError(
+            "Unsupported parent path specification without filename."
+        )
+
+    prefix, found_separator, last_path_segment = stripped_location.rpartition(separator)
     filename_prefix, dot, segment_extension = last_path_segment.rpartition(".")
 
     if not dot:
@@ -143,22 +132,26 @@ def RawGlobPathSpec(file_system, path_spec):
 
     segment_extension_length = len(segment_extension)
 
-    path_segments.append(filename_prefix)
-    location = file_system.JoinPath(path_segments)
+    if found_separator:
+        location = f"{prefix:s}{separator:s}{filename_prefix:s}"
+    else:
+        location = filename_prefix
 
     if not segment_extension:
         filename_prefix_length = len(filename_prefix)
 
         # Check if there are multiple segment files in the form: PREFIX[a-z]+
         # where [a-z]+ starts with a and consist of multiple letters,
-        # e.g. PREFIXaa or PREFIXzz.
+        # for example PREFIXaa or PREFIXzz.
         if filename_prefix[-2:] == "aa":
-            suffix_index = filename_prefix_length - 4
+            suffix_index = filename_prefix_length - 3
             while suffix_index >= 0:
                 if filename_prefix[suffix_index] != "a":
                     suffix_index += 1
                     break
                 suffix_index -= 1
+
+            suffix_index = max(suffix_index, 0)
 
             suffix_length = filename_prefix_length - suffix_index
             segment_files = _RawGlobPathSpecWithAlphabeticalSchema(
@@ -172,14 +165,16 @@ def RawGlobPathSpec(file_system, path_spec):
 
         # Check if there are multiple segment files in the form: PREFIX[A-Z]+
         # where [A-Z]+ starts with A and consist of multiple letters,
-        # e.g. PREFIXAA or PREFIXZZ.
+        # for example PREFIXAA or PREFIXZZ.
         elif filename_prefix[-2:] == "AA":
-            suffix_index = filename_prefix_length - 4
+            suffix_index = filename_prefix_length - 3
             while suffix_index >= 0:
                 if filename_prefix[suffix_index] != "A":
                     suffix_index += 1
                     break
                 suffix_index -= 1
+
+            suffix_index = max(suffix_index, 0)
 
             suffix_length = filename_prefix_length - suffix_index
             segment_files = _RawGlobPathSpecWithAlphabeticalSchema(
@@ -193,14 +188,16 @@ def RawGlobPathSpec(file_system, path_spec):
 
         # Check if there are multiple segment files in the form: PREFIX#
         # where # starts with either 0 or 1 and consist of multiple digits,
-        # e.g. PREFIX1 or PREFIX000.
-        elif filename_prefix[-1].isdigit():
+        # for example PREFIX1 or PREFIX000.
+        elif filename_prefix and filename_prefix[-1].isdigit():
             suffix_index = filename_prefix_length - 2
             while suffix_index >= 0:
                 if not filename_prefix[suffix_index].isdigit():
                     suffix_index += 1
                     break
                 suffix_index -= 1
+
+            suffix_index = max(suffix_index, 0)
 
             try:
                 segment_number = int(filename_prefix[suffix_index:], 10)
@@ -238,8 +235,8 @@ def RawGlobPathSpec(file_system, path_spec):
         else:
             segment_files = []
 
-    # Check if there is single segment file e.g. PREFIX.dd, PREFIX.dmg,
-    # PREFIX.img, PREFIX.raw.
+    # Check if there is a single segment file, for example PREFIX.dd,
+    # PREFIX.dmg, PREFIX.img, PREFIX.raw.
     elif segment_extension.lower() in ["dd", "dmg", "img", "raw"]:
         if file_system.FileEntryExistsByPathSpec(parent_path_spec):
             segment_files = [parent_path_spec]
@@ -248,7 +245,7 @@ def RawGlobPathSpec(file_system, path_spec):
 
     # Check if there are multiple segment files in the form: PREFIX.[a-z]+
     # where [a-z]+ starts with a and consist of multiple letters,
-    # e.g. PREFIX.aa or PREFIX.aaa.
+    # for example PREFIX.aa or PREFIX.aaa.
     elif segment_extension == "a" * segment_extension_length:
         segment_files = _RawGlobPathSpecWithAlphabeticalSchema(
             file_system,
@@ -261,7 +258,7 @@ def RawGlobPathSpec(file_system, path_spec):
 
     # Check if there are multiple segment files in the form: PREFIX.[A-Z]+
     # where [A-Z]+ starts with A and consist of multiple letters,
-    # e.g. PREFIX.AA or PREFIX.AAA.
+    # for example PREFIX.AA or PREFIX.AAA.
     elif segment_extension == "A" * segment_extension_length:
         segment_files = _RawGlobPathSpecWithAlphabeticalSchema(
             file_system,
@@ -273,7 +270,8 @@ def RawGlobPathSpec(file_system, path_spec):
         )
 
     # Check if there are multiple segment files in the form: PREFIX###.asb
-    # where # starts with 1 and consist of multiple digits e.g. PREFIX001.asb.
+    # where # starts with 1 and consists of multiple digits, for example
+    # PREFIX001.asb.
     elif segment_extension == "asb":
         if location[-3:] == "001":
             segment_files = _RawGlobPathSpecWithNumericSchema(
@@ -284,10 +282,10 @@ def RawGlobPathSpec(file_system, path_spec):
 
     # Check if there are multiple segment files in the form: PREFIX-f###.vmdk
     # where # starts with 1 and consist of multiple digits,
-    # e.g. PREFIX-f001.vmdk.
+    # for example PREFIX-f001.vmdk.
     elif segment_extension == "vmdk":
-        location, _, segment_number = location.partition("-f")
-        if segment_number == "001":
+        location, separator, segment_number = location.rpartition("-f")
+        if separator and segment_number == "001":
             segment_files = _RawGlobPathSpecWithNumericSchema(
                 file_system, parent_path_spec, "{0:s}-f{1:03d}.vmdk", location, 1
             )
@@ -296,7 +294,7 @@ def RawGlobPathSpec(file_system, path_spec):
 
     # Check if there are multiple segment files in the form: PREFIX.#
     # where # starts with either 0 or 1 and consist of multiple digits,
-    # e.g. PREFIX.1 or PREFIX.000.
+    # for example PREFIX.1 or PREFIX.000.
     elif segment_extension.isdigit():
         try:
             segment_number = int(segment_extension, 10)
@@ -334,13 +332,15 @@ def RawGlobPathSpec(file_system, path_spec):
         segment_files = []
 
         # Check if there are multiple segment files in the form: PREFIX.#of#
-        # e.g. PREFIX.1of5 - PREFIX.5of5.
-        segment_number, _, number_of_segments = segment_extension.partition("of")
+        # for example PREFIX.1of5 - PREFIX.5of5 or PREFIX.01of10 - PREFIX.10of10.
+        segment_number_string, _, number_of_segments_string = (
+            segment_extension.partition("of")
+        )
 
-        if segment_number.isdigit() and number_of_segments.isdigit():
+        if segment_number_string.isdigit() and number_of_segments_string.isdigit():
             try:
-                segment_number = int(segment_number, 10)
-                number_of_segments = int(number_of_segments, 10)
+                segment_number = int(segment_number_string, 10)
+                number_of_segments = int(number_of_segments_string, 10)
             except ValueError:
                 raise errors.PathSpecError(
                     f"Unsupported path specification invalid segment file "
@@ -353,29 +353,25 @@ def RawGlobPathSpec(file_system, path_spec):
                     f"extension: {segment_extension:s}"
                 )
 
+            segment_number_width = len(segment_number_string)
             for segment_number in range(1, number_of_segments + 1):
-                segment_location = (
-                    f"{location:s}.{segment_number:d}of{number_of_segments:d}"
+                formatted_segment_number = (
+                    f"{segment_number:0{segment_number_width:d}d}"
                 )
-                # Note that we don't want to set the keyword arguments when not used
-                # because the path specification base class will check for unused
-                # keyword arguments and raise.
-                kwargs = path_spec_factory.Factory.GetProperties(parent_path_spec)
-
-                kwargs["location"] = segment_location
-                if parent_path_spec.parent is not None:
-                    kwargs["parent"] = parent_path_spec.parent
-
-                segment_path_spec = path_spec_factory.Factory.NewPathSpec(
-                    parent_path_spec.type_indicator, **kwargs
+                segment_location = (
+                    f"{location:s}.{formatted_segment_number:s}of"
+                    f"{number_of_segments_string:s}"
+                )
+                segment_path_spec = image_helper.NewSiblingPathSpec(
+                    file_system, parent_path_spec, sibling_location=segment_location
                 )
                 if not file_system.FileEntryExistsByPathSpec(segment_path_spec):
                     raise errors.PathSpecError(
-                        f"Missing segment file: {segment_number:d}of"
-                        f"{number_of_segments:d} for extension: "
+                        f"Missing segment file: {formatted_segment_number:s}of"
+                        f"{number_of_segments_string:s} for extension: "
                         f"{segment_extension:s}"
                     )
 
-            segment_files.append(segment_path_spec)
+                segment_files.append(segment_path_spec)
 
     return segment_files

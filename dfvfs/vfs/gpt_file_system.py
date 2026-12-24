@@ -76,6 +76,8 @@ class GPTFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding partition entry index but
         # should have a location.
         if entry_index is None:
+            if getattr(path_spec, "entry_index", None) is not None:
+                return False
             location = getattr(path_spec, "location", None)
             return location is not None and location == self.LOCATION_ROOT
 
@@ -92,6 +94,12 @@ class GPTFileSystem(file_system.FileSystem):
         """
         entry_index = getattr(path_spec, "entry_index", None)
         if entry_index is not None:
+            if (
+                isinstance(entry_index, bool)
+                or not isinstance(entry_index, int)
+                or entry_index < 0
+            ):
+                return None
             return entry_index
 
         location = getattr(path_spec, "location", None)
@@ -106,10 +114,9 @@ class GPTFileSystem(file_system.FileSystem):
                     entry_index = vsgpt_partition.entry_index
 
         elif location[:2] == "/p":
-            try:
-                entry_index = int(location[2:], 10) - 1
-            except ValueError:
-                pass
+            suffix = location[2:]
+            if suffix.isascii() and suffix.isdigit():
+                entry_index = int(suffix, 10) - 1
 
         if entry_index is None or entry_index < 0:
             return None
@@ -130,6 +137,8 @@ class GPTFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding partition entry index but
         # should have a location.
         if entry_index is None:
+            if getattr(path_spec, "entry_index", None) is not None:
+                return None
             location = getattr(path_spec, "location", None)
             if location is None or location != self.LOCATION_ROOT:
                 return None

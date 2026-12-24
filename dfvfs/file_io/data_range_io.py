@@ -67,7 +67,8 @@ class DataRange(file_io.FileIO):
         """Sets the data range (offset and size).
 
         The data range is used to map a range of data within one file
-        (e.g. a single partition within a full disk image) as a file-like object.
+        (for example, a single partition within a full disk image) as a
+        file-like object.
 
         Args:
           range_offset (int): start offset of the data range.
@@ -99,8 +100,8 @@ class DataRange(file_io.FileIO):
         all of the remaining data if no size was specified.
 
         Args:
-          size (Optional[int]): number of bytes to read, where None is all
-              remaining data.
+          size (Optional[int]): number of bytes to read, where None or a negative
+              value is all remaining data.
 
         Returns:
           bytes: data read.
@@ -123,7 +124,7 @@ class DataRange(file_io.FileIO):
         if self._current_offset >= self._range_size:
             return b""
 
-        if size is None:
+        if size is None or size < 0:
             size = self._range_size
         if self._current_offset + size > self._range_size:
             size = self._range_size - self._current_offset

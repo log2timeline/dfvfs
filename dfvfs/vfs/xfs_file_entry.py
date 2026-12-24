@@ -154,8 +154,16 @@ class XFSFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
-                yield XFSFileEntry(self._resolver_context, self._file_system, path_spec)
+            for (
+                path_spec,
+                fsxfs_sub_file_entry,
+            ) in self._directory.GetEntriesWithFileEntries():
+                yield XFSFileEntry(
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    fsxfs_file_entry=fsxfs_sub_file_entry,
+                )
 
     @property
     def access_time(self):
@@ -179,15 +187,15 @@ class XFSFileEntry(file_entry.FileEntry):
         return dfdatetime_posix_time.PosixTimeInNanoseconds(timestamp=timestamp)
 
     @property
-    def name(self):
-        """str: name of the file entry, which does not include the full path."""
-        return self._name
-
-    @property
     def modification_time(self):
         """dfdatetime.DateTimeValues: modification time or None if not available."""
         timestamp = self._fsxfs_file_entry.get_modification_time_as_integer()
         return dfdatetime_posix_time.PosixTimeInNanoseconds(timestamp=timestamp)
+
+    @property
+    def name(self):
+        """str: name of the file entry, which does not include the full path."""
+        return self._name
 
     @property
     def size(self):
@@ -203,26 +211,10 @@ class XFSFileEntry(file_entry.FileEntry):
         if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
             return []
 
-        extents = []
-        for extent_index in range(self._fsxfs_file_entry.number_of_extents):
-            extent_offset, extent_size, extent_flags = (
-                self._fsxfs_file_entry.get_extent(extent_index)
-            )
-
-            if extent_flags & 0x1:
-                extent_type = definitions.EXTENT_TYPE_SPARSE
-            else:
-                extent_type = definitions.EXTENT_TYPE_DATA
-
-            data_stream_extent = extent.Extent(
-                extent_type=extent_type, offset=extent_offset, size=extent_size
-            )
-            extents.append(data_stream_extent)
-
-        return extents
+        return extent.GetExtentsFromLibyalObject(self._fsxfs_file_entry)
 
     def GetLinkedFileEntry(self):
-        """Retrieves the linked file entry, e.g. for a symbolic link.
+        """Retrieves the linked file entry, for example for a symbolic link.
 
         Returns:
           XFSFileEntry: linked file entry or None if not available.
@@ -231,14 +223,15 @@ class XFSFileEntry(file_entry.FileEntry):
         if not link:
             return None
 
+        resolved_link = self._ResolveSymbolicLinkTarget(link)
+        if not resolved_link:
+            return None
+
         parent_path_spec = getattr(self.path_spec, "parent", None)
-        path_spec = xfs_path_spec.XFSPathSpec(location=link, parent=parent_path_spec)
-
-        is_root = bool(link == self._file_system.LOCATION_ROOT)
-
-        return XFSFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
+        path_spec = xfs_path_spec.XFSPathSpec(
+            location=resolved_link, parent=parent_path_spec
         )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.
@@ -246,6 +239,9 @@ class XFSFileEntry(file_entry.FileEntry):
         Returns:
           XFSFileEntry: parent file entry or None if not available.
         """
+        if self._is_root:
+            return None
+
         parent_location = None
 
         location = getattr(self.path_spec, "location", None)
@@ -254,16 +250,14 @@ class XFSFileEntry(file_entry.FileEntry):
             if parent_location == "":
                 parent_location = self._file_system.PATH_SEPARATOR
 
+        if parent_location is None:
+            return None
+
         parent_path_spec = getattr(self.path_spec, "parent", None)
         path_spec = xfs_path_spec.XFSPathSpec(
             location=parent_location, parent=parent_path_spec
         )
-
-        is_root = bool(parent_location == self._file_system.LOCATION_ROOT)
-
-        return XFSFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetXFSFileEntry(self):
         """Retrieves the XFS file entry.

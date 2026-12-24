@@ -4,8 +4,14 @@
 import os
 import unittest
 
+from dfvfs.lib import definitions
+from dfvfs.path import cs_path_spec
+from dfvfs.path import encrypted_stream_path_spec
+from dfvfs.path import gpt_path_spec
 from dfvfs.path import os_path_spec
 from dfvfs.path import qcow_path_spec
+from dfvfs.path import sqlite_blob_path_spec
+from dfvfs.path import tsk_partition_path_spec
 from dfvfs.path import tsk_path_spec
 from dfvfs.path import vshadow_path_spec
 from dfvfs.serializer import json_serializer as serializer
@@ -57,6 +63,99 @@ class JsonPathSpecSerializerTest(shared_test_lib.BaseTestCase):
         self.assertEqual(
             sorted(path_spec_dict.items()), sorted(self._tsk_path_spec_dict.items())
         )
+
+        # SQLiteBlobPathSpec with row_condition tuple round-trips via JSON list.
+        blob_path_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
+            column_name="col",
+            row_condition=("id", "==", 1),
+            table_name="tbl",
+            parent=self._os_path_spec,
+        )
+        serialized_blob = serializer.JsonPathSpecSerializer.WriteSerialized(
+            blob_path_spec
+        )
+        deserialized_blob = serializer.JsonPathSpecSerializer.ReadSerialized(
+            serialized_blob
+        )
+        self.assertEqual(deserialized_blob.row_condition, ("id", "==", 1))
+
+        # GPT entry_index, TSK partition sector_size, and CS encrypted_root_plist
+        # survive JSON serialization round-trips.
+        gpt_spec = gpt_path_spec.GPTPathSpec(entry_index=0, parent=self._os_path_spec)
+        round_tripped_gpt = serializer.JsonPathSpecSerializer.ReadSerialized(
+            serializer.JsonPathSpecSerializer.WriteSerialized(gpt_spec)
+        )
+        self.assertEqual(round_tripped_gpt.entry_index, 0)
+
+        tsk_part_spec = tsk_partition_path_spec.TSKPartitionPathSpec(
+            part_index=1, sector_size=4096, parent=self._os_path_spec
+        )
+        round_tripped_tsk_part = serializer.JsonPathSpecSerializer.ReadSerialized(
+            serializer.JsonPathSpecSerializer.WriteSerialized(tsk_part_spec)
+        )
+        self.assertEqual(round_tripped_tsk_part.sector_size, 4096)
+
+        cs_spec = cs_path_spec.CSPathSpec(
+            encrypted_root_plist="/root.plist",
+            volume_index=0,
+            parent=self._os_path_spec,
+        )
+        round_tripped_cs = serializer.JsonPathSpecSerializer.ReadSerialized(
+            serializer.JsonPathSpecSerializer.WriteSerialized(cs_spec)
+        )
+        self.assertEqual(round_tripped_cs.encrypted_root_plist, "/root.plist")
+
+        # EncryptedStreamPathSpec with bytes key and IV round-trips cleanly.
+        encrypted_spec = encrypted_stream_path_spec.EncryptedStreamPathSpec(
+            cipher_mode=definitions.ENCRYPTION_MODE_CBC,
+            encryption_method=definitions.ENCRYPTION_METHOD_AES,
+            initialization_vector=b"\x01\x02\x03\x04\x05\x06\x07\x08" * 2,
+            key=b"\xaa\xbb\xcc\xdd\xee\xff\x00\x11" * 2,
+            parent=self._os_path_spec,
+        )
+        round_tripped_encrypted = serializer.JsonPathSpecSerializer.ReadSerialized(
+            serializer.JsonPathSpecSerializer.WriteSerialized(encrypted_spec)
+        )
+        self.assertEqual(round_tripped_encrypted.key, encrypted_spec.key)
+        self.assertEqual(
+            round_tripped_encrypted.initialization_vector,
+            encrypted_spec.initialization_vector,
+        )
+
+        # Error conditions: missing __type__, non-object JSON, invalid fields,
+        # and non-PathSpec object.
+        for bad_json in (
+            "{}",
+            "null",
+            "123",
+            "[]",
+            '{"__type__": "PathSpec"}',
+            '{"__type__": "PathSpec", "type_indicator": null}',
+            '{"__type__": "PathSpec", "type_indicator": "SQLITE_BLOB", '
+            '"row_condition": null}',
+            '{"__type__": "PathSpec", "type_indicator": "SQLITE_BLOB", '
+            '"table_name": 123, "column_name": "c", "row_index": 0}',
+            '{"__type__": "PathSpec", "type_indicator": "SQLITE_BLOB", '
+            '"table_name": "t", "column_name": "c", '
+            '"row_condition": ["id", "==", [1, 2]]}',
+            '{"__type__": "PathSpec", "type_indicator": "OS", '
+            '"location": {"__type__": "bytes", "stream": "2f746d70"}}',
+            '{"__type__": "PathSpec", "type_indicator": "MOUNT", "identifier": 1}',
+            '{"__type__": "PathSpec", "type_indicator": "APFS", "identifier": true}',
+            '{"__type__": "PathSpec", "type_indicator": "APFS", "identifier": "abc"}',
+            '{"__type__": "PathSpec", "type_indicator": "DATA_RANGE", '
+            '"range_offset": "0", "range_size": 10}',
+            '{"__type__": "PathSpec", "type_indicator": "EXT", "inode": true}',
+            '{"__type__": "PathSpec", "type_indicator": "BDE", "password": 123}',
+            '{"__type__": "PathSpec", "type_indicator": "ENCRYPTED_STREAM", '
+            '"encryption_method": "aes", "key": [1, 2]}',
+            '{"__type__": "PathSpec", "type_indicator": "RAW", "parent": "not_a_spec"}',
+        ):
+            with self.assertRaises(TypeError):
+                serializer.JsonPathSpecSerializer.ReadSerialized(bad_json)
+
+        with self.assertRaises(TypeError):
+            serializer.JsonPathSpecSerializer.WriteSerialized(object())
 
 
 if __name__ == "__main__":

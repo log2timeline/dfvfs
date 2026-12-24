@@ -26,11 +26,17 @@ class CSDirectory(directory.Directory):
             and location == self._file_system.LOCATION_ROOT
         ):
             fvde_volume_group = self._file_system.GetFVDEVolumeGroup()
+            encrypted_root_plist = getattr(self.path_spec, "encrypted_root_plist", None)
+            password = getattr(self.path_spec, "password", None)
+            recovery_password = getattr(self.path_spec, "recovery_password", None)
 
             for volume_index in range(fvde_volume_group.number_of_logical_volumes):
                 fvde_volume_index = volume_index + 1
                 yield cs_path_spec.CSPathSpec(
+                    encrypted_root_plist=encrypted_root_plist,
                     location=f"/cs{fvde_volume_index:d}",
                     parent=self.path_spec.parent,
+                    password=password,
+                    recovery_password=recovery_password,
                     volume_index=volume_index,
                 )

@@ -1,13 +1,14 @@
 """The operating system file-like object implementation."""
 
-import stat
 import os
+import stat
 
 import pysmdev
 
 from dfvfs.file_io import file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
+from dfvfs.resolver import resolver
 
 
 class OSFile(file_io.FileIO):
@@ -22,12 +23,14 @@ class OSFile(file_io.FileIO):
         """
         super().__init__(resolver_context, path_spec)
         self._file_object = None
+        self._is_device = False
         self._size = 0
 
     def _Close(self):
         """Closes the file-like object."""
         self._file_object.close()
         self._file_object = None
+        self._is_device = False
 
     def _Open(self):
         """Opens the file-like object defined by path specification.
@@ -40,6 +43,8 @@ class OSFile(file_io.FileIO):
           PathSpecError: if the path specification is incorrect.
         """
         location = getattr(self._path_spec, "location", None)
+        if location is None:
+            raise errors.PathSpecError("Path specification missing location.")
 
         if self._path_spec.HasParent():
             parent_path_spec = self._path_spec.parent
@@ -48,32 +53,10 @@ class OSFile(file_io.FileIO):
                     "Unsupported path specification with parent."
                 )
 
-            mount_path_spec = self._resolver_context.GetMountPoint(
-                parent_path_spec.identifier
+            resolved_path_spec = resolver.Resolver.ResolveMountPoint(
+                self._path_spec, resolver_context=self._resolver_context
             )
-            if not mount_path_spec:
-                raise errors.MountPointError(
-                    f"No such mount point: {parent_path_spec.identifier:s}"
-                )
-
-            if (
-                mount_path_spec.type_indicator != definitions.TYPE_INDICATOR_OS
-                or mount_path_spec.parent
-            ):
-                raise errors.MountPointError(
-                    "Unsupported mount point path specification."
-                )
-
-            mount_path = mount_path_spec.location
-            if mount_path[-1] == os.path.sep:
-                mount_path = mount_path[:-1]
-
-            # Cannot use os.path.join() here since location is prefixed with a path
-            # segment separator.
-            location = "".join([mount_path, location])
-
-        if location is None:
-            raise errors.PathSpecError("Path specification missing location.")
+            location = resolver.Resolver.ResolveRealPath(resolved_path_spec.location)
 
         # Windows does not support running os.stat on device files so we use
         # libsmdev to do an initial check.
@@ -101,7 +84,10 @@ class OSFile(file_io.FileIO):
             # the stat information.
             if stat.S_ISCHR(stat_info.st_mode) or stat.S_ISBLK(stat_info.st_mode):
                 is_device = True
+            elif not stat.S_ISREG(stat_info.st_mode):
+                raise OSError(f"Unable to open non-regular file: {location:s}")
 
+        self._is_device = is_device
         if is_device:
             smdev_handle = pysmdev.handle()
             smdev_handle.open(location, mode="r")
@@ -140,8 +126,11 @@ class OSFile(file_io.FileIO):
         if not self._is_open:
             raise OSError("Not opened.")
 
-        if size is None:
-            size = self._size - self._file_object.tell()
+        if size is None or size < 0:
+            if self._is_device:
+                size = max(0, self._size - self._file_object.tell())
+            else:
+                return self._file_object.read()
 
         return self._file_object.read(size)
 
