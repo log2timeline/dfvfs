@@ -36,9 +36,10 @@ class TestDecrypter(decrypter.Decrypter):
 class EncryptionManagerTest(shared_test_lib.BaseTestCase):
     """Encryption manager tests."""
 
+    # pylint: disable=protected-access
+
     def testDecrypterRegistration(self):
         """Tests the DeregisterDecrypter and DeregisterDecrypter functions."""
-        # pylint: disable=protected-access
         number_of_decrypters = len(manager.EncryptionManager._decrypters)
 
         manager.EncryptionManager.RegisterDecrypter(TestDecrypter)

@@ -88,6 +88,17 @@ class APMFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "p1")
 
+        # Index takes precedence over location, matching lookup order.
+        conflicting_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_APM,
+            entry_index=0,
+            location="/",
+            parent=self._raw_path_spec,
+        )
+        conflicting_entry = self._file_system.GetFileEntryByPathSpec(conflicting_spec)
+        self.assertIsNotNone(conflicting_entry)
+        self.assertEqual(conflicting_entry.name, "p1")
+
     def testSize(self):
         """Test the size property."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -169,13 +180,16 @@ class APMFileEntryTest(shared_test_lib.BaseTestCase):
         expected_sub_file_entry_names = ["p1"]
 
         sub_file_entry_names = []
+        sub_file_entry_indices = []
         for sub_file_entry in file_entry.sub_file_entries:
             sub_file_entry_names.append(sub_file_entry.name)
+            sub_file_entry_indices.append(sub_file_entry.path_spec.entry_index)
 
         self.assertEqual(len(sub_file_entry_names), len(expected_sub_file_entry_names))
         self.assertEqual(
             sorted(sub_file_entry_names), sorted(expected_sub_file_entry_names)
         )
+        self.assertEqual(sub_file_entry_indices, [0])
 
     def testDataStreams(self):
         """Test the data streams functionality."""
@@ -222,6 +236,12 @@ class APMFileEntryTest(shared_test_lib.BaseTestCase):
 
         data_stream = file_entry.GetDataStream("bogus")
         self.assertIsNone(data_stream)
+
+        # Out-of-bounds partition index returns None safely.
+        oob_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_APM, entry_index=99, parent=self._raw_path_spec
+        )
+        self.assertIsNone(self._file_system.GetAPMPartitionByPathSpec(oob_spec))
 
 
 if __name__ == "__main__":

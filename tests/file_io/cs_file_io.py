@@ -3,7 +3,9 @@
 
 import unittest
 
+from dfvfs.file_io import cs_file_io
 from dfvfs.file_io import hfs_file_io
+from dfvfs.lib import cs_helper
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
@@ -270,6 +272,57 @@ class CSFileWithPathSpecCredentialsTest(test_lib.HFSImageFileTestCase):
         file_object = hfs_file_io.HFSFile(self._resolver_context, path_spec)
 
         self._TestRead(file_object)
+
+    def testCSFileErrors(self):
+        """Tests CSFile error handling and closed-state operations."""
+        closed_file = cs_file_io.CSFile(self._resolver_context, self._cs_path_spec)
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+        with self.assertRaises(OSError):
+            _ = closed_file.is_locked
+
+        # Missing volume index raises PathSpecError.
+        root_cs_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CS,
+            location="/",
+            parent=self._cs_path_spec.parent,
+        )
+        with self.assertRaises(errors.PathSpecError):
+            cs_file_io.CSFile(self._resolver_context, root_cs_path_spec).Open()
+
+        # Out-of-bounds volume index raises PathSpecError.
+        out_of_bounds_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CS,
+            volume_index=99,
+            parent=self._cs_path_spec.parent,
+        )
+        with self.assertRaises(errors.PathSpecError):
+            cs_file_io.CSFile(self._resolver_context, out_of_bounds_path_spec).Open()
+
+        # Unlock failure (False and OSError) raises OSError.
+        original_unlock = cs_helper.CSUnlockLogicalVolume
+        try:
+            cs_helper.CSUnlockLogicalVolume = (
+                lambda _volume, _path_spec, _key_chain: False
+            )
+            with self.assertRaises(OSError):
+                cs_file_io.CSFile(self._resolver_context, self._cs_path_spec).Open()
+
+            def _RaiseOSError(_volume, _path_spec, _key_chain):
+                """Raises OSError."""
+                raise OSError("unlock error")
+
+            cs_helper.CSUnlockLogicalVolume = _RaiseOSError
+            with self.assertRaises(OSError):
+                cs_file_io.CSFile(self._resolver_context, self._cs_path_spec).Open()
+        finally:
+            cs_helper.CSUnlockLogicalVolume = original_unlock
 
 
 if __name__ == "__main__":

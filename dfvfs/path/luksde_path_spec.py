@@ -14,14 +14,14 @@ class LUKSDEPathSpec(path_spec.PathSpec):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_LUKSDE
 
-    def __init__(self, password=None, parent=None, **kwargs):
+    def __init__(self, parent=None, password=None, **kwargs):
         """Initializes a path specification.
 
         Note that the LUKSDE path specification must have a parent.
 
         Args:
-          password (Optional[str]): password.
           parent (Optional[PathSpec]): parent path specification.
+          password (Optional[str]): password.
 
         Raises:
           ValueError: when parent is not set.
@@ -35,12 +35,7 @@ class LUKSDEPathSpec(path_spec.PathSpec):
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""
-        string_parts = []
-
-        if self.password:
-            string_parts.append(f"password: {self.password:s}")
-
-        return self._GetComparable(sub_comparable_string=", ".join(string_parts))
+        return self._GetComparable()
 
 
 factory.Factory.RegisterPathSpec(LUKSDEPathSpec)

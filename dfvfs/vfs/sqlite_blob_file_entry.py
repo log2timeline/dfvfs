@@ -1,7 +1,6 @@
 """The SQLite blob file entry implementation."""
 
 from dfvfs.lib import definitions
-from dfvfs.lib import errors
 from dfvfs.path import sqlite_blob_path_spec
 from dfvfs.vfs import file_entry
 from dfvfs.vfs import sqlite_blob_directory
@@ -13,7 +12,13 @@ class SQLiteBlobFileEntry(file_entry.FileEntry):
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_SQLITE_BLOB
 
     def __init__(
-        self, resolver_context, file_system, path_spec, is_root=False, is_virtual=False
+        self,
+        resolver_context,
+        file_system,
+        path_spec,
+        is_root=False,
+        is_virtual=False,
+        size=None,
     ):
         """Initializes a file entry.
 
@@ -25,6 +30,7 @@ class SQLiteBlobFileEntry(file_entry.FileEntry):
               of the corresponding file system.
           is_virtual (Optional[bool]): True if the file entry is a virtual file
               entry emulated by the corresponding file system.
+          size (Optional[int]): size of the blob in bytes, if already known.
         """
         super().__init__(
             resolver_context,
@@ -33,7 +39,7 @@ class SQLiteBlobFileEntry(file_entry.FileEntry):
             is_root=is_root,
             is_virtual=is_virtual,
         )
-        self._number_of_entries = None
+        self._size = size
 
         if is_virtual:
             self.entry_type = definitions.FILE_ENTRY_TYPE_DIRECTORY
@@ -63,24 +69,27 @@ class SQLiteBlobFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
+            for path_spec, blob_size in self._directory.GetEntriesWithSizes():
                 yield SQLiteBlobFileEntry(
-                    self._resolver_context, self._file_system, path_spec
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    size=blob_size,
                 )
 
     @property
     def name(self):
         """str: name of the file entry, which does not include the full path."""
-        row_index = getattr(self.path_spec, "row_index", None)
-        if row_index is not None:
-            return f"OFFSET {row_index:d}"
-
         row_condition = getattr(self.path_spec, "row_condition", None)
         if row_condition is not None and len(row_condition) == 3:
             column_name, operator, value = row_condition
             if isinstance(value, str):
                 value = f"'{value:s}'"
             return f"WHERE {column_name:s} {operator:s} {value!s}"
+
+        row_index = getattr(self.path_spec, "row_index", None)
+        if row_index is not None:
+            return f"OFFSET {row_index:d}"
 
         # Directory name is full name of column: <table>.<column>
         table_name = getattr(self.path_spec, "table_name", None)
@@ -93,33 +102,10 @@ class SQLiteBlobFileEntry(file_entry.FileEntry):
     @property
     def size(self):
         """int: size of the file entry in bytes or None if not available."""
-        size = None
-        if not self._is_virtual:
-            file_object = self.GetFileObject()
-            if file_object:
-                size = file_object.get_size()
+        if self._size is None and not self._is_virtual:
+            self._size = self._file_system.GetBlobSizeByPathSpec(self.path_spec)
 
-        return size
-
-    def GetNumberOfRows(self):
-        """Retrieves the number of rows in the table.
-
-        Returns:
-          int: number of rows.
-
-        Raises:
-          BackEndError: when the SQLite blob file-like object is missing.
-        """
-        file_object = self.GetFileObject()
-        if not file_object:
-            raise errors.BackEndError(
-                "Unable to retrieve SQLite blob file-like object."
-            )
-
-        # TODO: move this function out of SQLiteBlobFile.
-        self._number_of_entries = file_object.GetNumberOfRows()
-
-        return self._number_of_entries
+        return self._size
 
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.

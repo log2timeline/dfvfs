@@ -3,9 +3,13 @@
 
 import os
 import platform
+import types
 import unittest
 
+import pysmdev
+
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import os_file_system
@@ -183,12 +187,94 @@ class OSFileSystemTest(shared_test_lib.BaseTestCase):
         path = file_system.JoinPath(["\\\\.\\C:\\", "test1", "test2", "test3"])
         self.assertEqual(path, expected_path)
 
+        path = file_system.JoinPath(["\\\\.\\C:\\test1", "test2", "test3"])
+        self.assertEqual(path, expected_path)
+
+        path = file_system.JoinPath(["\\\\.\\C:\\test1\\test2", "test3"])
+        self.assertEqual(path, expected_path)
+
         expected_path = "\\\\server\\share\\directory\\file.txt"
 
         path = file_system.JoinPath(["\\\\server\\share", "directory", "file.txt"])
         self.assertEqual(path, expected_path)
 
+        # Standalone Windows device, extended-length, and UNC prefixes do not
+        # double the separator when joined with subsequent segments.
+        self.assertEqual(
+            file_system.JoinPath(["\\\\?\\", "C:", "Windows"]),
+            "\\\\?\\C:\\Windows",
+        )
+        self.assertEqual(
+            file_system.JoinPath(["\\\\.\\", "PhysicalDrive0"]),
+            "\\\\.\\PhysicalDrive0",
+        )
+        self.assertEqual(
+            file_system.JoinPath(["\\\\", "server", "share"]),
+            "\\\\server\\share",
+        )
+        self.assertEqual(
+            file_system.JoinPath(["\\\\?\\\\C:\\dir", "file.txt"]),
+            "\\\\?\\C:\\dir\\file.txt",
+        )
+
         platform.system = original_platform_system
+
+    def testEdgeCasesAndWindowsBranches(self):
+        """Tests OSFileSystem error handling and simulated Windows branches."""
+        # _Open with parent raises PathSpecError.
+        test_path = self._GetTestFilePath(["testdir_os"])
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        os_path_spec.parent = os_path_spec
+        with self.assertRaises(errors.PathSpecError):
+            os_file_system.OSFileSystem(self._resolver_context, os_path_spec).Open()
+
+        file_system = os_file_system.OSFileSystem(
+            self._resolver_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location=test_path
+            ),
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(types.SimpleNamespace()))
+
+        # Windows device check, access denied, GetRootFileEntry, and JoinPath.
+        def _RaiseAccessDenied(_location):
+            """Raises OSError with ' access denied '."""
+            raise OSError("error: access denied to device")
+
+        original_system = platform.system
+        original_check_device = pysmdev.check_device
+        original_exists = os.path.exists
+        original_getcwd = os.getcwd
+        try:
+            platform.system = lambda: "Windows"
+            pysmdev.check_device = _RaiseAccessDenied
+            self.assertTrue(
+                file_system.FileEntryExistsByPathSpec(
+                    types.SimpleNamespace(location="\\\\.\\C:")
+                )
+            )
+
+            # GetRootFileEntry on Windows when os.path.exists is False -> None.
+            os.getcwd = lambda: "C:\\Users\\test"
+            os.path.exists = lambda _path: False
+            self.assertIsNone(file_system.GetRootFileEntry())
+
+            # JoinPath on Windows does not mutate caller's list and accepts tuples.
+            setattr(file_system, "PATH_SEPARATOR", "\\")
+            self.assertEqual(
+                file_system.JoinPath(["dir", "file.txt"]), "\\dir\\file.txt"
+            )
+            segments = ["C:\\", "dir", "file.txt"]
+            self.assertEqual(file_system.JoinPath(segments), "C:\\dir\\file.txt")
+            self.assertEqual(segments, ["C:\\", "dir", "file.txt"])
+            self.assertEqual(file_system.JoinPath(("C:\\", "dir")), "C:\\dir")
+        finally:
+            platform.system = original_system
+            pysmdev.check_device = original_check_device
+            os.path.exists = original_exists
+            os.getcwd = original_getcwd
 
 
 if __name__ == "__main__":

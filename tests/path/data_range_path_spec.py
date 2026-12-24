@@ -19,6 +19,12 @@ class DataRangePathSpecTest(test_lib.PathSpecTestCase):
 
         self.assertIsNotNone(path_spec)
 
+        zero_path_spec = data_range_path_spec.DataRangePathSpec(
+            range_offset=0, range_size=0, parent=self._path_spec
+        )
+        self.assertEqual(zero_path_spec.range_offset, 0)
+        self.assertEqual(zero_path_spec.range_size, 0)
+
         with self.assertRaises(ValueError):
             data_range_path_spec.DataRangePathSpec(
                 range_offset=0x2000, range_size=0x1000, parent=None
@@ -49,6 +55,12 @@ class DataRangePathSpecTest(test_lib.PathSpecTestCase):
         )
 
         self.assertIsNotNone(path_spec)
+
+        zero_path_spec = data_range_path_spec.DataRangePathSpec(
+            range_offset=0, range_size=0, parent=self._path_spec
+        )
+        self.assertEqual(zero_path_spec.range_offset, 0)
+        self.assertEqual(zero_path_spec.range_size, 0)
 
         expected_comparable = "\n".join(
             [
