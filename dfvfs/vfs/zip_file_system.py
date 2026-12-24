@@ -10,51 +10,71 @@ from dfvfs.vfs import file_system
 from dfvfs.vfs import zip_file_entry
 
 
-class ZipFileSystem(file_system.FileSystem):
-    """File system that uses zipfile.
-
-    Attributes:
-      encoding (str): encoding of the file entry name.
-    """
+class ZipFileSystem(file_system.ArchiveFileSystem):
+    """File system that uses zipfile."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_ZIP
 
+    _FILE_ENTRY_CLASS = zip_file_entry.ZipFileEntry
+    _FILE_ENTRY_MEMBER_ARGUMENT = "zip_info"
+    _PATH_SPEC_CLASS = zip_path_spec.ZipPathSpec
+
     def __init__(self, resolver_context, path_spec, encoding="utf-8"):
-        """Initializes a file system.
+        """Initializes a ZIP file system.
 
         Args:
-          resolver_context (Context): a resolver context.
+          resolver_context (Context): resolver context.
           path_spec (PathSpec): a path specification.
-          encoding (Optional[str]): encoding of the file entry name.
+          encoding (Optional[str]): file entry name encoding.
         """
-        super().__init__(resolver_context, path_spec)
-        self._directory_paths = None
-        self._file_object = None
+        super().__init__(resolver_context, path_spec, encoding=encoding)
         self._zip_file = None
-        self.encoding = encoding
 
     def _Close(self):
-        """Closes the file system object.
+        """Closes the file system.
 
         Raises:
           OSError: if the close failed.
         """
+        self._ClearArchiveIndex()
         self._zip_file.close()
         self._zip_file = None
-        self._directory_paths = None
         self._file_object = None
 
-    def _Open(self, mode="rb"):
-        """Opens the file system object defined by path specification.
+    @classmethod
+    def _IsArchiveMemberDirectory(cls, member):
+        """Determines if a ZIP member represents a directory.
 
         Args:
-          mode (Optional[str]): file access mode. The default is 'rb' which represents
-              read-only binary.
+          member (zipfile.ZipInfo): ZIP info member.
+
+        Returns:
+          bool: True if the ZIP info represents a directory.
+        """
+        return member.is_dir()
+
+    def _GetZipInfoByLocation(self, location):
+        """Retrieves the ZIP info for a normalized location.
+
+        Args:
+          location (str): path location starting with '/'.
+
+        Returns:
+          zipfile.ZipInfo: ZIP info or None if not available.
+        """
+        return self._GetArchiveMemberByLocation(location)
+
+    def _Open(self, mode="rb"):
+        """Opens the file system defined by path specification.
+
+        Args:
+          mode (Optional[str]): file access mode. The default is 'rb' which
+              represents read-only binary.
 
         Raises:
           AccessError: if the access to open the file was denied.
-          BackEndError: if there was an error opening the ZIP file.
-          OSError: if the file system object could not be opened.
+          BackEndError: if the file system could not be opened.
+          OSError: if the file system could not be opened.
           PathSpecError: if the path specification is incorrect.
           ValueError: if the path specification is invalid.
         """
@@ -73,159 +93,39 @@ class ZipFileSystem(file_system.FileSystem):
         self._file_object = file_object
         self._zip_file = zip_file
 
-        self._directory_paths = set()
-        for name in self._zip_file.namelist():
+        children_by_directory = {}
+        directory_paths = set()
+        members_by_path = {}
+
+        for zip_info in self._zip_file.infolist():
+            name = getattr(zip_info, "filename", None)
+            if name is not None and not isinstance(name, str):
+                try:
+                    name = name.decode(self.encoding)
+                except UnicodeDecodeError:
+                    name = None
+
             if not name:
                 continue
 
-            if name[0] == "/":
-                name = name[1:]
-
-            if name[-1] == "/":
-                directory_name = name[:-1]
-            else:
-                directory_name, _, _ = name.rpartition("/")
-
-            if directory_name:
-                path = ""
-                for segment in directory_name.split("/"):
-                    if path:
-                        path = f"{path:s}/{segment:s}"
-                    else:
-                        path = f"/{segment:s}"
-
-                    self._directory_paths.add(path)
-
-    def FileEntryExistsByPathSpec(self, path_spec):
-        """Determines if a file entry for a path specification exists.
-
-        Args:
-          path_spec (PathSpec): path specification of the file entry.
-
-        Returns:
-          bool: True if the file entry exists.
-        """
-        location = getattr(path_spec, "location", None)
-
-        if location is None or not location.startswith(self.LOCATION_ROOT):
-            return False
-
-        if len(location) == 1:
-            return True
-
-        # A ZIP archive file can contain paths with and without leading separator.
-
-        zip_info = None
-        is_virtual = False
-
-        try:
-            zip_info = self._zip_file.getinfo(location[1:])
-        except KeyError:
-            pass
-
-        if not zip_info:
-            try:
-                # Directories are stored with a trailing separator.
-                zip_info = self._zip_file.getinfo(f"{location[1:]:s}/")
-            except KeyError:
-                pass
-
-        if not zip_info:
-            try:
-                zip_info = self._zip_file.getinfo(location)
-            except KeyError:
-                pass
-
-        if not zip_info:
-            try:
-                # Directories are stored with a trailing separator.
-                zip_info = self._zip_file.getinfo(f"{location:s}/")
-            except KeyError:
-                pass
-
-        if not zip_info:
-            # Check if location could be a virtual directory.
-            is_virtual = location in self._directory_paths
-
-        return bool(zip_info or is_virtual)
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification of the file entry.
-
-        Returns:
-          ZipFileEntry: a file entry or None.
-        """
-        if not self.FileEntryExistsByPathSpec(path_spec):
-            return None
-
-        location = getattr(path_spec, "location", None)
-
-        if len(location) == 1:
-            return zip_file_entry.ZipFileEntry(
-                self._resolver_context, self, path_spec, is_root=True, is_virtual=True
+            is_directory = zip_info.is_dir() or name.endswith("/")
+            self._IndexArchiveMember(
+                children_by_directory,
+                directory_paths,
+                members_by_path,
+                name,
+                zip_info,
+                is_directory,
+                lambda member: member.is_dir(),
+                trailing_slash_for_directories=True,
             )
 
-        # A ZIP archive file can contain paths with and without leading separator.
-
-        zip_info = None
-        is_virtual = False
-
-        try:
-            zip_info = self._zip_file.getinfo(location[1:])
-        except KeyError:
-            pass
-
-        if not zip_info:
-            try:
-                # Directories are stored with a trailing separator.
-                zip_info = self._zip_file.getinfo(f"{location[1:]:s}/")
-            except KeyError:
-                pass
-
-        if not zip_info:
-            try:
-                zip_info = self._zip_file.getinfo(location)
-            except KeyError:
-                pass
-
-        if not zip_info:
-            try:
-                # Directories are stored with a trailing separator.
-                zip_info = self._zip_file.getinfo(f"{location:s}/")
-            except KeyError:
-                pass
-
-        if not zip_info:
-            # Check if location could be a virtual directory.
-            is_virtual = location in self._directory_paths
-
-        if zip_info or is_virtual:
-            kwargs = {}
-
-            if zip_info:
-                kwargs["zip_info"] = zip_info
-            else:
-                kwargs["is_virtual"] = True
-
-            return zip_file_entry.ZipFileEntry(
-                self._resolver_context, self, path_spec, **kwargs
-            )
-
-        return None
-
-    def GetRootFileEntry(self):
-        """Retrieves the root file entry.
-
-        Returns:
-          ZipFileEntry: a file entry or None.
-        """
-        path_spec = zip_path_spec.ZipPathSpec(
-            location=self.LOCATION_ROOT, parent=self._path_spec.parent
-        )
-        return self.GetFileEntryByPathSpec(path_spec)
+        self._children_by_directory = {
+            directory_path: list(children.values())
+            for directory_path, children in children_by_directory.items()
+        }
+        self._directory_paths = directory_paths
+        self._members_by_path = members_by_path
 
     def GetZipFile(self):
         """Retrieves the ZIP file object.
@@ -254,7 +154,7 @@ class ZipFileSystem(file_system.FileSystem):
         if not location.startswith(self.LOCATION_ROOT):
             raise errors.PathSpecError("Invalid location in path specification.")
 
-        if len(location) > 1:
-            return self._zip_file.getinfo(location[1:])
+        if len(location) == 1:
+            return None
 
-        return None
+        return self._GetZipInfoByLocation(location)

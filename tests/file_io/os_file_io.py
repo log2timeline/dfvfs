@@ -2,18 +2,46 @@
 """Tests for the operating system file-like object implementation."""
 
 import os
+import shutil
+import stat
+import tempfile
+import types
 import unittest
 
+import pysmdev
+
 from dfvfs.file_io import os_file_io
+from dfvfs.file_io import raw_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
+from dfvfs.path import os_path_spec
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
+from dfvfs.vfs import os_directory
 
 from tests import test_lib as shared_test_lib
 
 # TODO: add tests that mock the device handling behavior.
 # TODO: add tests that mock the access denied behavior.
+
+
+class _FakeSMDevHandle:
+    """Fake pysmdev handle."""
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the pysmdev handle interface.
+    # pylint: disable=invalid-name
+
+    media_size = 512
+
+    def open(self, _location, mode="r"):
+        """No-op open."""
+        _ = mode
+
+    def close(self):
+        """No-op close."""
 
 
 class OSFileTest(shared_test_lib.BaseTestCase):
@@ -164,6 +192,407 @@ class OSFileTest(shared_test_lib.BaseTestCase):
 
         size = file_object.get_size()
         self.assertEqual(size, 116)
+
+    def testOpenEdgeCasesAndDevices(self):
+        """Tests mount point errors, device paths, access denied, and seek errors."""
+        # Unsupported non-mount parent raises PathSpecError.
+        test_path_spec = os_path_spec.OSPathSpec(location="/file1.txt")
+        test_path_spec.parent = fake_path_spec.FakePathSpec(location="/")
+        with self.assertRaises(errors.PathSpecError):
+            os_file_io.OSFile(self._resolver_context, test_path_spec).Open()
+
+        # Missing mount point raises MountPointError.
+        missing_mount = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_MOUNT, identifier="MISSING"
+        )
+        missing_mount_path_spec = os_path_spec.OSPathSpec(
+            location="/file1.txt", parent=missing_mount
+        )
+        with self.assertRaises(errors.MountPointError):
+            os_file_io.OSFile(self._resolver_context, missing_mount_path_spec).Open()
+
+        # Non-OS mount point raises MountPointError.
+        self._resolver_context.RegisterMountPoint(
+            "FAKE", fake_path_spec.FakePathSpec(location="/")
+        )
+        try:
+            test_mount = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_MOUNT, identifier="FAKE"
+            )
+            test_path_spec = os_path_spec.OSPathSpec(
+                location="/file1.txt", parent=test_mount
+            )
+            with self.assertRaises(errors.MountPointError):
+                os_file_io.OSFile(self._resolver_context, test_path_spec).Open()
+        finally:
+            self._resolver_context.DeregisterMountPoint("FAKE")
+
+        # Mount point with trailing separator strips trailing separator.
+        test_directory = self._GetTestFilePath(["testdir_os"])
+        self._SkipIfPathNotExists(test_directory)
+        self._resolver_context.RegisterMountPoint(
+            "TRAILING",
+            os_path_spec.OSPathSpec(location=test_directory + os.path.sep),
+        )
+        try:
+            trailing_mount = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_MOUNT, identifier="TRAILING"
+            )
+            trailing_path_spec = os_path_spec.OSPathSpec(
+                location=f"{os.path.sep:s}file1.txt", parent=trailing_mount
+            )
+            trailing_file = os_file_io.OSFile(
+                self._resolver_context, trailing_path_spec
+            )
+            trailing_file.Open()
+            trailing_file.close()
+
+            # Mount point traversal outside mount root raises AccessError.
+            for escape_location in (
+                f"{os.path.sep:s}..{os.path.sep:s}..{os.path.sep:s}etc"
+                f"{os.path.sep:s}passwd",
+                f"_sibling{os.path.sep:s}secret",
+            ):
+                escape_path_spec = os_path_spec.OSPathSpec(
+                    location=escape_location, parent=trailing_mount
+                )
+                with self.assertRaises(errors.AccessError):
+                    os_file_io.OSFile(self._resolver_context, escape_path_spec).Open()
+        finally:
+            self._resolver_context.DeregisterMountPoint("TRAILING")
+
+        # Missing location raises PathSpecError.
+        test_path_spec = os_path_spec.OSPathSpec(location="/tmp")
+        test_path_spec.location = None
+        with self.assertRaises(errors.PathSpecError):
+            os_file_io.OSFile(self._resolver_context, test_path_spec).Open()
+
+        # pysmdev access denied, device detection, and stat device fallback.
+        def _RaiseAccessDenied(_location):
+            """Raises OSError containing ' access denied '."""
+            raise OSError("cannot open: access denied to device")
+
+        def _RaiseOtherError(_location):
+            """Raises generic OSError."""
+            raise OSError("not a device")
+
+        original_check_device = pysmdev.check_device
+        original_handle = pysmdev.handle
+        original_stat = os.stat
+        try:
+            pysmdev.check_device = _RaiseAccessDenied
+            with self.assertRaises(errors.AccessError):
+                os_file_io.OSFile(self._resolver_context, self._path_spec1).Open()
+
+            pysmdev.check_device = _RaiseOtherError
+            with self.assertRaises(OSError):
+                os_file_io.OSFile(
+                    self._resolver_context,
+                    os_path_spec.OSPathSpec(location="/no/such/os/file"),
+                ).Open()
+
+            # Stat reports block device -> opens pysmdev.handle.
+            pysmdev.handle = _FakeSMDevHandle
+            os.stat = lambda _location: types.SimpleNamespace(
+                st_mode=stat.S_IFBLK | 0o600, st_size=0
+            )
+            device_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
+            device_file.Open()
+            self.assertEqual(device_file.get_size(), 512)
+            device_file.close()
+        finally:
+            pysmdev.check_device = original_check_device
+            pysmdev.handle = original_handle
+            os.stat = original_stat
+
+        # Symlink inside mounted directory pointing outside raises AccessError,
+        # and mounted RawFile does not bypass mount confinement.
+        if hasattr(os, "symlink"):
+            with tempfile.TemporaryDirectory(
+                ignore_cleanup_errors=True
+            ) as temp_directory:
+                outside_file = os.path.join(temp_directory, "outside.txt")
+                with open(outside_file, "wb") as handle:
+                    handle.write(b"secret")
+
+                mount_root = os.path.join(temp_directory, "mount_root")
+                os.mkdir(mount_root)
+                escape_link = os.path.join(mount_root, "escape.txt")
+                os.symlink(outside_file, escape_link)
+
+                inside_raw = os.path.join(mount_root, "disk.raw")
+                shutil.copyfile(self._GetTestFilePath(["password.txt"]), inside_raw)
+
+                outside_backlink = os.path.join(temp_directory, "backlink.raw")
+                os.symlink(inside_raw, outside_backlink)
+
+                symlink_mount_root = os.path.join(temp_directory, "symlink_mount_root")
+                os.symlink(mount_root, symlink_mount_root)
+
+                # Set up <dir_symlink>/../<escape_link> confinement test.
+                sub_dir = os.path.join(mount_root, "sub")
+                safe_dir = os.path.join(mount_root, "safe")
+                inner_dir = os.path.join(safe_dir, "inner")
+                os.makedirs(sub_dir)
+                os.makedirs(inner_dir)
+                benign_file = os.path.join(safe_dir, "benign.txt")
+                with open(benign_file, "wb") as handle:
+                    handle.write(b"benign")
+                os.symlink(outside_file, os.path.join(sub_dir, "escape_link"))
+                os.symlink(inner_dir, os.path.join(sub_dir, "deep"))
+                os.symlink(benign_file, os.path.join(safe_dir, "escape_link"))
+                os.symlink(benign_file, os.path.join(safe_dir, "chain_b"))
+                os.symlink(
+                    os.path.join(safe_dir, "chain_b"),
+                    os.path.join(safe_dir, "chain_a"),
+                )
+
+                mount_context = context.Context()
+                mount_context.RegisterMountPoint(
+                    "SANDBOX", os_path_spec.OSPathSpec(location=mount_root)
+                )
+                mount_context.RegisterMountPoint(
+                    "DIRECT_RAW", os_path_spec.OSPathSpec(location=inside_raw)
+                )
+                mount_context.RegisterMountPoint(
+                    "SYMLINK_MOUNT",
+                    os_path_spec.OSPathSpec(location=symlink_mount_root),
+                )
+                try:
+                    symlink_mount_spec = path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_MOUNT, identifier="SYMLINK_MOUNT"
+                    )
+                    symlink_root_spec = os_path_spec.OSPathSpec(
+                        location=os.path.sep, parent=symlink_mount_spec
+                    )
+                    resolved_root = resolver.Resolver.ResolveMountPoint(
+                        symlink_root_spec, resolver_context=mount_context
+                    )
+                    self.assertEqual(
+                        resolved_root.location, os.path.realpath(mount_root)
+                    )
+
+                    mount_spec = path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_MOUNT, identifier="SANDBOX"
+                    )
+                    symlink_spec = os_path_spec.OSPathSpec(
+                        location=f"{os.path.sep:s}escape.txt", parent=mount_spec
+                    )
+                    with self.assertRaises(errors.AccessError):
+                        os_file_io.OSFile(mount_context, symlink_spec).Open()
+
+                    with self.assertRaises(errors.AccessError):
+                        resolver.Resolver.OpenFileEntry(
+                            symlink_spec, resolver_context=mount_context
+                        )
+
+                    # <dir_symlink>/../<escape_link> resolves via real parent
+                    # to /safe/benign.txt, never lexically to /sub/escape_link.
+                    tricky_spec = os_path_spec.OSPathSpec(
+                        location=(
+                            f"{os.path.sep:s}sub{os.path.sep:s}deep"
+                            f"{os.path.sep:s}..{os.path.sep:s}escape_link"
+                        ),
+                        parent=mount_spec,
+                    )
+                    tricky_file = os_file_io.OSFile(mount_context, tricky_spec)
+                    tricky_file.Open()
+                    try:
+                        self.assertEqual(tricky_file.read(), b"benign")
+                    finally:
+                        tricky_file.close()
+
+                    # Simulate Windows ntpath.realpath() calling normpath() first.
+                    # pylint: disable=protected-access
+                    original_resolver_windows = resolver.Resolver._OS_IS_WINDOWS
+                    original_realpath = os.path.realpath
+                    resolver.Resolver._OS_IS_WINDOWS = True
+                    os.path.realpath = lambda path: original_realpath(
+                        os.path.normpath(path)
+                    )
+                    try:
+                        win_tricky_file = os_file_io.OSFile(mount_context, tricky_spec)
+                        win_tricky_file.Open()
+                        try:
+                            self.assertEqual(win_tricky_file.read(), b"benign")
+                        finally:
+                            win_tricky_file.close()
+                    finally:
+                        resolver.Resolver._OS_IS_WINDOWS = original_resolver_windows
+                        os.path.realpath = original_realpath
+
+                    # Direct MountPathSpec parent works with RawFile.
+                    direct_mount = path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_MOUNT, identifier="DIRECT_RAW"
+                    )
+                    direct_raw = raw_file_io.RawFile(
+                        mount_context,
+                        path_spec_factory.Factory.NewPathSpec(
+                            definitions.TYPE_INDICATOR_RAW, parent=direct_mount
+                        ),
+                    )
+                    direct_raw.Open()
+                    try:
+                        self.assertEqual(direct_raw.get_size(), 116)
+                    finally:
+                        direct_raw.close()
+
+                    # Symlink outside the mount root that points back inside must
+                    # still be rejected with AccessError.
+                    backlink_spec = os_path_spec.OSPathSpec(
+                        location=f"{os.path.sep:s}..{os.path.sep:s}backlink.raw",
+                        parent=mount_spec,
+                    )
+                    with self.assertRaises(errors.AccessError):
+                        os_file_io.OSFile(mount_context, backlink_spec).Open()
+                    with self.assertRaises(errors.AccessError):
+                        resolver.Resolver.OpenFileEntry(
+                            backlink_spec, resolver_context=mount_context
+                        )
+
+                    mounted_raw_parent = os_path_spec.OSPathSpec(
+                        location=f"{os.path.sep:s}disk.raw", parent=mount_spec
+                    )
+                    raw_spec = path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_RAW, parent=mounted_raw_parent
+                    )
+                    raw_file = raw_file_io.RawFile(mount_context, raw_spec)
+                    raw_file.Open()
+                    try:
+                        self.assertEqual(raw_file.get_size(), 116)
+                    finally:
+                        raw_file.close()
+
+                    # Mounted OS directory preserves mount confinement during traversal.
+                    mount_root_spec = os_path_spec.OSPathSpec(
+                        location=os.path.sep, parent=mount_spec
+                    )
+                    mount_root_entry = resolver.Resolver.OpenFileEntry(
+                        mount_root_spec, resolver_context=mount_context
+                    )
+                    self.assertIsNotNone(mount_root_entry)
+                    self.assertTrue(mount_root_entry.IsRoot())
+                    self.assertIsNone(mount_root_entry.GetParentFileEntry())
+
+                    sub_entries_by_name = {
+                        entry.name: entry for entry in mount_root_entry.sub_file_entries
+                    }
+                    self.assertIn("escape.txt", sub_entries_by_name)
+                    self.assertIn("sub", sub_entries_by_name)
+
+                    sub_entry = sub_entries_by_name["sub"]
+                    self.assertEqual(
+                        sub_entry.path_spec.parent.type_indicator,
+                        definitions.TYPE_INDICATOR_MOUNT,
+                    )
+                    sub_parent = sub_entry.GetParentFileEntry()
+                    self.assertIsNotNone(sub_parent)
+                    self.assertTrue(sub_parent.IsRoot())
+
+                    escape_entry = sub_entries_by_name["escape.txt"]
+                    self.assertTrue(escape_entry.IsLink())
+                    with self.assertRaises(errors.AccessError):
+                        escape_entry.GetFileObject()
+                    with self.assertRaises(errors.AccessError):
+                        escape_entry.GetLinkedFileEntry()
+
+                    # Nested MountPathSpec preserves OS mount confinement.
+                    mount_context.RegisterMountPoint(
+                        "SUB_ALIAS",
+                        os_path_spec.OSPathSpec(
+                            location=f"{os.path.sep:s}sub", parent=mount_spec
+                        ),
+                    )
+                    try:
+                        sub_alias_spec = path_spec_factory.Factory.NewPathSpec(
+                            definitions.TYPE_INDICATOR_MOUNT, identifier="SUB_ALIAS"
+                        )
+                        sub_alias_entry = resolver.Resolver.OpenFileEntry(
+                            sub_alias_spec, resolver_context=mount_context
+                        )
+                        self.assertIsNotNone(sub_alias_entry)
+                        self.assertTrue(sub_alias_entry.GetParentFileEntry().IsRoot())
+                    finally:
+                        mount_context.DeregisterMountPoint("SUB_ALIAS")
+
+                    # Direct OSDirectory with mounted OSPathSpec resolves mount.
+                    direct_os_fs = resolver.Resolver.OpenFileSystem(
+                        os_path_spec.OSPathSpec(location=mount_root),
+                        resolver_context=mount_context,
+                    )
+                    direct_dir = os_directory.OSDirectory(
+                        direct_os_fs,
+                        os_path_spec.OSPathSpec(
+                            location=f"{os.path.sep:s}safe", parent=mount_spec
+                        ),
+                    )
+                    direct_names = [
+                        os.path.basename(spec.location) for spec in direct_dir.entries
+                    ]
+                    self.assertIn("benign.txt", direct_names)
+
+                    # Chained symlinks inside mount advance 1 hop and avoid host path.
+                    chain_a_entry = resolver.Resolver.OpenFileEntry(
+                        os_path_spec.OSPathSpec(
+                            location=f"{os.path.sep:s}safe{os.path.sep:s}chain_a",
+                            parent=mount_spec,
+                        ),
+                        resolver_context=mount_context,
+                    )
+                    self.assertEqual(
+                        chain_a_entry.link,
+                        f"{os.path.sep:s}safe{os.path.sep:s}chain_b",
+                    )
+                    hop_entry = chain_a_entry.GetLinkedFileEntry()
+                    self.assertEqual(hop_entry.name, "chain_b")
+                    final_entry = hop_entry.GetLinkedFileEntry()
+                    self.assertEqual(final_entry.name, "benign.txt")
+
+                    # Symlinked directory + ".." resolves canonical non-root entry.
+                    dotdot_entry = resolver.Resolver.OpenFileEntry(
+                        os_path_spec.OSPathSpec(
+                            location=(
+                                f"{os.path.sep:s}sub{os.path.sep:s}deep"
+                                f"{os.path.sep:s}.."
+                            ),
+                            parent=mount_spec,
+                        ),
+                        resolver_context=mount_context,
+                    )
+                    self.assertFalse(dotdot_entry.IsRoot())
+                    self.assertEqual(dotdot_entry.name, "safe")
+                    self.assertTrue(dotdot_entry.GetParentFileEntry().IsRoot())
+
+                    # POSIX FIFO raises OSError immediately instead of blocking.
+                    if hasattr(os, "mkfifo"):
+                        fifo_path = os.path.join(temp_directory, "test.fifo")
+                        os.mkfifo(fifo_path)
+                        with self.assertRaises(OSError):
+                            os_file_io.OSFile(
+                                mount_context,
+                                os_path_spec.OSPathSpec(location=fifo_path),
+                            ).Open()
+                finally:
+                    mount_context.DeregisterMountPoint("SANDBOX")
+                    mount_context.DeregisterMountPoint("DIRECT_RAW")
+                    mount_context.DeregisterMountPoint("SYMLINK_MOUNT")
+
+        # Regular OSFile.read() ignores stale/zero _size (e.g. /proc virtual files).
+        zero_size_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
+        zero_size_file.Open()
+        try:
+            setattr(zero_size_file, "_size", 0)
+            self.assertEqual(len(zero_size_file.read()), 116)
+        finally:
+            zero_size_file.close()
+
+        # OSFileSystem.GetFileEntryByPathSpec marks OS root with IsRoot() == True.
+        os_root_spec = os_path_spec.OSPathSpec(location=os.path.sep)
+        os_root_entry = resolver.Resolver.OpenFileEntry(
+            os_root_spec, resolver_context=self._resolver_context
+        )
+        self.assertIsNotNone(os_root_entry)
+        self.assertTrue(os_root_entry.IsRoot())
 
 
 if __name__ == "__main__":

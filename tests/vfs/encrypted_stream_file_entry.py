@@ -4,7 +4,6 @@
 import unittest
 
 from dfvfs.lib import definitions
-from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver
@@ -58,11 +57,7 @@ class EncryptedStreamFileEntryTest(shared_test_lib.BaseTestCase):
             self._resolver_context, self._file_system, self._encrypted_stream_path_spec
         )
         self.assertIsNotNone(file_entry)
-
-        try:
-            self.assertEqual(file_entry.size, 1247)
-        except errors.BackEndError:
-            raise unittest.SkipTest("missing cryptography support")
+        self.assertEqual(file_entry.size, 1247)
 
     def testGetFileEntryByPathSpec(self):
         """Test the get a file entry by path specification functionality."""

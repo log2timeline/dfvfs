@@ -36,6 +36,17 @@ class GzipFileTest(test_lib.SyslogTestCase):
         file_object = gzip_file_io.GzipFile(
             self._resolver_context, self._gzip_path_spec
         )
+        with self.assertRaises(OSError):
+            _ = file_object.comments
+        with self.assertRaises(OSError):
+            _ = file_object.modification_times
+        with self.assertRaises(OSError):
+            _ = file_object.operating_systems
+        with self.assertRaises(OSError):
+            _ = file_object.original_filenames
+        with self.assertRaises(OSError):
+            _ = file_object.uncompressed_data_size
+
         file_object.Open()
 
         self._TestGetSizeFileObject(file_object)
@@ -50,6 +61,17 @@ class GzipFileTest(test_lib.SyslogTestCase):
         file_object = gzip_file_io.GzipFile(
             self._resolver_context, self._gzip_path_spec
         )
+        with self.assertRaises(OSError):
+            _ = file_object.comments
+        with self.assertRaises(OSError):
+            _ = file_object.modification_times
+        with self.assertRaises(OSError):
+            _ = file_object.operating_systems
+        with self.assertRaises(OSError):
+            _ = file_object.original_filenames
+        with self.assertRaises(OSError):
+            _ = file_object.uncompressed_data_size
+
         file_object.Open()
 
         self._TestSeekFileObject(file_object)
@@ -59,6 +81,17 @@ class GzipFileTest(test_lib.SyslogTestCase):
         file_object = gzip_file_io.GzipFile(
             self._resolver_context, self._gzip_path_spec
         )
+        with self.assertRaises(OSError):
+            _ = file_object.comments
+        with self.assertRaises(OSError):
+            _ = file_object.modification_times
+        with self.assertRaises(OSError):
+            _ = file_object.operating_systems
+        with self.assertRaises(OSError):
+            _ = file_object.original_filenames
+        with self.assertRaises(OSError):
+            _ = file_object.uncompressed_data_size
+
         file_object.Open()
 
         self._TestReadFileObject(file_object)

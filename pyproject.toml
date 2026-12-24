@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dfvfs"
-version = "20261031"
+version = "20261221"
 description = "Digital Forensics Virtual File System (dfVFS)"
 maintainers = [
     { name = "Log2Timeline maintainers", email = "log2timeline-maintainers@googlegroups.com" },
@@ -41,15 +41,21 @@ dependencies = [
     "libsmdev-python >= 20140529",
     "libsmraw-python >= 20140612",
     "libvhdi-python >= 20201014",
-    "libvmdk-python >= 20140421",
+    "libvmdk-python >= 20221124",
     "libvsapm-python >= 20260713",
     "libvsgpt-python >= 20211115",
     "libvshadow-python >= 20160109",
     "libvslvm-python >= 20160109",
-    "pykeramics >= 0.0.1",
     "pytsk3 >= 20260715",
+]
+
+[project.optional-dependencies]
+all = [
+    "pykeramics >= 0.0.1",
     "xattr >= 0.7.2 ; platform_system != \"Windows\"",
 ]
+keramics = ["pykeramics >= 0.0.1"]
+xattr = ["xattr >= 0.7.2 ; platform_system != \"Windows\""]
 
 [project.urls]
 Documentation = "https://dfvfs.readthedocs.io/en/latest"

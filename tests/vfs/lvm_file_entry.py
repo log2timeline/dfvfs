@@ -124,6 +124,17 @@ class LVMFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "lvm1")
 
+        # Index takes precedence over location, matching lookup order.
+        conflicting_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/",
+            parent=self._raw_path_spec,
+            volume_index=0,
+        )
+        conflicting_entry = self._file_system.GetFileEntryByPathSpec(conflicting_spec)
+        self.assertIsNotNone(conflicting_entry)
+        self.assertEqual(conflicting_entry.name, "lvm1")
+
     def testSize(self):
         """Test the size property."""
         path_spec = path_spec_factory.Factory.NewPathSpec(

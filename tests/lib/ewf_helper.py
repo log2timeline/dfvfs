@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Tests for the EWF image support helper functions."""
 
+import types
 import unittest
 
+from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.lib import ewf_helper
-from dfvfs.path import fake_path_spec
 from dfvfs.path import ewf_path_spec
+from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dfvfs.resolver import context
 from dfvfs.vfs import fake_file_system
 
@@ -59,13 +63,15 @@ class GlobEWFFileTest(shared_test_lib.BaseTestCase):
                 else:
                     second_letter = chr(ord("A") + remainder)
 
-                first_letter = chr(ord(extension[0]) + segment_index)
                 if extension[1] == "x":
+                    first_letter = extension[0]
+                    second_prefix_letter = chr(ord("x") + segment_index)
                     path = (
-                        f"/{filename:s}.{first_letter:s}x{second_letter:s}"
-                        f"{third_letter:s}"
+                        f"/{filename:s}.{first_letter:s}{second_prefix_letter:s}"
+                        f"{second_letter:s}{third_letter:s}"
                     )
                 else:
+                    first_letter = chr(ord(extension[0]) + segment_index)
                     path = (
                         f"/{filename:s}.{first_letter:s}{second_letter:s}"
                         f"{third_letter:s}"
@@ -161,10 +167,10 @@ class GlobEWFFileTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(segment_file_path_specs, expected_segment_file_path_specs)
 
-        # Test multiple segment files: E01-E99,EAA-ZZZ.
+        # Test maximum legal segment files: E01-E99,EAA-ZZZ (14971 segments).
         expected_segment_file_path_specs = []
         file_system = self._BuildFileFakeFileSystem(
-            "ext2.E01", 14970, expected_segment_file_path_specs
+            "ext2.E01", 14971, expected_segment_file_path_specs
         )
         path_spec = fake_path_spec.FakePathSpec(location="/ext2.E01")
         path_spec = ewf_path_spec.EWFPathSpec(parent=path_spec)
@@ -174,17 +180,7 @@ class GlobEWFFileTest(shared_test_lib.BaseTestCase):
             len(segment_file_path_specs), len(expected_segment_file_path_specs)
         )
         self.assertEqual(segment_file_path_specs, expected_segment_file_path_specs)
-
-        # Test multiple segment files: E01-E99,EAA-[ZZ.
-        expected_segment_file_path_specs = []
-        file_system = self._BuildFileFakeFileSystem(
-            "ext2.E01", 14971, expected_segment_file_path_specs
-        )
-        path_spec = fake_path_spec.FakePathSpec(location="/ext2.E01")
-        path_spec = ewf_path_spec.EWFPathSpec(parent=path_spec)
-
-        with self.assertRaises(RuntimeError):
-            segment_file_path_specs = ewf_helper.EWFGlobPathSpec(file_system, path_spec)
+        self.assertEqual(segment_file_path_specs[-1].location, "/ext2.ZZZ")
 
     def testGlobEx01(self):
         """Test the glob function."""
@@ -271,10 +267,22 @@ class GlobEWFFileTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(segment_file_path_specs, expected_segment_file_path_specs)
 
-        # Test multiple segment files: Ex01-Ex99,ExAA-ZxZZ.
+        # Test multiple segment files across ExZZ -> EyAA boundary (776 segments).
         expected_segment_file_path_specs = []
         file_system = self._BuildFileFakeFileSystem(
-            "image.Ex01", 14970, expected_segment_file_path_specs
+            "image.Ex01", 776, expected_segment_file_path_specs
+        )
+        path_spec = fake_path_spec.FakePathSpec(location="/image.Ex01")
+        path_spec = ewf_path_spec.EWFPathSpec(parent=path_spec)
+
+        segment_file_path_specs = ewf_helper.EWFGlobPathSpec(file_system, path_spec)
+        self.assertEqual(segment_file_path_specs, expected_segment_file_path_specs)
+        self.assertEqual(segment_file_path_specs[-1].location, "/image.EyAA")
+
+        # Test maximum legal EWF2 segment files: Ex01-Ex99,ExAA-EzZZ (2127 segments).
+        expected_segment_file_path_specs = []
+        file_system = self._BuildFileFakeFileSystem(
+            "image.Ex01", 2127, expected_segment_file_path_specs
         )
         path_spec = fake_path_spec.FakePathSpec(location="/image.Ex01")
         path_spec = ewf_path_spec.EWFPathSpec(parent=path_spec)
@@ -284,17 +292,7 @@ class GlobEWFFileTest(shared_test_lib.BaseTestCase):
             len(segment_file_path_specs), len(expected_segment_file_path_specs)
         )
         self.assertEqual(segment_file_path_specs, expected_segment_file_path_specs)
-
-        # Test multiple segment files: Ex01-Ex99,ExAA-[xZZ.
-        expected_segment_file_path_specs = []
-        file_system = self._BuildFileFakeFileSystem(
-            "image.Ex01", 14971, expected_segment_file_path_specs
-        )
-        path_spec = fake_path_spec.FakePathSpec(location="/image.Ex01")
-        path_spec = ewf_path_spec.EWFPathSpec(parent=path_spec)
-
-        with self.assertRaises(RuntimeError):
-            segment_file_path_specs = ewf_helper.EWFGlobPathSpec(file_system, path_spec)
+        self.assertEqual(segment_file_path_specs[-1].location, "/image.EzZZ")
 
     def testGlobs01(self):
         """Test the glob function."""
@@ -380,10 +378,10 @@ class GlobEWFFileTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(segment_file_path_specs, expected_segment_file_path_specs)
 
-        # Test multiple segment files: s01-s99,saa-zzz.
+        # Test maximum legal segment files: s01-s99,saa-zzz (5507 segments).
         expected_segment_file_path_specs = []
         file_system = self._BuildFileFakeFileSystem(
-            "image.s01", 5506, expected_segment_file_path_specs
+            "image.s01", 5507, expected_segment_file_path_specs
         )
         path_spec = fake_path_spec.FakePathSpec(location="/image.s01")
         path_spec = ewf_path_spec.EWFPathSpec(parent=path_spec)
@@ -393,17 +391,56 @@ class GlobEWFFileTest(shared_test_lib.BaseTestCase):
             len(segment_file_path_specs), len(expected_segment_file_path_specs)
         )
         self.assertEqual(segment_file_path_specs, expected_segment_file_path_specs)
+        self.assertEqual(segment_file_path_specs[-1].location, "/image.zzz")
 
-        # Test multiple segment files: E01-E99,EAA-[ZZ.
-        expected_segment_file_path_specs = []
-        file_system = self._BuildFileFakeFileSystem(
-            "image.s01", 5507, expected_segment_file_path_specs
+    def testGlobErrorAndNestedParent(self):
+        """Tests EWFGlobPathSpec error cases and nested parent path spec."""
+        resolver_context = context.Context()
+        root_path_spec = fake_path_spec.FakePathSpec(location="/")
+        file_system = fake_file_system.FakeFileSystem(resolver_context, root_path_spec)
+
+        # Missing parent.
+        with self.assertRaises(errors.PathSpecError):
+            ewf_helper.EWFGlobPathSpec(
+                file_system, types.SimpleNamespace(HasParent=lambda: False)
+            )
+
+        # Parent missing location.
+        with self.assertRaises(errors.PathSpecError):
+            ewf_helper.EWFGlobPathSpec(
+                file_system,
+                types.SimpleNamespace(
+                    HasParent=lambda: True, parent=types.SimpleNamespace()
+                ),
+            )
+
+        # Invalid segment extension, trailing dot, and dotless name.
+        for bad_location in ("/image.bad", "/image.", "E01"):
+            test_path_spec = ewf_path_spec.EWFPathSpec(
+                parent=fake_path_spec.FakePathSpec(location=bad_location)
+            )
+            with self.assertRaises(errors.PathSpecError):
+                ewf_helper.EWFGlobPathSpec(file_system, test_path_spec)
+
+        # Nested parent_path_spec (parent_path_spec.parent is not None).
+        nested_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/image.E01", parent=root_path_spec
         )
-        path_spec = fake_path_spec.FakePathSpec(location="/image.s01")
-        path_spec = ewf_path_spec.EWFPathSpec(parent=path_spec)
+        nested_ewf_path_spec = ewf_path_spec.EWFPathSpec(parent=nested_parent)
+        self.assertEqual(
+            ewf_helper.EWFGlobPathSpec(file_system, nested_ewf_path_spec), []
+        )
 
-        with self.assertRaises(RuntimeError):
-            segment_file_path_specs = ewf_helper.EWFGlobPathSpec(file_system, path_spec)
+        # Lowercase .ex01 and uppercase .S01 segment schemes glob cleanly.
+        for first_name in ("image.ex01", "image.S01"):
+            expected = []
+            scheme_fs = self._BuildFileFakeFileSystem(first_name, 3, expected)
+            scheme_spec = ewf_path_spec.EWFPathSpec(
+                parent=fake_path_spec.FakePathSpec(location=f"/{first_name:s}")
+            )
+            self.assertEqual(
+                ewf_helper.EWFGlobPathSpec(scheme_fs, scheme_spec), expected
+            )
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the zip extracted file-like object."""
 
+import lzma
 import os
 import struct
 import tempfile
@@ -19,6 +20,8 @@ from tests.file_io import test_lib
 
 class ZipFileTest(test_lib.SyslogTestCase):
     """Tests a zip extracted file-like object."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -59,7 +62,60 @@ class ZipFileTest(test_lib.SyslogTestCase):
 
         self._TestReadFileObject(file_object)
 
-        # TODO: add tests for read > UNCOMPRESSED_DATA_BUFFER_SIZE
+    def testOpenAndNotOpenedErrors(self):
+        """Tests error handling when opening or using an unopened ZipFile."""
+        file_object = zip_file_io.ZipFile(self._resolver_context, self._zip_path_spec)
+
+        with self.assertRaises(OSError):
+            file_object.read(1)
+        with self.assertRaises(OSError):
+            file_object.seek(0)
+        with self.assertRaises(OSError):
+            file_object.get_offset()
+        with self.assertRaises(OSError):
+            file_object.get_size()
+
+        # Missing entry in ZIP file.
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP,
+            location="/nonexistent",
+            parent=self._zip_path_spec.parent,
+        )
+        missing_file = zip_file_io.ZipFile(self._resolver_context, missing_path_spec)
+        with self.assertRaises(OSError):
+            missing_file.Open()
+
+        # Directory entry in ZIP file.
+        directory_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP,
+            location="/",
+            parent=self._zip_path_spec.parent,
+        )
+        directory_file = zip_file_io.ZipFile(
+            self._resolver_context, directory_path_spec
+        )
+        with self.assertRaises(OSError):
+            directory_file.Open()
+
+    def testLZMAErrorConvertedToOSError(self):
+        """Tests that lzma.LZMAError during read/seek raises OSError."""
+
+        def _RaiseLZMAError(*_args, **_kwargs):
+            """Raises lzma.LZMAError."""
+            raise lzma.LZMAError("corrupt lzma")
+
+        file_object = zip_file_io.ZipFile(self._resolver_context, self._zip_path_spec)
+        file_object.Open()
+        try:
+            file_object._zip_ext_file.read = _RaiseLZMAError
+            with self.assertRaises(OSError):
+                file_object.read(4)
+
+            file_object._zip_ext_file.seek = _RaiseLZMAError
+            with self.assertRaises(OSError):
+                file_object.seek(0)
+        finally:
+            file_object.close()
 
 
 class ZipFileUnsupportedEntryTest(test_lib.SyslogTestCase):
@@ -147,6 +203,9 @@ class ZipFileUnsupportedEntryTest(test_lib.SyslogTestCase):
             try:
                 with self.assertRaises(OSError):
                     file_object.read()
+                if relative_offset == 0:
+                    with self.assertRaises(OSError):
+                        file_object.seek(500, os.SEEK_SET)
             finally:
                 file_object.close()
                 self._resolver_context.Empty()
@@ -180,6 +239,84 @@ class ZipFileUnsupportedEntryTest(test_lib.SyslogTestCase):
         # Overwriting a byte in the middle of the deflate stream results in
         # data that decompresses but does not match the CRC-32.
         self._TestReadCorruptedData(256)
+
+    def testReadClampsToHeaderSize(self):
+        """Tests that ZipFile.read() clamps reads to _uncompressed_stream_size."""
+        test_path = self._GetTestFilePath(["zip", "syslog.zip"])
+        self._SkipIfPathNotExists(test_path)
+
+        zip_path_spec = self._GetZipPathSpec(test_path)
+        file_object = zip_file_io.ZipFile(self._resolver_context, zip_path_spec)
+        file_object.Open()
+        try:
+            # Simulate a forged central directory header claiming a smaller size.
+            setattr(file_object, "_uncompressed_stream_size", 16)
+            data = file_object.read()
+            self.assertEqual(len(data), 16)
+            self.assertEqual(file_object.read(10), b"")
+
+            file_object.seek(20, os.SEEK_SET)
+            self.assertEqual(file_object.read(10), b"")
+
+            # Seeking to or past _uncompressed_stream_size must not drive
+            # _zip_ext_file.seek() past the declared header size.
+            ext_file = getattr(file_object, "_zip_ext_file")
+            seek_calls = []
+            original_seek = ext_file.seek
+
+            def _RecordingSeek(offset, whence=os.SEEK_SET):
+                """Records underlying ZipExtFile.seek calls."""
+                seek_calls.append((offset, whence))
+                return original_seek(offset, whence)
+
+            ext_file.seek = _RecordingSeek
+            file_object.seek(0, os.SEEK_END)
+            file_object.seek(100, os.SEEK_SET)
+            self.assertEqual(seek_calls, [])
+            self.assertEqual(file_object.read(10), b"")
+
+            # ValueError during read is converted to OSError.
+            def _RaiseValueError(_size=-1):
+                """Simulates malformed LZMA properties raising ValueError."""
+                raise ValueError("invalid properties")
+
+            setattr(file_object, "_current_offset", 0)
+            ext_file.read = _RaiseValueError
+            with self.assertRaises(OSError):
+                file_object.read(4)
+        finally:
+            file_object.close()
+
+        # Compressed entry exceeding _MAXIMUM_UNCOMPRESSED_SIZE raises OSError.
+        capped_zip = zip_file_io.ZipFile(self._resolver_context, zip_path_spec)
+        setattr(capped_zip, "_MAXIMUM_UNCOMPRESSED_SIZE", 16)
+        with self.assertRaises(OSError):
+            capped_zip.Open()
+
+        # ZIP_LZMA entry with oversized dictionary size raises OSError on Open().
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_directory:
+            lzma_zip_path = os.path.join(temp_directory, "lzma_bomb.zip")
+            with zipfile.ZipFile(
+                lzma_zip_path, "w", compression=zipfile.ZIP_LZMA
+            ) as zf:
+                zf.writestr("syslog", b"hello lzma")
+
+            with open(lzma_zip_path, "rb") as handle:
+                raw_zip = bytearray(handle.read())
+            with zipfile.ZipFile(lzma_zip_path, "r") as zf:
+                info = zf.getinfo("syslog")
+            name_len, extra_len = struct.unpack(
+                "<HH", raw_zip[info.header_offset + 26 : info.header_offset + 30]
+            )
+            data_off = info.header_offset + 30 + name_len + extra_len
+            # Overwrite 4-byte LZMA dictionary size with 0xFFFFFFFF (4 GiB).
+            raw_zip[data_off + 5 : data_off + 9] = struct.pack("<I", 0xFFFFFFFF)
+            with open(lzma_zip_path, "wb") as handle:
+                handle.write(raw_zip)
+
+            bomb_spec = self._GetZipPathSpec(lzma_zip_path)
+            with self.assertRaises(OSError):
+                zip_file_io.ZipFile(self._resolver_context, bomb_spec).Open()
 
 
 if __name__ == "__main__":

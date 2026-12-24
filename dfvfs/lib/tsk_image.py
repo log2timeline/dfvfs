@@ -1,6 +1,7 @@
 """Helper functions for SleuthKit (TSK) image support."""
 
 import os
+
 import pytsk3
 
 
@@ -51,10 +52,26 @@ class TSKFileSystemImage(pytsk3.Img_Info):
 
         Returns:
           bytes: data read.
+
+        Raises:
+          OSError: if the image object has been closed.
         """
+        if not self._file_object:
+            raise OSError("Not opened.")
+
         self._file_object.seek(offset, os.SEEK_SET)
         return self._file_object.read(size)
 
     def get_size(self):
-        """Retrieves the size."""
+        """Retrieves the size.
+
+        Returns:
+          int: size of the image in bytes.
+
+        Raises:
+          OSError: if the image object has been closed.
+        """
+        if not self._file_object:
+            raise OSError("Not opened.")
+
         return self._file_object.get_size()

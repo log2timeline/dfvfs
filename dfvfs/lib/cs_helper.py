@@ -1,7 +1,6 @@
 """Helper function for Core Storage (CS) support."""
 
-_CS_LOCATION_PREFIX = "/cs"
-_CS_LOCATION_PREFIX_LENGTH = len(_CS_LOCATION_PREFIX)
+from dfvfs.lib import image_helper
 
 
 def CSPathSpecGetVolumeIndex(path_spec):
@@ -13,24 +12,25 @@ def CSPathSpecGetVolumeIndex(path_spec):
     Returns:
       int: volume index or None if not available.
     """
-    volume_index = getattr(path_spec, "volume_index", None)
+    return image_helper.GetPathSpecIndex(path_spec, "volume_index", "/cs")
 
-    if volume_index is None:
-        location = getattr(path_spec, "location", None)
 
-        if location is None or not location.startswith(_CS_LOCATION_PREFIX):
-            return None
+def CSOpenVolume(fvde_volume, path_spec, file_object, key_chain):
+    """Opens the Core Storage volume using the path specification.
 
-        volume_index = None
-        try:
-            volume_index = int(location[_CS_LOCATION_PREFIX_LENGTH:], 10) - 1
-        except ValueError:
-            pass
+    Args:
+      fvde_volume (pyfvde.volume): Core Storage volume.
+      path_spec (PathSpec): path specification.
+      file_object (FileIO): file-like object.
+      key_chain (KeyChain): key chain.
+    """
+    encrypted_root_plist = getattr(
+        path_spec, "encrypted_root_plist", None
+    ) or key_chain.GetCredential(path_spec, "encrypted_root_plist")
+    if encrypted_root_plist:
+        fvde_volume.read_encrypted_root_plist(encrypted_root_plist)
 
-        if volume_index is None or volume_index < 0:
-            return None
-
-    return volume_index
+    fvde_volume.open_file_object(file_object)
 
 
 def CSUnlockLogicalVolume(fvde_logical_volume, path_spec, key_chain):
@@ -46,11 +46,15 @@ def CSUnlockLogicalVolume(fvde_logical_volume, path_spec, key_chain):
     """
     is_locked = fvde_logical_volume.is_locked()
     if is_locked:
-        password = key_chain.GetCredential(path_spec, "password")
+        password = getattr(path_spec, "password", None) or key_chain.GetCredential(
+            path_spec, "password"
+        )
         if password:
             fvde_logical_volume.set_password(password)
 
-        recovery_password = key_chain.GetCredential(path_spec, "recovery_password")
+        recovery_password = getattr(
+            path_spec, "recovery_password", None
+        ) or key_chain.GetCredential(path_spec, "recovery_password")
         if recovery_password:
             fvde_logical_volume.set_recovery_password(recovery_password)
 

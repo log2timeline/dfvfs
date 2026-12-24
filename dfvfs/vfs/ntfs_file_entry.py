@@ -181,9 +181,15 @@ class NTFSFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
+            for (
+                path_spec,
+                fsntfs_sub_file_entry,
+            ) in self._directory.GetEntriesWithFileEntries():
                 yield NTFSFileEntry(
-                    self._resolver_context, self._file_system, path_spec
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    fsntfs_file_entry=fsntfs_sub_file_entry,
                 )
 
     def _IsDevice(self, file_attribute_flags):
@@ -296,23 +302,7 @@ class NTFSFileEntry(file_entry.FileEntry):
         Returns:
           list[Extent]: the extents.
         """
-        extents = []
-        for extent_index in range(self._fsntfs_file_entry.number_of_extents):
-            extent_offset, extent_size, extent_flags = (
-                self._fsntfs_file_entry.get_extent(extent_index)
-            )
-
-            if extent_flags & 0x1:
-                extent_type = definitions.EXTENT_TYPE_SPARSE
-            else:
-                extent_type = definitions.EXTENT_TYPE_DATA
-
-            data_stream_extent = extent.Extent(
-                extent_type=extent_type, offset=extent_offset, size=extent_size
-            )
-            extents.append(data_stream_extent)
-
-        return extents
+        return extent.GetExtentsFromLibyalObject(self._fsntfs_file_entry)
 
     def GetFileObject(self, data_stream_name=""):
         """Retrieves a file-like object of a specific data stream.
@@ -330,42 +320,46 @@ class NTFSFileEntry(file_entry.FileEntry):
         ):
             return None
 
+        if data_stream_name and not self.HasDataStream(data_stream_name):
+            return None
+
         path_spec = self.path_spec
         if data_stream_name:
             # Make sure to make the changes on a shallow copy of the path
             # specification, so we do not alter self.path_spec.
             path_spec = copy.copy(path_spec)
             setattr(path_spec, "data_stream", data_stream_name)
+        elif getattr(path_spec, "data_stream", None):
+            path_spec = copy.copy(path_spec)
+            setattr(path_spec, "data_stream", None)
 
         return resolver.Resolver.OpenFileObject(
             path_spec, resolver_context=self._resolver_context
         )
 
     def GetLinkedFileEntry(self):
-        """Retrieves the linked file entry, e.g. for a symbolic link.
+        """Retrieves the linked file entry, for example for a symbolic link.
 
         Returns:
           NTFSFileEntry: linked file entry or None.
         """
-        if self._link:
+        link = self._GetLink()
+        if not link:
             return None
 
-        # TODO: is there a way to determine the MFT entry here?
-        link_mft_entry = None
+        if len(link) >= 2 and link[1] == ":":
+            resolved_link = link
+        else:
+            resolved_link = self._ResolveSymbolicLinkTarget(link)
+
+        if not resolved_link:
+            return None
 
         parent_path_spec = getattr(self.path_spec, "parent", None)
         path_spec = ntfs_path_spec.NTFSPathSpec(
-            location=self._link, parent=parent_path_spec
+            location=resolved_link, parent=parent_path_spec
         )
-
-        is_root = bool(
-            self._link == self._file_system.LOCATION_ROOT
-            or link_mft_entry == self._file_system.MFT_ENTRY_ROOT_DIRECTORY
-        )
-
-        return NTFSFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetNTFSFileEntry(self):
         """Retrieves the NTFS file entry.
@@ -381,14 +375,25 @@ class NTFSFileEntry(file_entry.FileEntry):
         Returns:
           NTFSFileEntry: parent file entry or None if not available.
         """
+        if self._is_root:
+            return None
+
         location = getattr(self.path_spec, "location", None)
+        parent_location = None
         if location is not None:
             parent_location = self._file_system.DirnamePath(location)
             if parent_location == "":
                 parent_location = self._file_system.PATH_SEPARATOR
 
-        parent_file_reference = None
+        parent_path_spec = getattr(self.path_spec, "parent", None)
         mft_attribute = getattr(self.path_spec, "mft_attribute", None)
+        if mft_attribute is None and parent_location is not None:
+            path_spec = ntfs_path_spec.NTFSPathSpec(
+                location=parent_location, parent=parent_path_spec
+            )
+            return self._file_system.GetFileEntryByPathSpec(path_spec)
+
+        parent_file_reference = None
         if mft_attribute is not None:
             parent_file_reference = (
                 self._fsntfs_file_entry.get_parent_file_reference_by_attribute_index(
@@ -404,8 +409,13 @@ class NTFSFileEntry(file_entry.FileEntry):
         parent_mft_entry = (
             parent_file_reference & self._FILE_REFERENCE_MFT_ENTRY_BITMASK
         )
+        mft_entry = getattr(self.path_spec, "mft_entry", None)
+        if (
+            mft_entry == self._file_system.MFT_ENTRY_ROOT_DIRECTORY
+            and parent_mft_entry == self._file_system.MFT_ENTRY_ROOT_DIRECTORY
+        ):
+            return None
 
-        parent_path_spec = getattr(self.path_spec, "parent", None)
         # TODO: determine and pass the mft_attribute of the parent
         # for a faster resolve of the file entry.
         path_spec = ntfs_path_spec.NTFSPathSpec(
@@ -414,26 +424,21 @@ class NTFSFileEntry(file_entry.FileEntry):
             parent=parent_path_spec,
         )
 
-        # TODO: handle parent correctly use attribute index?
-        is_root = bool(
-            parent_location == self._file_system.LOCATION_ROOT
-            or parent_mft_entry == self._file_system.MFT_ENTRY_ROOT_DIRECTORY
-        )
-
-        return NTFSFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetSecurityDescriptor(self):
         """Retrieves the security descriptor.
 
         Returns:
-          pyfwnt.security_descriptor: security descriptor.
+          pyfwnt.security_descriptor: security descriptor or None if not
+              available.
         """
+        security_descriptor_data = self._fsntfs_file_entry.security_descriptor_data
+        if not security_descriptor_data:
+            return None
+
         fwnt_security_descriptor = pyfwnt.security_descriptor()
-        fwnt_security_descriptor.copy_from_byte_stream(
-            self._fsntfs_file_entry.security_descriptor_data
-        )
+        fwnt_security_descriptor.copy_from_byte_stream(security_descriptor_data)
 
         return fwnt_security_descriptor
 
