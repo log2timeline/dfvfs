@@ -183,7 +183,7 @@ class LVMFileSystem(file_system.FileSystem):
         if (
             volume_index is None
             and location is not None
-            and len(location) > 5
+            and len(location) > 6
             and location[:5] == "/lvm{"
             and location[-1] == "}"
         ):

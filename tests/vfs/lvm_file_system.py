@@ -306,6 +306,15 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
         volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
         self.assertIsNone(volume_index)
 
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/lvm{}",
+            parent=self._raw_path_spec,
+        )
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertIsNone(volume_index)
+
 
 if __name__ == "__main__":
     unittest.main()

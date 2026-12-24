@@ -81,6 +81,21 @@ class LVMFileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
 
+        # The volume index is determined from the path specification.
+        for name, kwargs in (
+            ("lvm1", {"volume_index": 0}),
+            ("lvm2", {"location": "/lvm{UbmaM4-4OCn-m0mb-uw5D-kCjp-2hi1-M6kWCX}"}),
+        ):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_LVM, parent=self._raw_path_spec, **kwargs
+            )
+            file_entry = lvm_file_entry.LVMFileEntry(
+                self._resolver_context, self._file_system, path_spec
+            )
+
+            self.assertEqual(file_entry.name, name)
+            self.assertIsNotNone(file_entry.GetParentFileEntry())
+
     # TODO: test _GetDirectory
     # TODO: test _GetSubFileEntries
 

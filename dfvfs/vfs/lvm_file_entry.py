@@ -38,6 +38,8 @@ class LVMFileEntry(file_entry.FileEntry):
           BackEndError: when LVM logical volume is missing for a non-virtual file
               entry.
         """
+        if not is_virtual and volume_index is None:
+            volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
         if not is_virtual and vslvm_logical_volume is None:
             vslvm_logical_volume = file_system.GetLVMLogicalVolumeByPathSpec(path_spec)
         if not is_virtual and vslvm_logical_volume is None:
