@@ -67,6 +67,19 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
         self._bde_volume = bde_volume
         self._file_object = file_object
 
+    def FileEntryExistsByPathSpec(self, path_spec):
+        """Determines if a file entry for a path specification exists.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          bool: True if the file entry exists.
+        """
+        return super().FileEntryExistsByPathSpec(
+            path_spec
+        ) and bde_helper.BDEVolumeMatchesPathSpec(self._bde_volume, path_spec)
+
     def GetBDEVolume(self):
         """Retrieves the BDE volume.
 
