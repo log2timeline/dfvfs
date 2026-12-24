@@ -458,6 +458,9 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
                 if (
                     first_identifier > last_identifier
                     or (last_identifier - first_identifier) > self._MAXIMUM_RANGE_SIZE
+                    or len(volume_identifiers)
+                    + (last_identifier - first_identifier + 1)
+                    > self._MAXIMUM_RANGE_SIZE
                 ):
                     raise ValueError(
                         f"Invalid volume identifiers range: {identifiers_range:s}."
@@ -473,6 +476,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
                 try:
                     volume_identifier = int(identifier, 10)
                 except ValueError:
+                    raise ValueError(
+                        f"Invalid volume identifier range: {identifiers_range:s}."
+                    )
+
+                if (
+                    volume_identifier not in volume_identifiers
+                    and len(volume_identifiers) >= self._MAXIMUM_RANGE_SIZE
+                ):
                     raise ValueError(
                         f"Invalid volume identifier range: {identifiers_range:s}."
                     )
@@ -690,7 +701,9 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
 
             try:
                 selected_volumes = self._ReadSelectedVolumes(
-                    volume_system, prefix=prefix
+                    volume_system,
+                    prefix=prefix,
+                    allowed_identifiers=volume_identifiers,
                 )
                 if not selected_volumes or not set(selected_volumes).difference(
                     volume_identifiers
@@ -709,12 +722,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
 
         return selected_volumes
 
-    def _ReadSelectedVolumes(self, volume_system, prefix="v"):
+    def _ReadSelectedVolumes(self, volume_system, prefix="v", allowed_identifiers=None):
         """Reads the selected volumes provided by the user.
 
         Args:
           volume_system (VolumeSystem): volume system.
           prefix (Optional[str]): volume identifier prefix.
+          allowed_identifiers (Optional[list[str]]): selectable volume
+              identifiers, defaulting to all volumes in volume_system.
 
         Returns:
           list[str]: selected volume identifiers including prefix.
@@ -734,6 +749,8 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
         )
 
         if selected_volumes == ["all"]:
+            if allowed_identifiers is not None:
+                return list(allowed_identifiers)
             return volume_system.volume_identifiers
 
         return selected_volumes

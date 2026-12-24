@@ -116,16 +116,15 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
                 name,
                 zip_info,
                 is_directory,
-                lambda member: member.is_dir(),
-                trailing_slash_for_directories=True,
+                self._IsArchiveMemberDirectory,
             )
 
-        self._children_by_directory = {
-            directory_path: list(children.values())
-            for directory_path, children in children_by_directory.items()
-        }
-        self._directory_paths = directory_paths
-        self._members_by_path = members_by_path
+        self._FinalizeArchiveIndex(
+            children_by_directory,
+            directory_paths,
+            members_by_path,
+            trailing_slash_for_directories=True,
+        )
 
     def GetZipFile(self):
         """Retrieves the ZIP file object.

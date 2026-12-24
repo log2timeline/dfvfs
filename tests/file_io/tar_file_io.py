@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the TAR extracted file-like object."""
 
+import io
 import tarfile
 import unittest
 
+from dfvfs.file_io import fake_file_io
 from dfvfs.file_io import tar_file_io
 from dfvfs.lib import definitions
 from dfvfs.path import factory as path_spec_factory
@@ -91,7 +93,26 @@ class TARFileTest(test_lib.SyslogTestCase):
             with self.assertRaises(OSError):
                 open_file.read(1)
             open_file._current_offset = 0
-            self.assertEqual(len(open_file.read()), open_file.get_size())
+            self.assertEqual(open_file.read(0), b"")
+            all_data = open_file.read(-1)
+            self.assertEqual(len(all_data), open_file.get_size())
+            self.assertEqual(open_file.read(), b"")
+            self.assertEqual(open_file.read(16), b"")
+
+            # Sequential reads do not redundantly seek the underlying reader.
+            seek_calls = []
+            original_seek = open_file._tar_ext_file.seek
+
+            def _CountingSeek(offset, whence=0):
+                """Records seek calls on the underlying tarfile reader."""
+                seek_calls.append((offset, whence))
+                return original_seek(offset, whence)
+
+            open_file._tar_ext_file.seek = _CountingSeek
+            open_file.seek(0)
+            self.assertEqual(len(open_file.read(10)), 10)
+            self.assertEqual(len(open_file.read(10)), 10)
+            self.assertEqual(len(seek_calls), 1)
 
             # Truncated TAR member read raises OSError instead of tarfile.ReadError.
             def _RaiseReadError(_size=-1):
@@ -104,6 +125,49 @@ class TARFileTest(test_lib.SyslogTestCase):
                 open_file.read(16)
         finally:
             open_file.close()
+
+        # Oversized sparse PAX TAR member and negative size are rejected on Open.
+        for pax_headers in (
+            {
+                "GNU.sparse.major": "1",
+                "GNU.sparse.minor": "0",
+                "GNU.sparse.name": "bomb.bin",
+                "GNU.sparse.realsize": str(2 * 1024 * 1024 * 1024),
+                "GNU.sparse.map": "0,0",
+            },
+            {
+                "GNU.sparse.major": "1",
+                "GNU.sparse.minor": "0",
+                "GNU.sparse.name": "neg.bin",
+                "GNU.sparse.realsize": "-10",
+                "GNU.sparse.map": "0,0",
+            },
+        ):
+            sparse_buffer = io.BytesIO()
+            with tarfile.open(
+                fileobj=sparse_buffer, mode="w", format=tarfile.PAX_FORMAT
+            ) as archive:
+                info = tarfile.TarInfo(pax_headers["GNU.sparse.name"])
+                info.size = 0
+                info.pax_headers = pax_headers
+                archive.addfile(info, io.BytesIO(b""))
+
+            sparse_parent = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAKE,
+                location=f"/{pax_headers['GNU.sparse.name']:s}.tar",
+            )
+            sparse_io = fake_file_io.FakeFile(
+                self._resolver_context, sparse_parent, sparse_buffer.getvalue()
+            )
+            sparse_io.Open()
+            self._resolver_context.CacheFileObject(sparse_parent, sparse_io)
+            sparse_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location=f"/{pax_headers['GNU.sparse.name']:s}",
+                parent=sparse_parent,
+            )
+            with self.assertRaises(OSError):
+                tar_file_io.TARFile(self._resolver_context, sparse_spec).Open()
 
 
 if __name__ == "__main__":

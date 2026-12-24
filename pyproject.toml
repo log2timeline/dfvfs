@@ -18,7 +18,6 @@ classifiers = [
 ]
 requires-python = ">=3.10"
 dependencies = [
-    "PyYAML >= 3.10",
     "dfdatetime >= 20260730",
     "dtfabric >= 20230518",
     "libbde-python >= 20220121",

@@ -82,6 +82,21 @@ class APFSFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
+        for bad_id in (
+            -1,
+            True,
+            (1 << 64) + self._IDENTIFIER_PASSWORDS_TXT,
+            (1 << 64) + file_system.ROOT_DIRECTORY_IDENTIFIER,
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_APFS,
+                identifier=bad_id,
+                parent=self._apfs_container_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetAPFSFileEntryByPathSpec(bad_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = apfs_file_system.APFSFileSystem(

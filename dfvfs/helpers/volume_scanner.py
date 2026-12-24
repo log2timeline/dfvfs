@@ -447,6 +447,7 @@ class VolumeScanner:
             return []
 
         normalized_volume_identifiers = []
+        seen_volume_identifiers = set()
         for volume_identifier in volume_identifiers:
             if isinstance(volume_identifier, int):
                 volume_identifier = f"{prefix:s}{volume_identifier:d}"
@@ -468,7 +469,9 @@ class VolumeScanner:
                     f"Volume missing for identifier: {volume_identifier:s}."
                 )
 
-            normalized_volume_identifiers.append(volume_identifier)
+            if volume_identifier not in seen_volume_identifiers:
+                seen_volume_identifiers.add(volume_identifier)
+                normalized_volume_identifiers.append(volume_identifier)
 
         return normalized_volume_identifiers
 
@@ -535,7 +538,14 @@ class VolumeScanner:
                 raise errors.UserAbort("Volume scan aborted.")
 
         if is_unlocked:
-            self._source_scanner.Scan(scan_context, scan_path_spec=scan_node.path_spec)
+            try:
+                self._source_scanner.Scan(
+                    scan_context, scan_path_spec=scan_node.path_spec
+                )
+            except (ValueError, errors.BackEndError) as exception:
+                raise errors.ScannerError(
+                    f"Unable to scan source with error: {exception!s}"
+                )
 
     def _ScanFileSystem(self, scan_node, base_path_specs):
         """Scans a file system scan node for file systems.

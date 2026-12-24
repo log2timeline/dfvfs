@@ -1,6 +1,7 @@
 """The HFS file entry implementation."""
 
 import copy
+import stat
 
 from dfdatetime import hfs_time as dfdatetime_hfs_time
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -81,18 +82,22 @@ class HFSFileEntry(file_entry.FileEntry):
         file_mode = fshfs_file_entry.file_mode
         if file_mode is not None:
             self.entry_type = self._ENTRY_TYPES.get(file_mode & 0xF000, None)
-        elif is_root or fshfs_file_entry.number_of_sub_file_entries > 0:
-            self.entry_type = definitions.FILE_ENTRY_TYPE_DIRECTORY
         else:
-            has_resource_fork = getattr(fshfs_file_entry, "has_resource_fork", None)
-            if (fshfs_file_entry.size is not None and fshfs_file_entry.size > 0) or (
-                # pylint: disable=not-callable
-                callable(has_resource_fork)
-                and has_resource_fork()
-            ):
-                self.entry_type = definitions.FILE_ENTRY_TYPE_FILE
+            self.entry_type = None
+
+        if self.entry_type is None:
+            if is_root or fshfs_file_entry.number_of_sub_file_entries > 0:
+                self.entry_type = definitions.FILE_ENTRY_TYPE_DIRECTORY
             else:
-                self.entry_type = None
+                has_resource_fork = getattr(fshfs_file_entry, "has_resource_fork", None)
+                if (
+                    fshfs_file_entry.size is not None and fshfs_file_entry.size > 0
+                ) or (
+                    # pylint: disable=not-callable
+                    callable(has_resource_fork)
+                    and has_resource_fork()
+                ):
+                    self.entry_type = definitions.FILE_ENTRY_TYPE_FILE
 
     def _GetAttributes(self):
         """Retrieves the attributes.
@@ -165,7 +170,8 @@ class HFSFileEntry(file_entry.FileEntry):
         stat_attribute.device_number = self._fshfs_file_entry.device_number
         stat_attribute.group_identifier = self._fshfs_file_entry.group_identifier
         stat_attribute.inode_number = self._fshfs_file_entry.identifier
-        stat_attribute.mode = self._fshfs_file_entry.file_mode
+        file_mode = self._fshfs_file_entry.file_mode
+        stat_attribute.mode = stat.S_IMODE(file_mode) if file_mode is not None else None
         stat_attribute.number_of_links = self._fshfs_file_entry.number_of_links
         stat_attribute.owner_identifier = self._fshfs_file_entry.owner_identifier
         stat_attribute.size = self._fshfs_file_entry.size
@@ -278,15 +284,12 @@ class HFSFileEntry(file_entry.FileEntry):
         Returns:
           FileIO: a file-like object or None if not available.
         """
-        if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE or (
-            data_stream_name and data_stream_name != "rsrc"
-        ):
-            return None
-
-        if (
-            data_stream_name == "rsrc"
-            and not self._fshfs_file_entry.has_resource_fork()
-        ):
+        if data_stream_name:
+            if data_stream_name != "rsrc":
+                return None
+            if not self._fshfs_file_entry.has_resource_fork():
+                return None
+        elif self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
             return None
 
         path_spec = self.path_spec

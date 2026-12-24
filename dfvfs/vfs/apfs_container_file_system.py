@@ -34,7 +34,9 @@ class APFSContainerFileSystem(file_system.FileSystem):
         Raises:
           OSError: if the close failed.
         """
-        self._fsapfs_container = None
+        if self._fsapfs_container is not None:
+            self._fsapfs_container.close()
+            self._fsapfs_container = None
         self._file_object = None
 
     def _Open(self, mode="rb"):

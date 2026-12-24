@@ -94,25 +94,29 @@ class ZipFile(file_io.FileIO):
             )
 
         if zip_info.compress_type == zipfile.ZIP_LZMA and zip_file.fp is not None:
-            zip_file.fp.seek(zip_info.header_offset + 26, os.SEEK_SET)
-            local_header_lengths = zip_file.fp.read(4)
-            if len(local_header_lengths) == 4:
-                name_length, extra_length = struct.unpack("<HH", local_header_lengths)
-                zip_file.fp.seek(
-                    zip_info.header_offset + 30 + name_length + extra_length,
-                    os.SEEK_SET,
-                )
-                lzma_header = zip_file.fp.read(9)
-                if len(lzma_header) == 9:
-                    _, properties_size = struct.unpack("<HH", lzma_header[:4])
-                    if properties_size != 5:
-                        raise OSError("Invalid ZIP LZMA properties size.")
-                    dictionary_size = struct.unpack("<I", lzma_header[5:9])[0]
-                    if dictionary_size > self._MAXIMUM_LZMA_DICTIONARY_SIZE:
-                        raise OSError(
-                            f"ZIP LZMA dictionary size exceeds maximum: "
-                            f"{self._MAXIMUM_LZMA_DICTIONARY_SIZE:d}."
-                        )
+            # pylint: disable=protected-access
+            with zip_file._lock:
+                zip_file.fp.seek(zip_info.header_offset + 26, os.SEEK_SET)
+                local_header_lengths = zip_file.fp.read(4)
+                if len(local_header_lengths) == 4:
+                    name_length, extra_length = struct.unpack(
+                        "<HH", local_header_lengths
+                    )
+                    zip_file.fp.seek(
+                        zip_info.header_offset + 30 + name_length + extra_length,
+                        os.SEEK_SET,
+                    )
+                    lzma_header = zip_file.fp.read(9)
+                    if len(lzma_header) == 9:
+                        _, properties_size = struct.unpack("<HH", lzma_header[:4])
+                        if properties_size != 5:
+                            raise OSError("Invalid ZIP LZMA properties size.")
+                        dictionary_size = struct.unpack("<I", lzma_header[5:9])[0]
+                        if dictionary_size > self._MAXIMUM_LZMA_DICTIONARY_SIZE:
+                            raise OSError(
+                                f"ZIP LZMA dictionary size exceeds maximum: "
+                                f"{self._MAXIMUM_LZMA_DICTIONARY_SIZE:d}."
+                            )
 
         try:
             # The open can fail if the file path in the local file header
@@ -129,7 +133,6 @@ class ZipFile(file_io.FileIO):
         self._zip_ext_file = zip_ext_file
 
         self._uncompressed_stream_size = self._zip_info.file_size
-        self._zip_ext_file.seek(0, os.SEEK_SET)
 
     # Note: that the following functions do not follow the style guide
     # because they are part of the file-like object interface.

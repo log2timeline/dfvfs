@@ -11,30 +11,8 @@ class KeramicsResolverHelper(resolver_helper.ResolverHelper):
     """Keramics resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_KERAMICS
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return keramics_file_io.KeramicsFile(resolver_context, path_spec)
-
-    def NewFileSystem(self, resolver_context, path_spec):
-        """Creates a new file system object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileSystem: file system.
-        """
-        return keramics_file_system.KeramicsFileSystem(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = keramics_file_io.KeramicsFile
+    _FILE_SYSTEM_CLASS = keramics_file_system.KeramicsFileSystem
 
 
 manager.ResolverHelperManager.RegisterHelper(KeramicsResolverHelper())

@@ -10,18 +10,7 @@ class QCOWResolverHelper(resolver_helper.ResolverHelper):
     """QCOW image resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_QCOW
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return qcow_file_io.QCOWFile(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = qcow_file_io.QCOWFile
 
 
 manager.ResolverHelperManager.RegisterHelper(QCOWResolverHelper())

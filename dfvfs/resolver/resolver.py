@@ -30,7 +30,7 @@ class Resolver:
         Returns:
           str: filesystem path without a leading '\\\\?\\' drive or UNC prefix.
         """
-        if path.startswith("\\\\?\\UNC\\"):
+        if path[:8].upper() == "\\\\?\\UNC\\":
             return f"\\\\{path[8:]:s}"
         if path.startswith("\\\\?\\") and len(path) >= 6 and path[5] == ":":
             return path[4:]
@@ -123,15 +123,6 @@ class Resolver:
             and path_spec_object.parent.type_indicator
             == definitions.TYPE_INDICATOR_MOUNT
         ):
-            if preserve_os_mount:
-                cls._ResolveMountPoint(
-                    path_spec_object,
-                    resolver_context,
-                    preserve_os_mount=False,
-                    visited_mount_points=set(visited_mount_points),
-                )
-                return path_spec_object
-
             mount_path_spec = cls._ResolveMountPoint(
                 path_spec_object.parent,
                 resolver_context,
@@ -149,12 +140,19 @@ class Resolver:
             if location is None:
                 raise errors.PathSpecError("Path specification missing location.")
 
+            if not isinstance(location, str) or "\x00" in location:
+                raise errors.PathSpecError("Invalid path specification location.")
+
             if not location.startswith(os.path.sep):
                 raise errors.AccessError(
                     f"Location: {path_spec_object.location:s} outside mount point."
                 )
 
-            mount_path = mount_path_spec.location
+            mount_path = getattr(mount_path_spec, "location", None)
+            if not isinstance(mount_path, str) or "\x00" in mount_path:
+                raise errors.MountPointError(
+                    "Unsupported mount point path specification."
+                )
             if mount_path and mount_path[-1] == os.path.sep:
                 mount_path = mount_path[:-1]
 
@@ -178,7 +176,11 @@ class Resolver:
             stripped_location = location.rstrip(separators)
             stripped_joined_location = joined_location.rstrip(separators)
             target_location = resolved_location
-            if stripped_location and stripped_joined_location:
+            if (
+                stripped_location
+                and stripped_location == location
+                and stripped_joined_location
+            ):
                 joined_parent, link_name = os.path.split(stripped_joined_location)
                 if link_name and link_name not in (".", ".."):
                     resolved_parent = cls.ResolveRealPath(joined_parent or os.path.sep)
@@ -198,6 +200,9 @@ class Resolver:
                             )
 
                         target_location = candidate_link
+
+            if preserve_os_mount:
+                return path_spec_object
 
             return os_path_spec.OSPathSpec(location=target_location)
 

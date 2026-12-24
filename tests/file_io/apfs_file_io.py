@@ -172,13 +172,22 @@ class APFSFileTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(OSError):
             apfs_file_io.APFSFile(self._resolver_context, missing_path_spec).Open()
 
+        # Opening a directory raises OSError.
+        dir_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_APFS,
+            location="/a_directory",
+            parent=self._apfs_container_path_spec,
+        )
+        with self.assertRaises(OSError):
+            apfs_file_io.APFSFile(self._resolver_context, dir_path_spec).Open()
+
         # Synthetic file entry with GetAPFSFileEntry returning None.
 
         original_open_file_system = resolver.Resolver.OpenFileSystem
         resolver.Resolver.OpenFileSystem = classmethod(
             lambda _cls, _path_spec, resolver_context=None: types.SimpleNamespace(
                 GetFileEntryByPathSpec=lambda _path_spec: types.SimpleNamespace(
-                    GetAPFSFileEntry=lambda: None
+                    IsFile=lambda: True, GetAPFSFileEntry=lambda: None
                 )
             )
         )

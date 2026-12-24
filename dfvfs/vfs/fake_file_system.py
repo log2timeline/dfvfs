@@ -71,6 +71,9 @@ class FakeFileSystem(file_system.FileSystem):
           ValueError: if the file data is set but the file entry type is not a file
               or if the link data is set but the file entry type is not a link.
         """
+        if path:
+            path = self.JoinPath([path])
+
         if path in self._paths:
             raise KeyError(f"File entry already set for path: {path:s}.")
 
@@ -103,7 +106,10 @@ class FakeFileSystem(file_system.FileSystem):
         Returns:
           bool: True if the file entry exists.
         """
-        return bool(path and path in self._paths)
+        if not path:
+            return False
+        normalized_path = self.JoinPath([path])
+        return normalized_path in self._paths
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.
@@ -140,6 +146,8 @@ class FakeFileSystem(file_system.FileSystem):
         Returns:
           bytes: data or None if not available.
         """
+        if path:
+            path = self.JoinPath([path])
         _, path_data = self._paths.get(path, (None, None))
         return path_data
 
@@ -154,6 +162,9 @@ class FakeFileSystem(file_system.FileSystem):
         """
         if path is None:
             return None
+
+        if path:
+            path = self.JoinPath([path])
 
         file_entry_type, _ = self._paths.get(path, (None, None))
         if not file_entry_type:
@@ -180,14 +191,6 @@ class FakeFileSystem(file_system.FileSystem):
         """
         location = getattr(path_spec, "location", None)
         return self.GetFileEntryByPath(location)
-
-    def GetPaths(self):
-        """Retrieves the paths dictionary.
-
-        Returns:
-          dict[str, FileIO]: file-like object per path.
-        """
-        return self._paths
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

@@ -1,5 +1,7 @@
 """The EXT file entry implementation."""
 
+import stat
+
 from dfdatetime import posix_time as dfdatetime_posix_time
 
 from dfvfs.lib import definitions
@@ -139,7 +141,8 @@ class EXTFileEntry(file_entry.FileEntry):
         stat_attribute.device_number = self._fsext_file_entry.device_number
         stat_attribute.group_identifier = self._fsext_file_entry.group_identifier
         stat_attribute.inode_number = self._fsext_file_entry.inode_number
-        stat_attribute.mode = self._fsext_file_entry.file_mode
+        file_mode = self._fsext_file_entry.file_mode
+        stat_attribute.mode = stat.S_IMODE(file_mode) if file_mode is not None else None
         stat_attribute.number_of_links = self._fsext_file_entry.number_of_links
         stat_attribute.owner_identifier = self._fsext_file_entry.owner_identifier
         stat_attribute.size = self._fsext_file_entry.size

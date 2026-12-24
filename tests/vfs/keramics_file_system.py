@@ -9,6 +9,7 @@ try:
 except ImportError:
     pykeramics_vfs = None
 
+from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
@@ -119,6 +120,82 @@ class KeramicsFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
 
+    def testFileSystemSearcher(self):
+        """Tests FileSystemSearcher Find and GetRelativePath on Keramics."""
+        root_spec = self.GetPathSpec("/")
+        file_system = keramics_file_system.KeramicsFileSystem(
+            self._resolver_context, root_spec
+        )
+        file_system.Open()
+
+        searcher = file_system_searcher.FileSystemSearcher(file_system, root_spec)
+        find_spec = file_system_searcher.FindSpec(location="/passwords.txt")
+        results = list(searcher.Find(find_specs=[find_spec]))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(searcher.GetRelativePath(results[0]), "/passwords.txt")
+
+        # Path spec from a different Keramics image raises PathSpecError.
+        other_os_location = pykeramics_vfs.VfsLocation.new_base_from_string(
+            pykeramics_vfs.VfsType.OS, "/other.raw"
+        )
+        other_ext_location = other_os_location.new_with_layer_from_string(
+            pykeramics_vfs.VfsType.EXT, "/passwords.txt"
+        )
+        other_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_KERAMICS, location=other_ext_location
+        )
+        with self.assertRaises(errors.PathSpecError):
+            searcher.GetRelativePath(other_spec)
+
+        # Non-root Keramics mount point scopes Find() and GetRelativePath().
+        subdir_spec = self.GetPathSpec("/a_directory")
+        subdir_searcher = file_system_searcher.FileSystemSearcher(
+            file_system, subdir_spec
+        )
+        sub_results = list(
+            subdir_searcher.Find(
+                find_specs=[file_system_searcher.FindSpec(location="/a_file")]
+            )
+        )
+        self.assertEqual(len(sub_results), 1)
+        self.assertEqual(subdir_searcher.GetRelativePath(sub_results[0]), "/a_file")
+        all_sub = [
+            subdir_searcher.GetRelativePath(spec) for spec in subdir_searcher.Find()
+        ]
+        self.assertIn("/a_file", all_sub)
+        self.assertNotIn("/passwords.txt", all_sub)
+
+        # Unresolved '..' in Keramics path cannot escape subdirectory mount.
+        escape_spec = self.GetPathSpec("/a_directory/../passwords.txt")
+        with self.assertRaises(errors.PathSpecError):
+            subdir_searcher.GetRelativePath(escape_spec)
+        with self.assertRaises(ValueError):
+            file_system_searcher.FindSpec(
+                location="/passwords.txt"
+            ).ComparePathSpecLocation(escape_spec, file_system, mount_point=subdir_spec)
+
+        # WindowsPathResolver resolves and formats Keramics paths cleanly.
+        from dfvfs.helpers import (  # pylint: disable=import-outside-toplevel
+            windows_path_resolver,
+        )
+
+        win_resolver = windows_path_resolver.WindowsPathResolver(file_system, root_spec)
+        resolved = win_resolver.ResolvePath("C:\\a_directory\\a_file")
+        self.assertIsNotNone(resolved)
+        self.assertEqual(
+            win_resolver.GetWindowsPath(resolved), "C:\\a_directory\\a_file"
+        )
+        self.assertIsNotNone(file_system.GetFileEntryByPathSpec(resolved))
+
+        sub_win_resolver = windows_path_resolver.WindowsPathResolver(
+            file_system, subdir_spec
+        )
+        sub_resolved = sub_win_resolver.ResolvePath("C:\\a_file")
+        self.assertIsNotNone(sub_resolved)
+        self.assertEqual(sub_win_resolver.GetWindowsPath(sub_resolved), "C:\\a_file")
+        with self.assertRaises(errors.PathSpecError):
+            sub_win_resolver.GetWindowsPath(escape_spec)
+
     def testErrorBranches(self):
         """Tests KeramicsFileSystem RuntimeError and missing root error handling."""
 
@@ -167,6 +244,18 @@ class KeramicsFileSystemTest(shared_test_lib.BaseTestCase):
             get_root_file_entry=lambda: None
         )
         self.assertIsNone(file_system.GetRootFileEntry())
+
+        # Plain-string Keramics location returns False/None and fails _Open cleanly.
+        string_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_KERAMICS, location="/passwords.txt"
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(string_spec))
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(string_spec))
+        self.assertIsNone(file_system.GetKeramicsFileEntryByPathSpec(string_spec))
+        with self.assertRaises(errors.PathSpecError):
+            keramics_file_system.KeramicsFileSystem(
+                self._resolver_context, string_spec
+            ).Open()
 
         # KeramicsDirectory RuntimeError handling.
         fail_directory1 = keramics_directory.KeramicsDirectory(

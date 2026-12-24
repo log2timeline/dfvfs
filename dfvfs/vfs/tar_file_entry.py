@@ -1,6 +1,7 @@
 """The TAR file entry implementation."""
 
 import math
+import stat
 
 from dfdatetime import posix_time as dfdatetime_posix_time
 
@@ -98,9 +99,10 @@ class TARFileEntry(file_entry.FileEntry):
         Returns:
           StatAttribute: a stat attribute or None if not available.
         """
+        mode = getattr(self._tar_info, "mode", None)
         stat_attribute = attribute.StatAttribute()
         stat_attribute.group_identifier = getattr(self._tar_info, "gid", None)
-        stat_attribute.mode = getattr(self._tar_info, "mode", None)
+        stat_attribute.mode = stat.S_IMODE(mode) if mode is not None else None
         stat_attribute.owner_identifier = getattr(self._tar_info, "uid", None)
         stat_attribute.size = getattr(self._tar_info, "size", None)
         stat_attribute.type = self.entry_type
@@ -179,6 +181,37 @@ class TARFileEntry(file_entry.FileEntry):
         """int: size of the file entry in bytes or None if not available."""
         return getattr(self._tar_info, "size", None)
 
+    def GetLinkedFileEntry(self):
+        """Retrieves the linked file entry, for example for a symbolic link.
+
+        Returns:
+          TARFileEntry: linked file entry or None if not available.
+        """
+        if not self.IsLink():
+            return None
+
+        link = self._GetLink()
+        if not link:
+            return None
+
+        if self._tar_info and self._tar_info.islnk():
+            separator = self._file_system.PATH_SEPARATOR
+            stripped_link = link.lstrip(separator)
+            resolved_link = self._file_system.NormalizeLocation(
+                f"{separator:s}{stripped_link:s}"
+            )
+        else:
+            resolved_link = self._ResolveSymbolicLinkTarget(link)
+
+        if not resolved_link:
+            return None
+
+        parent_path_spec = getattr(self.path_spec, "parent", None)
+        path_spec = tar_path_spec.TARPathSpec(
+            location=resolved_link, parent=parent_path_spec
+        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
+
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.
 
@@ -189,13 +222,18 @@ class TARFileEntry(file_entry.FileEntry):
             return None
 
         location = getattr(self.path_spec, "location", None)
+        if location is not None and not isinstance(location, str):
+            try:
+                location = location.decode(self._file_system.encoding)
+            except UnicodeDecodeError:
+                location = None
+
         if location is None:
             return None
 
-        if isinstance(location, str):
-            normalized_location = self._file_system.NormalizeLocation(location)
-            if normalized_location is not None:
-                location = normalized_location
+        normalized_location = self._file_system.NormalizeLocation(location)
+        if normalized_location is not None:
+            location = normalized_location
 
         parent_location = self._file_system.DirnamePath(location)
         if parent_location is None:
@@ -208,7 +246,38 @@ class TARFileEntry(file_entry.FileEntry):
         path_spec = tar_path_spec.TARPathSpec(
             location=parent_location, parent=parent_path_spec
         )
-        return self._file_system.GetFileEntryByPathSpec(path_spec)
+        parent_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        if (
+            parent_entry is not None
+            and not parent_entry.IsDirectory()
+            and parent_location != self._file_system.PATH_SEPARATOR
+        ):
+            dir_location = f"{parent_location:s}{self._file_system.PATH_SEPARATOR:s}"
+            dir_path_spec = tar_path_spec.TARPathSpec(
+                location=dir_location, parent=parent_path_spec
+            )
+            dir_entry = self._file_system.GetFileEntryByPathSpec(dir_path_spec)
+            if dir_entry is not None:
+                return dir_entry
+
+        return parent_entry
+
+    def GetSubFileEntryByName(self, name, case_sensitive=True):
+        """Retrieves a sub file entry by name.
+
+        Args:
+          name (str): name of the file entry.
+          case_sensitive (Optional[bool]): True if the name is case sensitive.
+
+        Returns:
+          TARFileEntry: a file entry or None if not available.
+        """
+        if self.entry_type != definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            return None
+
+        return self._file_system.GetSubFileEntryByName(
+            self.path_spec, name, case_sensitive=case_sensitive
+        )
 
     def GetTARInfo(self):
         """Retrieves the TAR info.

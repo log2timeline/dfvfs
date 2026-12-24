@@ -68,6 +68,27 @@ class PathSpecTest(test_lib.PathSpecTestCase):
             injected.GetComparableTuple(), real_nested.GetComparableTuple()
         )
 
+        # Deep parent chains compare and hash without RecursionError.
+        deep_a = TestPathSpec()
+        deep_b = TestPathSpec()
+        for _ in range(1100):
+            deep_a = TestPathSpec(parent=deep_a)
+            deep_b = TestPathSpec(parent=deep_b)
+        self.assertEqual(deep_a, deep_b)
+        self.assertEqual(hash(deep_a), hash(deep_b))
+
+        # Circular parent references raise ValueError instead of looping forever.
+        cyclic = TestPathSpec()
+        cyclic.parent = cyclic
+        with self.assertRaises(ValueError):
+            _ = cyclic.comparable
+        with self.assertRaises(ValueError):
+            cyclic.GetComparableTuple()
+        with self.assertRaises(ValueError):
+            cyclic.CopyToDict()
+        with self.assertRaises(ValueError):
+            _ = cyclic == TestPathSpec()
+
     def testGetComparable(self):
         """Tests the _GetComparable function."""
         test_path_spec = TestPathSpec()

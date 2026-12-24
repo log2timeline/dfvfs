@@ -16,6 +16,9 @@ class CompressedStream(stream_io.TransformStream):
     # Maximum uncompressed bytes produced per decompression step.
     _MAXIMUM_UNCOMPRESSED_DATA_SIZE = 8 * 1024 * 1024
 
+    # Maximum total uncompressed stream size allowed (1 GiB).
+    _MAXIMUM_STREAM_SIZE = 1024 * 1024 * 1024
+
     # Compression methods that support concatenated multi-stream files.
     _MULTI_STREAM_METHODS = frozenset(
         [

@@ -102,3 +102,88 @@ class OSDirectory(directory.Directory):
                         f"{exception!s}"
                     )
                 )
+
+    def GetEntryWithLocationByName(self, name, case_sensitive=True):
+        """Retrieves a single matching child entry without stat-ing siblings.
+
+        Args:
+          name (str): name of the child entry.
+          case_sensitive (Optional[bool]): True if the name is case sensitive.
+
+        Returns:
+          tuple[OSPathSpec, str]: child path specification and host location,
+              or None if not available.
+
+        Raises:
+          AccessError: if access to the directory was denied.
+          BackEndError: if the directory could not be listed.
+        """
+        separator = self._file_system.PATH_SEPARATOR
+        if (
+            not name
+            or name in (".", "..")
+            or "\x00" in name
+            or separator in name
+            or "/" in name
+        ):
+            return None
+
+        path_spec_location = getattr(self.path_spec, "location", None)
+        is_mounted = bool(
+            getattr(self.path_spec, "HasParent", None)
+            and self.path_spec.HasParent()
+            and self.path_spec.parent.type_indicator == definitions.TYPE_INDICATOR_MOUNT
+        )
+        if self._resolved_location is not None:
+            scan_location = self._resolved_location
+        elif is_mounted:
+            scan_location = self._file_system.ResolvePathSpec(self.path_spec).location
+        else:
+            scan_location = path_spec_location
+
+        if scan_location is None:
+            return None
+
+        name_lower = name.lower()
+        matching_name = None
+        try:
+            with os.scandir(scan_location) as directory_entries:
+                for directory_entry in directory_entries:
+                    if directory_entry.name == name:
+                        matching_name = directory_entry.name
+                        break
+                    if (
+                        not case_sensitive
+                        and matching_name is None
+                        and directory_entry.name.lower() == name_lower
+                    ):
+                        matching_name = directory_entry.name
+        except PermissionError as exception:
+            raise errors.AccessError(
+                (
+                    f"Access to directory: {scan_location:s} denied with error: "
+                    f"{exception!s}"
+                )
+            )
+        except OSError as exception:
+            raise errors.BackEndError(
+                (
+                    f"Unable to list directory: {scan_location:s} with error: "
+                    f"{exception!s}"
+                )
+            )
+
+        if matching_name is None:
+            return None
+
+        host_location = self._file_system.JoinPath([scan_location, matching_name])
+        if is_mounted:
+            mounted_location = self._file_system.JoinPath(
+                [path_spec_location, matching_name]
+            )
+            child_path_spec = os_path_spec.OSPathSpec(
+                location=mounted_location, parent=self.path_spec.parent
+            )
+        else:
+            child_path_spec = os_path_spec.OSPathSpec(location=host_location)
+        return child_path_spec, host_location

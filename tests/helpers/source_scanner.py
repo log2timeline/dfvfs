@@ -528,6 +528,28 @@ class SourceScannerTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(scan_node)
         self.assertEqual(scan_node.type_indicator, definitions.PREFERRED_EXT_BACK_END)
 
+        # BackEndError while scanning one partition does not abort sibling
+        # partitions in the same volume system.
+        partial_scanner = source_scanner.SourceScanner()
+        original_scan_node = partial_scanner._ScanNode
+
+        def _FailFirstPartition(context_obj, node, auto_recurse=True, depth=0):
+            """Raises BackEndError for /p1 while letting /p2 succeed."""
+            if getattr(node.path_spec, "location", None) == "/p1":
+                raise errors.BackEndError("corrupt partition 1")
+            return original_scan_node(
+                context_obj, node, auto_recurse=auto_recurse, depth=depth
+            )
+
+        setattr(partial_scanner, "_ScanNode", _FailFirstPartition)
+        partial_context = source_scanner.SourceScannerContext()
+        partial_context.OpenSourcePath(test_path)
+        partial_scanner.Scan(partial_context)
+        partial_gpt = self._GetTestScanNode(partial_context)
+        self.assertEqual(len(partial_gpt.sub_nodes), 2)
+        self.assertTrue(partial_gpt.sub_nodes[0].scanned)
+        self.assertIsNotNone(partial_gpt.sub_nodes[1].GetSubNodeByLocation("/"))
+
     def testScanOnEmptyGPT(self):
         """Test the Scan function on an empty GPT without MBR partitions."""
         test_path = self._GetTestFilePath(["gpt_empty.raw"])

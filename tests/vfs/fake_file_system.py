@@ -140,6 +140,26 @@ class FakeFileSystemTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNone(file_system.GetFileEntryByPath(None))
 
+        # Unnormalized paths with trailing/double slashes are normalized on
+        # AddFileEntry so directory traversal never yields None.
+        file_system.AddFileEntry(
+            "/norm_dir/", file_entry_type=definitions.FILE_ENTRY_TYPE_DIRECTORY
+        )
+        file_system.AddFileEntry("//norm_dir//child.txt", file_data=b"hello")
+        file_system.AddFileEntry(
+            "/norm_dir/link",
+            file_entry_type=definitions.FILE_ENTRY_TYPE_LINK,
+            link_data="child.txt",
+        )
+        root = file_system.GetRootFileEntry()
+        norm_dir = root.GetSubFileEntryByName("norm_dir")
+        self.assertIsNotNone(norm_dir)
+        link_entry = norm_dir.GetSubFileEntryByName("link")
+        self.assertIsNotNone(link_entry)
+        linked = link_entry.GetLinkedFileEntry()
+        self.assertIsNotNone(linked)
+        self.assertEqual(linked.name, "child.txt")
+
 
 if __name__ == "__main__":
     unittest.main()

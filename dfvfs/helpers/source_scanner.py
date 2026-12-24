@@ -471,15 +471,22 @@ class SourceScanner:
 
         return has_allocated_partition
 
-    _FILE_SYSTEM_TYPE_PRECEDENCE = (
-        definitions.PREFERRED_EXT_BACK_END,
-        definitions.PREFERRED_HFS_BACK_END,
-        definitions.PREFERRED_NTFS_BACK_END,
-        definitions.TYPE_INDICATOR_XFS,
-        definitions.TYPE_INDICATOR_APFS,
-        definitions.TYPE_INDICATOR_TSK,
-        definitions.TYPE_INDICATOR_FAT,
-    )
+    @classmethod
+    def _GetFileSystemTypePrecedence(cls):
+        """Retrieves file system type precedence using current preferred back-ends.
+
+        Returns:
+          tuple[str, ...]: ordered file system type indicators.
+        """
+        return (
+            definitions.PREFERRED_EXT_BACK_END,
+            definitions.PREFERRED_HFS_BACK_END,
+            definitions.PREFERRED_NTFS_BACK_END,
+            definitions.TYPE_INDICATOR_XFS,
+            definitions.TYPE_INDICATOR_APFS,
+            definitions.TYPE_INDICATOR_TSK,
+            definitions.PREFERRED_FAT_BACK_END,
+        )
 
     def _ScanEncryptedVolumeNode(self, scan_context, scan_node):
         """Scans an encrypted volume node for supported formats.
@@ -789,12 +796,15 @@ class SourceScanner:
                 continue
 
             if auto_recurse:
-                self._ScanNode(
-                    scan_context,
-                    sub_scan_node,
-                    auto_recurse=auto_recurse,
-                    depth=depth + 1,
-                )
+                try:
+                    self._ScanNode(
+                        scan_context,
+                        sub_scan_node,
+                        auto_recurse=auto_recurse,
+                        depth=depth + 1,
+                    )
+                except errors.BackEndError:
+                    sub_scan_node.scanned = True
 
     def GetVolumeIdentifiers(self, volume_system):
         """Retrieves the volume identifiers.
@@ -877,7 +887,7 @@ class SourceScanner:
             return None
 
         ordered_type_indicators = []
-        for preferred_type in self._FILE_SYSTEM_TYPE_PRECEDENCE:
+        for preferred_type in self._GetFileSystemTypePrecedence():
             if (
                 preferred_type in type_indicators
                 and preferred_type not in ordered_type_indicators

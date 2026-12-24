@@ -832,6 +832,109 @@ class ZlibCompressedStreamTest(test_lib.SyslogTestCase):
                 multi_stream.close()
                 multi_context.Empty()
 
+        # CompressedStream enforces _MAXIMUM_STREAM_SIZE to block zip/xz bombs.
+        bomb_context = context.Context()
+        bomb_parent_spec = fake_path_spec.FakePathSpec(location="/bomb.xz")
+        bomb_parent_file = fake_file_io.FakeFile(
+            bomb_context, bomb_parent_spec, lzma.compress(b"\x00" * 4096)
+        )
+        bomb_parent_file.Open()
+        bomb_context.CacheFileObject(bomb_parent_spec, bomb_parent_file)
+        bomb_stream = compressed_stream_io.CompressedStream(
+            bomb_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+                compression_method=definitions.COMPRESSION_METHOD_XZ,
+                parent=bomb_parent_spec,
+            ),
+        )
+        setattr(bomb_stream, "_MAXIMUM_STREAM_SIZE", 1024)
+        bomb_stream.Open()
+        try:
+            with self.assertRaises(OSError):
+                bomb_stream.get_size()
+            with self.assertRaises(OSError):
+                bomb_stream.read()
+        finally:
+            bomb_stream.close()
+            bomb_context.Empty()
+
+        # Multi-chunk bomb failure resets stream alignment so retry read/get_size
+        # still raise OSError instead of AttributeError or fake EOF.
+        retry_context = context.Context()
+        retry_parent_spec = fake_path_spec.FakePathSpec(location="/retry_bomb.xz")
+        retry_parent_file = fake_file_io.FakeFile(
+            retry_context, retry_parent_spec, lzma.compress(b"A" * 2048)
+        )
+        retry_parent_file.Open()
+        retry_context.CacheFileObject(retry_parent_spec, retry_parent_file)
+        retry_stream = compressed_stream_io.CompressedStream(
+            retry_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+                compression_method=definitions.COMPRESSION_METHOD_XZ,
+                parent=retry_parent_spec,
+            ),
+        )
+        setattr(retry_stream, "_MAXIMUM_UNCOMPRESSED_DATA_SIZE", 512)
+        setattr(retry_stream, "_MAXIMUM_STREAM_SIZE", 1024)
+        retry_stream.Open()
+        try:
+            self.assertEqual(retry_stream.read(1), b"A")
+            with self.assertRaises(OSError):
+                retry_stream.read()
+            # Failed read preserves current offset instead of advancing past
+            # discarded chunks, and subsequent full read / get_size still fail.
+            self.assertEqual(retry_stream.get_offset(), 1)
+            self.assertEqual(retry_stream.read(1), b"A")
+            with self.assertRaises(OSError):
+                retry_stream.read()
+            with self.assertRaises(OSError):
+                retry_stream.get_size()
+        finally:
+            retry_stream.close()
+            retry_context.Empty()
+
+        # Mid-stream corrupt chunk raises BackEndError, preserves offset, and
+        # retrying read() still raises BackEndError instead of fake EOF.
+        corrupt_context = context.Context()
+        compressor = zlib.compressobj()
+        chunk1_compressed = compressor.compress(b"B" * 2048) + compressor.flush(
+            zlib.Z_SYNC_FLUSH
+        )
+        corrupt_payload = chunk1_compressed + b"\xff" * 64
+        corrupt_parent_spec = fake_path_spec.FakePathSpec(location="/corrupt.zlib")
+        corrupt_parent_file = fake_file_io.FakeFile(
+            corrupt_context, corrupt_parent_spec, corrupt_payload
+        )
+        corrupt_parent_file.Open()
+        corrupt_context.CacheFileObject(corrupt_parent_spec, corrupt_parent_file)
+        corrupt_stream = compressed_stream_io.CompressedStream(
+            corrupt_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+                compression_method=definitions.COMPRESSION_METHOD_ZLIB,
+                parent=corrupt_parent_spec,
+            ),
+        )
+        setattr(
+            corrupt_stream,
+            "_COMPRESSED_DATA_BUFFER_SIZE",
+            len(chunk1_compressed),
+        )
+        corrupt_stream.Open()
+        try:
+            self.assertEqual(corrupt_stream.read(1), b"B")
+            with self.assertRaises(errors.BackEndError):
+                corrupt_stream.read()
+            self.assertEqual(corrupt_stream.get_offset(), 1)
+            with self.assertRaises(errors.BackEndError):
+                corrupt_stream.read()
+            self.assertIsNone(corrupt_stream._stream_size)
+        finally:
+            corrupt_stream.close()
+            corrupt_context.Empty()
+
 
 if __name__ == "__main__":
     unittest.main()

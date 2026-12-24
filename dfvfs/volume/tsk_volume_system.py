@@ -66,7 +66,14 @@ class TSKVolumeSystem(volume_system.VolumeSystem):
           VolumeSystemError: if the volume system could not be accessed.
         """
         super().__init__()
-        self.bytes_per_sector = 512
+        self._bytes_per_sector = 512
+
+    @property
+    def bytes_per_sector(self):
+        """int: number of bytes per sector."""
+        if self._file_system is not None:
+            self._EnsureParsed()
+        return self._bytes_per_sector
 
     def _Parse(self):
         """Extracts sections and volumes from the volume system.
@@ -79,7 +86,14 @@ class TSKVolumeSystem(volume_system.VolumeSystem):
 
         root_file_entry = self._file_system.GetRootFileEntry()
         tsk_volume = self._file_system.GetTSKVolume()
-        self.bytes_per_sector = tsk_partition.TSKVolumeGetBytesPerSector(tsk_volume)
+        # pylint: disable=protected-access
+        sector_size = getattr(self._file_system._path_spec, "sector_size", None)
+        self._bytes_per_sector = sector_size or (
+            tsk_partition.TSKVolumeGetBytesPerSector(tsk_volume)
+        )
+
+        if not root_file_entry:
+            return
 
         for sub_file_entry in root_file_entry.sub_file_entries:
             tsk_vs_part = sub_file_entry.GetTSKVsPart()
@@ -90,12 +104,12 @@ class TSKVolumeSystem(volume_system.VolumeSystem):
                 continue
 
             if tsk_partition.TSKVsPartIsAllocated(tsk_vs_part):
-                volume = TSKVolume(sub_file_entry, self.bytes_per_sector)
+                volume = TSKVolume(sub_file_entry, self._bytes_per_sector)
                 self._AddVolume(volume)
 
             volume_extent = volume_system.VolumeExtent(
-                start_sector * self.bytes_per_sector,
-                number_of_sectors * self.bytes_per_sector,
+                start_sector * self._bytes_per_sector,
+                number_of_sectors * self._bytes_per_sector,
             )
 
             self._sections.append(volume_extent)

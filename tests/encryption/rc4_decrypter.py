@@ -24,6 +24,9 @@ class RC4DecrypterTestCase(test_lib.DecrypterTestCase):
         with self.assertRaises(ValueError):
             rc4_decrypter.RC4Decrypter()
 
+        with self.assertRaises(TypeError):
+            rc4_decrypter.RC4Decrypter(key="not_bytes")
+
     def testDecrypt(self):
         """Tests the Decrypt method."""
         try:

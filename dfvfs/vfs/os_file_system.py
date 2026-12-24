@@ -83,7 +83,7 @@ class OSFileSystem(file_system.FileSystem):
 
         location = getattr(resolved_path_spec, "location", None)
 
-        if location is None:
+        if not self._IsValidLocation(location):
             return False
 
         is_device = False
@@ -111,6 +111,10 @@ class OSFileSystem(file_system.FileSystem):
         Returns:
           OSFileEntry: a file entry or None if not available.
         """
+        location = getattr(path_spec, "location", None)
+        if location is not None and not self._IsValidLocation(location):
+            return None
+
         is_mounted = bool(
             getattr(path_spec, "HasParent", None)
             and path_spec.HasParent()

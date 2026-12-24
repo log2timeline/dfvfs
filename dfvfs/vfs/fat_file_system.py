@@ -18,6 +18,8 @@ class FATFileSystem(file_system.FileSystem):
     LOCATION_ROOT = "\\"
     PATH_SEPARATOR = "\\"
 
+    _MAXIMUM_IDENTIFIER = 0xFFFFFFFFFFFFFFFF
+
     def __init__(self, resolver_context, path_spec):
         """Initializes an FAT file system.
 
@@ -36,7 +38,9 @@ class FATFileSystem(file_system.FileSystem):
         Raises:
           OSError: if the close failed.
         """
-        self._fsfat_volume = None
+        if self._fsfat_volume is not None:
+            self._fsfat_volume.close()
+            self._fsfat_volume = None
         self._file_object = None
 
     def _Open(self, mode="rb"):
@@ -60,7 +64,11 @@ class FATFileSystem(file_system.FileSystem):
 
         fsfat_volume = pyfsfat.volume()
         fsfat_volume.open_file_object(file_object)
-        fsfat_root_directory = fsfat_volume.get_root_directory()
+        try:
+            fsfat_root_directory = fsfat_volume.get_root_directory()
+        except Exception:
+            fsfat_volume.close()
+            raise
 
         self._file_object = file_object
         self._fsfat_volume = fsfat_volume
@@ -87,8 +95,12 @@ class FATFileSystem(file_system.FileSystem):
 
         try:
             if location is not None:
+                if not self._IsValidLocation(location):
+                    return False
                 fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
             elif identifier is not None:
+                if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                    return False
                 fsfat_file_entry = self._fsfat_volume.get_file_entry_by_identifier(
                     identifier
                 )
@@ -117,8 +129,12 @@ class FATFileSystem(file_system.FileSystem):
         identifier = getattr(path_spec, "identifier", None)
 
         if location is not None:
+            if not self._IsValidLocation(location):
+                return None
             fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
         elif identifier is not None:
+            if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                return None
             fsfat_file_entry = self._fsfat_volume.get_file_entry_by_identifier(
                 identifier
             )
@@ -156,11 +172,15 @@ class FATFileSystem(file_system.FileSystem):
         identifier = getattr(path_spec, "identifier", None)
 
         if location is not None:
+            if not self._IsValidLocation(location):
+                return None
             is_root = location == self.LOCATION_ROOT
+        elif identifier is not None:
+            if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                return None
+            is_root = identifier == self._root_directory_identifier
         else:
-            is_root = (
-                identifier is not None and identifier == self._root_directory_identifier
-            )
+            is_root = False
 
         if is_root:
             try:
@@ -183,6 +203,8 @@ class FATFileSystem(file_system.FileSystem):
             if location is not None:
                 fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
             elif identifier is not None:
+                if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                    return None
                 fsfat_file_entry = self._fsfat_volume.get_file_entry_by_identifier(
                     identifier
                 )

@@ -1,5 +1,7 @@
 """The Keramics file entry implementation."""
 
+import stat
+
 from dfdatetime import definitions as dfdatetime_definitions
 from dfdatetime import fat_date_time as dfdatetime_fat_date_time
 from dfdatetime import filetime as dfdatetime_filetime
@@ -201,7 +203,8 @@ class KeramicsFileEntry(file_entry.FileEntry):
         stat_attribute.device_number = device_number
         stat_attribute.group_identifier = self._keramics_file_entry.group_identifier
         stat_attribute.inode_number = self._keramics_file_entry.inode_number
-        stat_attribute.mode = self._keramics_file_entry.file_mode
+        file_mode = self._keramics_file_entry.file_mode
+        stat_attribute.mode = stat.S_IMODE(file_mode) if file_mode is not None else None
         stat_attribute.number_of_links = self._keramics_file_entry.number_of_links
         stat_attribute.owner_identifier = self._keramics_file_entry.owner_identifier
         stat_attribute.size = self._keramics_file_entry.size

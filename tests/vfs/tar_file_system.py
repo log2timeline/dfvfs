@@ -398,8 +398,17 @@ class TARFileSystemTest(shared_test_lib.BaseTestCase):
             zip_fs.Open()
             try:
                 self.assertEqual(
-                    sorted(zip_fs.GetDirectoryEntries("/")), ["/both", "/safe/"]
+                    sorted(zip_fs.GetDirectoryEntries("/")),
+                    ["/both", "/both/", "/safe/"],
                 )
+                # Walking from root visits both the file '/both' and the nested
+                # subtree '/both/nested.txt'.
+                root_children = list(zip_fs.GetRootFileEntry().sub_file_entries)
+                nested_names = []
+                for child in root_children:
+                    if child.IsDirectory():
+                        nested_names.extend(sub.name for sub in child.sub_file_entries)
+                self.assertIn("nested.txt", nested_names)
                 file_entry = zip_fs.GetFileEntryByPathSpec(
                     path_spec_factory.Factory.NewPathSpec(
                         definitions.TYPE_INDICATOR_ZIP,

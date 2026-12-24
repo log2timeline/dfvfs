@@ -258,6 +258,11 @@ class TSKPartitionHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertIs(matched_logical, ebr_parts[1])
 
+        # >4300-digit location suffix returns None instead of raising ValueError.
+        self.assertIsNone(
+            tsk_partition.TSKPartitionLocationGetIndex("/p" + ("1" * 4301))
+        )
+
         # Real mbr.raw /p5 extended logical partition resolves by location.
         mbr_path = self._GetTestFilePath(["mbr.raw"])
         self._SkipIfPathNotExists(mbr_path)

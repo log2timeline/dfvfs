@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the path specification resolver."""
 
+import ntpath
+import os
+import tempfile
+import types
 import unittest
 
 from dfvfs.lib import definitions
@@ -74,6 +78,147 @@ class ResolverTest(shared_test_lib.BaseTestCase):
             resolver.Resolver.OpenFileObject(
                 missing_os, resolver_context=self._resolver_context
             )
+
+    def testMountTrailingSlashSymlinkAndWindowsResolveRealPath(self):
+        """Tests mounted symlink trailing slash and Windows ResolveRealPath."""
+        # Case-insensitive \\?\unc\ prefix stripping.
+        # pylint: disable=protected-access
+        self.assertEqual(
+            resolver.Resolver._StripWindowsExtendedPrefix(
+                "\\\\?\\unc\\server\\share\\file.txt"
+            ),
+            "\\\\server\\share\\file.txt",
+        )
+
+        # Trailing separator on mounted OS symlink follows the symlink instead
+        # of stopping at the link entry itself.
+        if hasattr(os, "symlink"):
+            with tempfile.TemporaryDirectory(
+                ignore_cleanup_errors=True
+            ) as temp_directory:
+                real_dir = os.path.join(temp_directory, "real_dir")
+                os.mkdir(real_dir)
+                dir_link = os.path.join(temp_directory, "dir_link")
+                os.symlink(real_dir, dir_link)
+
+                self._resolver_context.RegisterMountPoint(
+                    "TRAIL_SYM",
+                    path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_OS, location=temp_directory
+                    ),
+                )
+                try:
+                    mount_spec = path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_MOUNT, identifier="TRAIL_SYM"
+                    )
+                    no_slash_entry = resolver.Resolver.OpenFileEntry(
+                        path_spec_factory.Factory.NewPathSpec(
+                            definitions.TYPE_INDICATOR_OS,
+                            location=f"{os.path.sep:s}dir_link",
+                            parent=mount_spec,
+                        ),
+                        resolver_context=self._resolver_context,
+                    )
+                    self.assertTrue(no_slash_entry.IsLink())
+
+                    slash_entry = resolver.Resolver.OpenFileEntry(
+                        path_spec_factory.Factory.NewPathSpec(
+                            definitions.TYPE_INDICATOR_OS,
+                            location=f"{os.path.sep:s}dir_link{os.path.sep:s}",
+                            parent=mount_spec,
+                        ),
+                        resolver_context=self._resolver_context,
+                    )
+                    self.assertTrue(slash_entry.IsDirectory())
+                    self.assertFalse(slash_entry.IsLink())
+
+                    # ResolveMountPoint(..., preserve_os_mount=True) validates
+                    # mount existence and path confinement instead of bypassing.
+                    missing_mount_os = path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_OS,
+                        location=f"{os.path.sep:s}file.txt",
+                        parent=path_spec_factory.Factory.NewPathSpec(
+                            definitions.TYPE_INDICATOR_MOUNT, identifier="MISSING_MNT"
+                        ),
+                    )
+                    with self.assertRaises(errors.MountPointError):
+                        resolver.Resolver.ResolveMountPoint(
+                            missing_mount_os,
+                            resolver_context=self._resolver_context,
+                            preserve_os_mount=True,
+                        )
+
+                    escape_mount_os = path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_OS,
+                        location=(
+                            f"{os.path.sep:s}..{os.path.sep:s}..{os.path.sep:s}"
+                            f"etc{os.path.sep:s}passwd"
+                        ),
+                        parent=mount_spec,
+                    )
+                    with self.assertRaises(errors.AccessError):
+                        resolver.Resolver.ResolveMountPoint(
+                            escape_mount_os,
+                            resolver_context=self._resolver_context,
+                            preserve_os_mount=True,
+                        )
+                finally:
+                    self._resolver_context.DeregisterMountPoint("TRAIL_SYM")
+
+        # Direct unit tests for Windows ResolveRealPath() incremental '..' and
+        # extended-prefix handling.
+        symlinks = {
+            "C:\\mount\\sub\\deep": "C:\\mount\\safe\\inner",
+            "\\\\server\\share\\sub\\deep": "\\\\server\\share\\safe\\inner",
+        }
+
+        def _FakeWinRealPath(path):
+            """Simulates Windows ntpath.realpath() for test paths."""
+            if path in symlinks:
+                return symlinks[path]
+            return ntpath.normpath(path)
+
+        fake_win_path = types.SimpleNamespace(
+            sep="\\",
+            altsep="/",
+            join=ntpath.join,
+            realpath=_FakeWinRealPath,
+            splitdrive=ntpath.splitdrive,
+        )
+        fake_win_os = types.SimpleNamespace(
+            path=fake_win_path,
+            getcwd=lambda: "C:\\work",
+        )
+        original_is_windows = resolver.Resolver._OS_IS_WINDOWS
+        original_os = resolver.os
+        resolver.Resolver._OS_IS_WINDOWS = True
+        resolver.os = fake_win_os
+        try:
+            self.assertEqual(
+                resolver.Resolver.ResolveRealPath("C:\\mount\\sub\\deep\\..\\target"),
+                "C:\\mount\\safe\\target",
+            )
+            self.assertEqual(
+                resolver.Resolver.ResolveRealPath("\\\\?\\C:\\mount\\sub\\deep\\.."),
+                "C:\\mount\\safe",
+            )
+            self.assertEqual(
+                resolver.Resolver.ResolveRealPath(
+                    "\\\\?\\unc\\server\\share\\sub\\deep\\..\\target"
+                ),
+                "\\\\server\\share\\safe\\target",
+            )
+            self.assertEqual(
+                resolver.Resolver.ResolveRealPath("C:\\"),
+                "C:\\",
+            )
+            self.assertEqual(
+                resolver.Resolver.ResolveRealPath("rel\\file.txt"),
+                "C:\\work\\rel\\file.txt",
+            )
+        finally:
+            resolver.Resolver._OS_IS_WINDOWS = original_is_windows
+            resolver.os = original_os
 
 
 if __name__ == "__main__":

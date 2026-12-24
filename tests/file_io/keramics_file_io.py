@@ -129,6 +129,10 @@ class KeramicsFileTest(shared_test_lib.BaseTestCase):
 
         file_object.Open()
         read_buffer = file_object.read()
+        self.assertEqual(file_object.read(1 << 40), b"")
+        file_object.seek(0, os.SEEK_SET)
+        self.assertEqual(file_object.read(1 << 40), read_buffer)
+        self.assertEqual(file_object.read(0), b"")
 
         expected_buffer = (
             b"place,user,password\n"
@@ -190,6 +194,18 @@ class KeramicsFileTest(shared_test_lib.BaseTestCase):
                 open_file.get_offset()
             with self.assertRaises(OSError):
                 open_file.get_size()
+
+            # OverflowError on extreme seek offset is converted to OSError.
+            class _OverflowSeekStream(_FailDataStream):
+                """Fake data stream raising OverflowError on seek."""
+
+                def seek(self, _offset, _whence):
+                    """Raises OverflowError."""
+                    raise OverflowError("offset too large")
+
+            open_file._keramics_data_stream = _OverflowSeekStream()
+            with self.assertRaises(OSError):
+                open_file.seek(2**64, os.SEEK_SET)
         finally:
             open_file.close()
 

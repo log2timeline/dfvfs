@@ -25,7 +25,6 @@ class VolumeExtent:
     """The VFS volume extent."""
 
     EXTENT_TYPE_DATA = 0
-    EXTENT_TYPE_SPARSE = 1
 
     def __init__(self, offset, size, extent_type=EXTENT_TYPE_DATA):
         """Initializes a volume extent.

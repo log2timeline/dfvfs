@@ -113,7 +113,7 @@ class TARFileSystem(file_system.ArchiveFileSystem):
             if not name:
                 continue
 
-            is_directory = tar_info.isdir() or name.endswith("/")
+            is_directory = tar_info.isdir()
             self._IndexArchiveMember(
                 children_by_directory,
                 directory_paths,
@@ -121,17 +121,14 @@ class TARFileSystem(file_system.ArchiveFileSystem):
                 name,
                 tar_info,
                 is_directory,
-                lambda member: member.isdir(),
+                self._IsArchiveMemberDirectory,
             )
 
         self._file_object = file_object
         self._tar_file = tar_file
-        self._children_by_directory = {
-            directory_path: list(children.values())
-            for directory_path, children in children_by_directory.items()
-        }
-        self._directory_paths = directory_paths
-        self._members_by_path = members_by_path
+        self._FinalizeArchiveIndex(
+            children_by_directory, directory_paths, members_by_path
+        )
 
     def GetTARFile(self):
         """Retrieves the TAR file.

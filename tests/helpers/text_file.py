@@ -478,6 +478,20 @@ class TextFileTest(shared_test_lib.BaseTestCase):
         utf16_straddle.MAXIMUM_READ_BUFFER_SIZE = 5
         self.assertEqual(utf16_straddle.readlines(), ["ab\n", "cd\n"])
 
+        # Reading lines does not call file_object.get_size() upfront.
+        class _NoGetSizeFileObject(TestFileObject):
+            """File object that fails if get_size() is called."""
+
+            # pylint: disable=invalid-name
+
+            def get_size(self):
+                """Raises AssertionError if called."""
+                raise AssertionError("get_size() must not be called by TextFile")
+
+        lazy_text = text_file.TextFile(_NoGetSizeFileObject(b"line1\nline2\n"))
+        self.assertEqual(lazy_text.readline(), "line1\n")
+        self.assertEqual(lazy_text.readlines(), ["line2\n"])
+
 
 if __name__ == "__main__":
     unittest.main()

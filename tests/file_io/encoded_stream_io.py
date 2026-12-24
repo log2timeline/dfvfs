@@ -5,9 +5,11 @@ import os
 import unittest
 
 from dfvfs.file_io import encoded_stream_io
+from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dfvfs.resolver import context
 
 from tests.file_io import test_lib
@@ -331,6 +333,31 @@ class Base64EncodedStreamTest(test_lib.SyslogTestCase):
         file_object.Open()
 
         self._TestReadFileObject(file_object)
+
+    def testRetryAfterCorruptEOFStillRaises(self):
+        """Tests retrying read after a corrupt EOF error still raises."""
+        resolver_context = context.Context()
+        parent_spec = fake_path_spec.FakePathSpec(location="/corrupt.b64")
+        parent_file = fake_file_io.FakeFile(resolver_context, parent_spec, b"AQIDB")
+        parent_file.Open()
+        resolver_context.CacheFileObject(parent_spec, parent_file)
+
+        stream_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCODED_STREAM,
+            encoding_method=definitions.ENCODING_METHOD_BASE64,
+            parent=parent_spec,
+        )
+        stream = encoded_stream_io.EncodedStream(resolver_context, stream_spec)
+        stream.Open()
+        try:
+            self.assertEqual(stream.read(3), b"\x01\x02\x03")
+            with self.assertRaises(errors.BackEndError):
+                stream.read(1)
+            with self.assertRaises(errors.BackEndError):
+                stream.read(1)
+        finally:
+            stream.close()
+            resolver_context.Empty()
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ from dfvfs.resolver import resolver
 class GzipFile(file_object_io.FileObjectIO):
     """File input/output (IO) object of a gzip file."""
 
+    _SIZE_ATTRIBUTE_NAME = "uncompressed_data_size"
+
     @property
     def comments(self):
         """Retrieves the comments.
@@ -107,21 +109,3 @@ class GzipFile(file_object_io.FileObjectIO):
         gzip_compressed_stream.Open(file_object)
 
         return gzip_compressed_stream
-
-    # Note: that the following functions do not follow the style guide
-    # because they are part of the file-like object interface.
-    # pylint: disable=invalid-name
-
-    def get_size(self):
-        """Retrieves the size of the file-like object.
-
-        Returns:
-          int: size of the file-like object data.
-
-        Raises:
-          OSError: if the file-like object has not been opened.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        return self._file_object.uncompressed_data_size

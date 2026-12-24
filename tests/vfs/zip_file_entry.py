@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using the zipfile."""
 
+import io
 import types
 import unittest
 import zipfile
 
+from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
@@ -470,7 +472,7 @@ class ZIPFileEntryTest(shared_test_lib.BaseTestCase):
         )
         self.assertIsNone(entry._GetDirectory())
         stat_attribute = entry._GetStatAttribute()
-        self.assertEqual(stat_attribute.mode, 0o100644)
+        self.assertEqual(stat_attribute.mode, 0o644)
 
         # Virtual root entry: modification_time, GetParentFileEntry, GetZipInfo.
         root_entry = zip_file_entry.ZipFileEntry(
@@ -617,6 +619,40 @@ class ZIPFileEntryTest(shared_test_lib.BaseTestCase):
             zip_info=bad_date_zip_info,
         )
         self.assertIsNone(bad_date_entry.modification_time)
+
+        # Colliding regular file '/foo' and child '/foo/bar': GetParentFileEntry
+        # returns the directory '/foo/' instead of the regular file '/foo'.
+        collide_buffer = io.BytesIO()
+        with zipfile.ZipFile(collide_buffer, mode="w") as archive:
+            archive.writestr("foo", b"data")
+            archive.writestr("foo/bar", b"hi")
+
+        collide_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/collide.zip"
+        )
+        collide_io = fake_file_io.FakeFile(
+            self._resolver_context, collide_parent, collide_buffer.getvalue()
+        )
+        collide_io.Open()
+        self._resolver_context.CacheFileObject(collide_parent, collide_io)
+        collide_fs = zip_file_system.ZipFileSystem(
+            self._resolver_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_ZIP, location="/", parent=collide_parent
+            ),
+        )
+        collide_fs.Open()
+        bar_entry = collide_fs.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_ZIP,
+                location="/foo/bar",
+                parent=collide_parent,
+            )
+        )
+        bar_parent = bar_entry.GetParentFileEntry()
+        self.assertIsNotNone(bar_parent)
+        self.assertTrue(bar_parent.IsDirectory())
+        self.assertEqual(bar_parent.path_spec.location, "/foo/")
 
 
 if __name__ == "__main__":

@@ -50,15 +50,20 @@ class SQLiteBlobPathSpec(path_spec.PathSpec):
         if not table_name or not column_name or not parent:
             raise ValueError("Missing table_name, column_name or parent value.")
 
-        if row_condition is not None and (
-            not isinstance(row_condition, tuple) or len(row_condition) != 3
-        ):
-            raise ValueError(
-                (
-                    "Unsupported row_condition not a tuple in the form: "
-                    "(column_name, operator, value)."
+        if row_condition is not None:
+            if not isinstance(row_condition, tuple) or len(row_condition) != 3:
+                raise ValueError(
+                    (
+                        "Unsupported row_condition not a tuple in the form: "
+                        "(column_name, operator, value)."
+                    )
                 )
-            )
+            try:
+                hash(row_condition)
+            except TypeError as exception:
+                raise TypeError(
+                    f"Unsupported unhashable row_condition value: {exception!s}"
+                )
 
         super().__init__(parent=parent, **kwargs)
         self.column_name = column_name

@@ -97,7 +97,10 @@ def TSKPartitionLocationGetIndex(location):
         and location[2:].isascii()
         and location[2:].isdigit()
     ):
-        partition_index = int(location[2:], 10) - 1
+        try:
+            partition_index = int(location[2:], 10) - 1
+        except ValueError:
+            return None
         if partition_index >= 0:
             return partition_index
 

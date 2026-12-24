@@ -75,6 +75,21 @@ class HFSFileSystemTest(shared_test_lib.BaseTestCase):
         result = file_system.FileEntryExistsByPathSpec(path_spec)
         self.assertFalse(result)
 
+        for bad_id in (
+            -1,
+            True,
+            (1 << 32) + self._IDENTIFIER_PASSWORDS_TXT,
+            (1 << 32) + file_system.ROOT_DIRECTORY_IDENTIFIER_NUMBER,
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_HFS,
+                identifier=bad_id,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetHFSFileEntryByPathSpec(bad_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = hfs_file_system.HFSFileSystem(

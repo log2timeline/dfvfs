@@ -345,6 +345,20 @@ class TSKFileEntryTestExt2(shared_test_lib.BaseTestCase):
 
         self.assertEqual(linked_file_entry.name, "another_file")
 
+        # Relative symlink opened by inode only (no location) exposes its raw
+        # target via .link and returns None from GetLinkedFileEntry instead of
+        # resolving relative to root.
+        inode_link_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            inode=self._INODE_A_LINK,
+            parent=self._raw_path_spec,
+        )
+        inode_link_entry = self._file_system.GetFileEntryByPathSpec(inode_link_spec)
+        self.assertIsNotNone(inode_link_entry)
+        inode_link_entry._link = "passwords.txt"
+        self.assertEqual(inode_link_entry.link, "passwords.txt")
+        self.assertIsNone(inode_link_entry.GetLinkedFileEntry())
+
     def testGetParentFileEntry(self):
         """Tests the GetParentFileEntry function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -1263,6 +1277,20 @@ class TSKFileEntryTestHFSPlus(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(linked_file_entry)
 
         self.assertEqual(linked_file_entry.name, "another_file")
+
+        # Relative symlink opened by inode only (no location) exposes its raw
+        # target via .link and returns None from GetLinkedFileEntry instead of
+        # resolving relative to root.
+        inode_link_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            inode=self._INODE_A_LINK,
+            parent=self._raw_path_spec,
+        )
+        inode_link_entry = self._file_system.GetFileEntryByPathSpec(inode_link_spec)
+        self.assertIsNotNone(inode_link_entry)
+        inode_link_entry._link = "passwords.txt"
+        self.assertEqual(inode_link_entry.link, "passwords.txt")
+        self.assertIsNone(inode_link_entry.GetLinkedFileEntry())
 
     def testGetParentFileEntry(self):
         """Tests the GetParentFileEntry function."""
@@ -3302,6 +3330,58 @@ class TSKFileEntrySubFileEntriesTest(shared_test_lib.BaseTestCase):
             test_file_entry._file_system = failing_parent_fs
             test_file_entry._parent_inode = 999999
             self.assertIsNone(test_file_entry.GetParentFileEntry())
+
+            # Relative symlink opened by inode only (location=None) preserves
+            # the raw symlink target instead of dropping it to "".
+            inode_link_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK,
+                inode=16,
+                parent=raw_path_spec,
+            )
+            fake_link_tsk = types.SimpleNamespace(
+                info=types.SimpleNamespace(
+                    fs_info=types.SimpleNamespace(ftype=pytsk3.TSK_FS_TYPE_EXT2),
+                    meta=types.SimpleNamespace(
+                        type=pytsk3.TSK_FS_META_TYPE_LNK,
+                        link=b"../target_file",
+                    ),
+                )
+            )
+            inode_link_entry = tsk_file_entry.TSKFileEntry(
+                resolver_context,
+                file_system,
+                inode_link_spec,
+                tsk_file=fake_link_tsk,
+            )
+            self.assertEqual(inode_link_entry.link, "../target_file")
+            self.assertIsNone(inode_link_entry.GetLinkedFileEntry())
+
+            # TSK filler runs map to EXTENT_TYPE_SPARSE and compressed attribute
+            # runs map to EXTENT_TYPE_COMPRESSED.
+            filler_flag = getattr(pytsk3, "TSK_FS_ATTR_RUN_FLAG_FILLER", 0x1)
+            comp_flag = getattr(pytsk3, "TSK_FS_ATTR_COMP", 0x20)
+            compressed_attr = _FakeDataAttribute(
+                8192,
+                [
+                    types.SimpleNamespace(addr=0, len=1, flags=filler_flag),
+                    types.SimpleNamespace(addr=10, len=1, flags=0),
+                ],
+            )
+            compressed_attr.info.flags = comp_flag
+            comp_entry = tsk_file_entry.TSKFileEntry(
+                resolver_context,
+                file_system,
+                tsk_path_spec,
+                tsk_file=_FakeIterableTSKFile([compressed_attr]),
+            )
+            comp_extents = comp_entry.GetExtents()
+            self.assertEqual(len(comp_extents), 2)
+            self.assertEqual(
+                comp_extents[0].extent_type, definitions.EXTENT_TYPE_SPARSE
+            )
+            self.assertEqual(
+                comp_extents[1].extent_type, definitions.EXTENT_TYPE_COMPRESSED
+            )
         finally:
             resolver_context.Empty()
 

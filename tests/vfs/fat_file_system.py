@@ -75,6 +75,22 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         result = file_system.FileEntryExistsByPathSpec(path_spec)
         self.assertFalse(result)
 
+        for bad_id in (
+            -1,
+            False,
+            True,
+            float(file_system._root_directory_identifier),
+            (1 << 64) + self._IDENTIFIER_PASSWORDS_TXT,
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAT,
+                identifier=bad_id,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFATFileEntryByPathSpec(bad_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = fat_file_system.FATFileSystem(

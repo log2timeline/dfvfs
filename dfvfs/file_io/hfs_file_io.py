@@ -49,6 +49,9 @@ class HFSFile(file_object_io.FileObjectIO):
         if not file_entry:
             raise OSError("Unable to open file entry.")
 
+        if not data_stream_name and not file_entry.IsFile():
+            raise OSError("Not a regular file.")
+
         fshfs_file_entry = file_entry.GetHFSFileEntry()
         if not fshfs_file_entry:
             raise OSError("Unable to open HFS file entry.")

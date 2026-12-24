@@ -850,6 +850,15 @@ class GlobRawFileTest(shared_test_lib.BaseTestCase):
             padded_of_expected,
         )
 
+        # Non-string or NUL-containing parent location raises PathSpecError.
+        for bad_location in (object(), "/image\x00.001"):
+            bad_parent = fake_path_spec.FakePathSpec(location="/image.001")
+            bad_parent.location = bad_location
+            with self.assertRaises(errors.PathSpecError):
+                raw_helper.RawGlobPathSpec(
+                    file_system, raw_path_spec.RawPathSpec(parent=bad_parent)
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

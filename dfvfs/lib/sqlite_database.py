@@ -130,7 +130,7 @@ class SQLiteDatabaseFile:
         if not self._connection:
             raise OSError("Not opened.")
 
-        if not column_name:
+        if not table_name or not column_name:
             return False
 
         table_name_key = table_name.lower()
@@ -234,7 +234,7 @@ class SQLiteDatabaseFile:
                 cursor.execute(query)
 
             yield from cursor
-        except (sqlite3.Error, ValueError) as exception:
+        except (sqlite3.Error, OverflowError, ValueError) as exception:
             raise OSError(f"Unable to query SQLite database with error: {exception!s}")
         finally:
             cursor.close()
@@ -319,5 +319,5 @@ class SQLiteDatabaseFile:
                 self._cursor.execute(query)
 
             return self._cursor.fetchall()
-        except (sqlite3.Error, ValueError) as exception:
+        except (sqlite3.Error, OverflowError, ValueError) as exception:
             raise OSError(f"Unable to query SQLite database with error: {exception!s}")

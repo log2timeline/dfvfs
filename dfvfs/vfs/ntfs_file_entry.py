@@ -250,9 +250,48 @@ class NTFSFileEntry(file_entry.FileEntry):
 
         mft_attribute = getattr(self.path_spec, "mft_attribute", None)
         if mft_attribute is not None:
-            return self._fsntfs_file_entry.get_name_by_attribute_index(mft_attribute)
+            if not self._IsValidMFTAttributeIndex(mft_attribute):
+                return None
+            try:
+                return self._fsntfs_file_entry.get_name_by_attribute_index(
+                    mft_attribute
+                )
+            except OSError:
+                return None
 
         return self._fsntfs_file_entry.get_name()
+
+    def _IsValidMFTAttributeIndex(self, mft_attribute):
+        """Determines if an MFT attribute index is a valid $FILE_NAME attribute.
+
+        Args:
+          mft_attribute (object): MFT attribute index.
+
+        Returns:
+          bool: True if the attribute index is a valid $FILE_NAME attribute.
+        """
+        if (
+            isinstance(mft_attribute, bool)
+            or not isinstance(mft_attribute, int)
+            or mft_attribute < 0
+        ):
+            return False
+
+        number_of_attributes = getattr(
+            self._fsntfs_file_entry, "number_of_attributes", None
+        )
+        if number_of_attributes is not None and mft_attribute >= number_of_attributes:
+            return False
+
+        if hasattr(self._fsntfs_file_entry, "get_attribute"):
+            try:
+                fsntfs_attribute = self._fsntfs_file_entry.get_attribute(mft_attribute)
+            except (OSError, ValueError):
+                return False
+            if getattr(fsntfs_attribute, "attribute_type", None) != 0x00000030:
+                return False
+
+        return True
 
     @property
     def name_aliases(self):
@@ -357,6 +396,15 @@ class NTFSFileEntry(file_entry.FileEntry):
         if not link:
             return None
 
+        # Volume GUID paths (Volume{...}), UNC paths (UNC\... or \\server\...),
+        # extended/device prefixes (\\?\, \\.\), and NT object paths (\Device\...)
+        # cannot be resolved within the current NTFS file system.
+        link_upper = link.upper()
+        if link.startswith("\\\\") or link_upper.startswith(
+            ("VOLUME{", "UNC\\", "\\DEVICE\\", "GLOBALROOT\\", "GLOBAL??\\")
+        ):
+            return None
+
         if len(link) >= 2 and link[1] == ":":
             resolved_link = link
         else:
@@ -405,11 +453,17 @@ class NTFSFileEntry(file_entry.FileEntry):
 
         parent_file_reference = None
         if mft_attribute is not None:
-            parent_file_reference = (
-                self._fsntfs_file_entry.get_parent_file_reference_by_attribute_index(
-                    mft_attribute
+            if not self._IsValidMFTAttributeIndex(mft_attribute):
+                return None
+            try:
+                fsntfs_file_entry = self._fsntfs_file_entry
+                parent_file_reference = (
+                    fsntfs_file_entry.get_parent_file_reference_by_attribute_index(
+                        mft_attribute
+                    )
                 )
-            )
+            except OSError:
+                return None
         else:
             parent_file_reference = self._fsntfs_file_entry.get_parent_file_reference()
 

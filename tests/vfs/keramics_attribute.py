@@ -144,6 +144,21 @@ class KeramicsExtendedAttributeTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(OSError):
             fake_test_attribute.seek(0, os.SEEK_SET)
 
+        # OverflowError on seek and RuntimeError on get_offset/get_size wrap as OSError.
+        with self.assertRaises(OSError):
+            test_attribute.seek(1 << 64, os.SEEK_SET)
+
+        def _FailRuntime():
+            """Raises RuntimeError."""
+            raise RuntimeError("backend error")
+
+        fake_data_stream.get_offset = _FailRuntime
+        fake_data_stream.get_size = _FailRuntime
+        with self.assertRaises(OSError):
+            fake_test_attribute.get_offset()
+        with self.assertRaises(OSError):
+            fake_test_attribute.get_size()
+
 
 if __name__ == "__main__":
     unittest.main()

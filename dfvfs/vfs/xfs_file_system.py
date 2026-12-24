@@ -15,6 +15,8 @@ class XFSFileSystem(file_system.FileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_XFS
 
+    _MAXIMUM_INODE = 0xFFFFFFFFFFFFFFFF
+
     def __init__(self, resolver_context, path_spec):
         """Initializes an XFS file system.
 
@@ -33,7 +35,9 @@ class XFSFileSystem(file_system.FileSystem):
         Raises:
           OSError: if the close failed.
         """
-        self._fsxfs_volume = None
+        if self._fsxfs_volume is not None:
+            self._fsxfs_volume.close()
+            self._fsxfs_volume = None
         self._file_object = None
 
     def _Open(self, mode="rb"):
@@ -57,8 +61,11 @@ class XFSFileSystem(file_system.FileSystem):
 
         fsxfs_volume = pyfsxfs.volume()
         fsxfs_volume.open_file_object(file_object)
-
-        fsxfs_root_directory = fsxfs_volume.get_root_directory()
+        try:
+            fsxfs_root_directory = fsxfs_volume.get_root_directory()
+        except Exception:
+            fsxfs_volume.close()
+            raise
 
         self._file_object = file_object
         self._fsxfs_volume = fsxfs_volume
@@ -84,8 +91,12 @@ class XFSFileSystem(file_system.FileSystem):
 
         try:
             if inode is not None:
+                if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                    return False
                 fsxfs_file_entry = self._fsxfs_volume.get_file_entry_by_inode(inode)
             elif location is not None:
+                if not self._IsValidLocation(location):
+                    return False
                 fsxfs_file_entry = self._fsxfs_volume.get_file_entry_by_path(location)
 
         except OSError as exception:
@@ -111,9 +122,15 @@ class XFSFileSystem(file_system.FileSystem):
         inode = getattr(path_spec, "inode", None)
 
         if inode is not None:
+            if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                return None
             is_root = inode == self._root_directory_inode_number
-        else:
+        elif location is not None:
+            if not self._IsValidLocation(location):
+                return None
             is_root = location == self.LOCATION_ROOT
+        else:
+            is_root = False
 
         if is_root:
             try:
@@ -134,6 +151,8 @@ class XFSFileSystem(file_system.FileSystem):
 
         try:
             if inode is not None:
+                if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                    return None
                 fsxfs_file_entry = self._fsxfs_volume.get_file_entry_by_inode(inode)
             elif location is not None:
                 fsxfs_file_entry = self._fsxfs_volume.get_file_entry_by_path(location)
@@ -179,8 +198,12 @@ class XFSFileSystem(file_system.FileSystem):
         inode = getattr(path_spec, "inode", None)
 
         if inode is not None:
+            if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                return None
             fsxfs_file_entry = self._fsxfs_volume.get_file_entry_by_inode(inode)
         elif location is not None:
+            if not self._IsValidLocation(location):
+                return None
             fsxfs_file_entry = self._fsxfs_volume.get_file_entry_by_path(location)
         else:
             raise errors.PathSpecError("Path specification missing location and inode.")

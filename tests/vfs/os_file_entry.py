@@ -491,6 +491,14 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
     def testGetParentFileEntry(self):
         """Tests the GetParentFileEntry function."""
+        # Non-string location does not crash OSFileEntry initialization.
+        non_str_entry = os_file_entry.OSFileEntry(
+            self._resolver_context,
+            self._file_system,
+            types.SimpleNamespace(location=123),
+        )
+        self.assertIsNone(non_str_entry._stat_info)
+
         test_path = self._GetTestFilePath(["testdir_os", "file1.txt"])
         self._SkipIfPathNotExists(test_path)
 
@@ -570,6 +578,12 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(sub_file_entry_names), len(expected_sub_file_entry_names))
         self.assertEqual(sorted(sub_file_entry_names), expected_sub_file_entry_names)
+
+        # Embedded NUL byte in name returns None instead of raising ValueError.
+        self.assertIsNone(file_entry.GetSubFileEntryByName("file1\x00.txt"))
+        self.assertEqual(
+            file_entry.GetSubFileEntryByName("file1.txt").name, "file1.txt"
+        )
 
     def testDataStreams(self):
         """Test the data streams functionality."""
@@ -783,6 +797,36 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
             windows_entry._stat_info = types.SimpleNamespace(st_birthtime=float("nan"))
             self.assertIsNone(windows_entry.creation_time)
+
+            # Windows Volume GUID roots preserve their trailing backslash in
+            # _lookup_location.
+            for volume_root in (
+                "\\\\?\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\",
+                "\\\\.\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\",
+            ):
+                vol_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_OS, location="/"
+                )
+                vol_spec.location = volume_root
+                vol_entry = os_file_entry.OSFileEntry(
+                    self._resolver_context, self._file_system, vol_spec
+                )
+                self.assertEqual(vol_entry._lookup_location, volume_root)
+
+            # Subpath under a Windows Volume GUID ending in '}' strips trailing '\'.
+            sub_brace_path = (
+                "\\\\?\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\dir\\link{1}\\"
+            )
+            sub_brace_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location="/"
+            )
+            sub_brace_spec.location = sub_brace_path
+            sub_brace_entry = os_file_entry.OSFileEntry(
+                self._resolver_context, self._file_system, sub_brace_spec
+            )
+            self.assertEqual(
+                sub_brace_entry._lookup_location, sub_brace_path.rstrip("\\")
+            )
         finally:
             os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_os_is_windows
             os_file_entry.OSFileEntry._PY_3_11_AND_EARLIER = original_python_3_11

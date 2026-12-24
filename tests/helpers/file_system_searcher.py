@@ -1182,6 +1182,12 @@ class FileSystemSearcherTest(shared_test_lib.BaseTestCase):
         )
         with self.assertRaises(errors.PathSpecError):
             os_searcher.GetRelativePath(outside_os_path_spec)
+        with self.assertRaises(errors.PathSpecError):
+            os_searcher.GetRelativePath(
+                fake_path_spec.FakePathSpec(
+                    location=f"{self._os_path_spec.location:s}/file.txt"
+                )
+            )
 
         tsk_searcher = file_system_searcher.FileSystemSearcher(
             self._tsk_file_system, self._raw_path_spec
@@ -1257,8 +1263,28 @@ class FileSystemSearcherTest(shared_test_lib.BaseTestCase):
         unnamed_leaf.name = None
         setattr(unnamed_leaf, "IsDirectory", lambda: False)
         broken_dir = _BrokenSubdirEntry(4, "/broken")
+        bad_name_leaf = _CyclicEntry(7, "/bad_name")
+        setattr(bad_name_leaf, "IsDirectory", lambda: False)
+
+        class _BadNameEntry(_CyclicEntry):
+            """Synthetic entry whose name property raises BackEndError."""
+
+            @property
+            def name(self):
+                """Raises BackEndError."""
+                raise errors.BackEndError("non UTF-8 name")
+
+            @name.setter
+            def name(self, _value):
+                """No-op setter."""
+
+            def IsDirectory(self):
+                """Returns False."""
+                return False
+
+        bad_name_entry = _BadNameEntry(7, "/bad_name")
         root_mixed = _CyclicEntry(2, "/")
-        root_mixed._children = [broken_dir, unnamed_leaf, good_leaf]
+        root_mixed._children = [bad_name_entry, broken_dir, unnamed_leaf, good_leaf]
         mixed_fs = types.SimpleNamespace(
             type_indicator=definitions.TYPE_INDICATOR_TSK,
             GetRootFileEntry=lambda: root_mixed,
@@ -1275,6 +1301,51 @@ class FileSystemSearcherTest(shared_test_lib.BaseTestCase):
             )
         )
         self.assertEqual([spec.location for spec in loc_results], ["/good.txt"])
+
+        # Mounted OSPathSpec with unresolved '..' segments is rejected by
+        # GetRelativePath and FindSpec.ComparePathSpecLocation.
+        mount_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_MOUNT, identifier="M"
+        )
+        sub_mount = os_path_spec.OSPathSpec(location="/sub", parent=mount_parent)
+        escape_spec = os_path_spec.OSPathSpec(
+            location="/sub/../secret.txt", parent=mount_parent
+        )
+        os_sub_searcher = file_system_searcher.FileSystemSearcher(
+            self._os_file_system, sub_mount
+        )
+        with self.assertRaises(errors.PathSpecError):
+            os_sub_searcher.GetRelativePath(escape_spec)
+        loc_find_spec = file_system_searcher.FindSpec(location="/secret.txt")
+        with self.assertRaises(ValueError):
+            loc_find_spec.ComparePathSpecLocation(
+                escape_spec, self._os_file_system, mount_point=sub_mount
+            )
+
+        # Non-system-level GetRelativePath rejects mismatched type_indicator.
+        ntfs_like_fs = types.SimpleNamespace(
+            PATH_SEPARATOR="\\",
+            type_indicator=definitions.TYPE_INDICATOR_NTFS,
+            SplitPath=lambda path: [part for part in path.split("\\") if part],
+        )
+        raw_mount = _CyclicEntry._raw_parent
+        ntfs_searcher = file_system_searcher.FileSystemSearcher(ntfs_like_fs, raw_mount)
+        wrong_backend_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/Windows/System32",
+            parent=raw_mount,
+        )
+        with self.assertRaises(errors.PathSpecError):
+            ntfs_searcher.GetRelativePath(wrong_backend_spec)
+
+        # NormalizePathSegments pins Windows drive letters against '..' popping.
+        self.assertIsNone(
+            file_system_searcher.NormalizePathSegments(["C:", "..", "D:", "secret"])
+        )
+        self.assertEqual(
+            file_system_searcher.NormalizePathSegments(["C:", "sub", "..", "file.txt"]),
+            ["C:", "file.txt"],
+        )
 
 
 if __name__ == "__main__":

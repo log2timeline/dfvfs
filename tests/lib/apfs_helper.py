@@ -82,6 +82,18 @@ class APFSContainerHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(is_unlocked)
 
+        # Embedded NUL in password returns False instead of raising ValueError.
+        resolver.Resolver.key_chain.SetCredential(
+            test_apfs_container_path_spec, "password", "bad\x00pass"
+        )
+        self.assertFalse(
+            apfs_helper.APFSUnlockVolume(
+                fsapfs_volume,
+                test_apfs_container_path_spec,
+                resolver.Resolver.key_chain,
+            )
+        )
+
         resolver.Resolver.key_chain.SetCredential(
             test_apfs_container_path_spec, "password", self._APFS_PASSWORD
         )

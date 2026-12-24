@@ -157,6 +157,29 @@ class TSKFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertFalse(file_system.FileEntryExistsByPathSpec(root_loc_bad_inode))
         self.assertIsNone(file_system.GetFileEntryByPathSpec(root_loc_bad_inode))
 
+        # Negative, boolean, float, and oversized inodes return False/None
+        # instead of opening inode 1 or raising OverflowError.
+        for bad_inode in (-1, True, 2.0, 0x80000000, 1 << 64):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK,
+                inode=bad_inode,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            if bad_inode != 0x80000000:
+                self.assertIsNone(file_system.GetTSKFileByPathSpec(bad_spec))
+
+        # Embedded NUL bytes in location return False/None instead of ValueError.
+        nul_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/a\x00b",
+            parent=self._raw_path_spec,
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(nul_spec))
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(nul_spec))
+        self.assertIsNone(file_system.GetTSKFileByPathSpec(nul_spec))
+
         # Missing inode and location raises PathSpecError.
         with self.assertRaises(errors.PathSpecError):
             file_system.GetTSKFileByPathSpec(types.SimpleNamespace())

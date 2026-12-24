@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using pybde."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
@@ -56,6 +57,15 @@ class BDEFileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
         self.assertIsNotNone(file_entry.creation_time)
+
+        none_time_entry = bde_file_entry.BDEFileEntry(
+            self._resolver_context, self._file_system, self._bde_path_spec
+        )
+        # pylint: disable=protected-access
+        none_time_entry._bde_volume = types.SimpleNamespace(
+            get_creation_time_as_integer=lambda: None
+        )
+        self.assertIsNone(none_time_entry.creation_time)
 
     def testDataStreams(self):
         """Test the data streams property."""

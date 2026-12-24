@@ -10,6 +10,7 @@ class CSFile(file_object_io.FileObjectIO):
     """File input/output (IO) object using pyfvde."""
 
     _CLOSE_FILE_OBJECT = False
+    _SIZE_ATTRIBUTE_NAME = "size"
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
@@ -86,21 +87,3 @@ class CSFile(file_object_io.FileObjectIO):
             raise OSError("Not opened.")
 
         return self._file_object.is_locked()
-
-    # Note: that the following functions do not follow the style guide
-    # because they are part of the file-like object interface.
-    # pylint: disable=invalid-name
-
-    def get_size(self):
-        """Retrieves the size of the file-like object.
-
-        Returns:
-          int: size of the file-like object data.
-
-        Raises:
-          OSError: if the file-like object has not been opened.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        return self._file_object.size

@@ -74,9 +74,7 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
             if not path:
                 continue
 
-            is_directory = stat.S_ISDIR(getattr(archive_file_entry, "mode", 0)) or (
-                path.endswith("/")
-            )
+            is_directory = stat.S_ISDIR(getattr(archive_file_entry, "mode", 0))
             self._IndexArchiveMember(
                 children_by_directory,
                 directory_paths,
@@ -84,17 +82,14 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
                 path,
                 archive_file_entry,
                 is_directory,
-                lambda member: stat.S_ISDIR(getattr(member, "mode", 0)),
+                self._IsArchiveMemberDirectory,
             )
 
-        self._children_by_directory = {
-            directory_path: list(children.values())
-            for directory_path, children in children_by_directory.items()
-        }
         self._cpio_archive_file = cpio_archive_file
-        self._directory_paths = directory_paths
-        self._members_by_path = members_by_path
         self._file_object = file_object
+        self._FinalizeArchiveIndex(
+            children_by_directory, directory_paths, members_by_path
+        )
 
     @classmethod
     def _IsArchiveMemberDirectory(cls, member):

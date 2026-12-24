@@ -155,6 +155,17 @@ class SQLiteDatabaseFileTest(shared_test_lib.BaseTestCase):
             with self.assertRaises(OSError):
                 list(database_file.IterQuery("SELECT * FROM nonexistent_table"))
 
+            # Integer parameters outside SQLite's signed 64-bit range raise
+            # OSError instead of unhandled OverflowError.
+            with self.assertRaises(OSError):
+                database_file.Query("SELECT id FROM test WHERE id = ?", (1 << 63,))
+            with self.assertRaises(OSError):
+                list(
+                    database_file.IterQuery(
+                        "SELECT id FROM test WHERE id = ?", (1 << 63,)
+                    )
+                )
+
             # Synthetic cursor branches for GetNumberOfRows, HasColumn, HasTable.
             original_cursor = database_file._cursor
             try:

@@ -49,6 +49,46 @@ class OSDirectoryTest(shared_test_lib.BaseTestCase):
         entries = list(directory.entries)
         self.assertEqual(len(entries), 6)
 
+    def testMountedAndErrorHandling(self):
+        """Tests mounted OSDirectory and PermissionError/OSError wrapping."""
+        from dfvfs.lib import errors  # pylint: disable=import-outside-toplevel
+
+        self._resolver_context.RegisterMountPoint("test_mount", self._os_path_spec)
+        try:
+            mount_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_MOUNT, identifier="test_mount"
+            )
+            mounted_os_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location="/", parent=mount_spec
+            )
+            mounted_dir = os_directory.OSDirectory(self._file_system, mounted_os_spec)
+            mounted_entries = list(mounted_dir.entries)
+            self.assertEqual(len(mounted_entries), 6)
+            self.assertEqual(mounted_entries[0].parent, mount_spec)
+        finally:
+            self._resolver_context.DeregisterMountPoint("test_mount")
+
+        missing_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/nonexistent_dfvfs_dir_12345"
+        )
+        missing_dir = os_directory.OSDirectory(self._file_system, missing_spec)
+        with self.assertRaises(errors.BackEndError):
+            list(missing_dir.entries)
+
+        # GetEntryWithLocationByName rejects NUL/separator names and checks
+        # exact directory entry names when case_sensitive=True.
+        directory = os_directory.OSDirectory(self._file_system, self._os_path_spec)
+        for bad_name in ("", ".", "..", "a\x00b", "sub/file", "file1.txt/"):
+            self.assertIsNone(directory.GetEntryWithLocationByName(bad_name))
+        self.assertIsNone(
+            directory.GetEntryWithLocationByName("FILE1.TXT", case_sensitive=True)
+        )
+        ci_match = directory.GetEntryWithLocationByName(
+            "FILE1.TXT", case_sensitive=False
+        )
+        self.assertIsNotNone(ci_match)
+        self.assertTrue(ci_match[1].endswith("file1.txt"))
+
 
 if __name__ == "__main__":
     unittest.main()

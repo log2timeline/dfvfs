@@ -332,7 +332,8 @@ class TSKFileEntry(file_entry.FileEntry):
             except UnicodeError:
                 raise errors.BackEndError("pytsk3 returned a non UTF-8 formatted link.")
 
-            self._link = self._ResolveSymbolicLinkTarget(link)
+            resolved_link = self._ResolveSymbolicLinkTarget(link)
+            self._link = resolved_link or link
 
         return self._link
 
@@ -618,7 +619,7 @@ class TSKFileEntry(file_entry.FileEntry):
           TSKFileEntry: linked file entry or None.
         """
         link = self._GetLink()
-        if not link:
+        if not link or not link.startswith(self._file_system.PATH_SEPARATOR):
             return None
 
         parent_path_spec = getattr(self.path_spec, "parent", None)

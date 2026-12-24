@@ -17,6 +17,8 @@ class EXTFileSystem(file_system.FileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_EXT
 
+    _MAXIMUM_INODE = 0xFFFFFFFF
+
     def __init__(self, resolver_context, path_spec):
         """Initializes an EXT file system.
 
@@ -34,7 +36,9 @@ class EXTFileSystem(file_system.FileSystem):
         Raises:
           OSError: if the close failed.
         """
-        self._fsext_volume = None
+        if self._fsext_volume is not None:
+            self._fsext_volume.close()
+            self._fsext_volume = None
         self._file_object = None
 
     def _Open(self, mode="rb"):
@@ -81,8 +85,12 @@ class EXTFileSystem(file_system.FileSystem):
 
         try:
             if inode is not None:
+                if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                    return False
                 fsext_file_entry = self._fsext_volume.get_file_entry_by_inode(inode)
             elif location is not None:
+                if not self._IsValidLocation(location):
+                    return False
                 fsext_file_entry = self._fsext_volume.get_file_entry_by_path(location)
 
         except OSError as exception:
@@ -108,8 +116,12 @@ class EXTFileSystem(file_system.FileSystem):
         inode = getattr(path_spec, "inode", None)
 
         if inode is not None:
+            if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                return None
             fsext_file_entry = self._fsext_volume.get_file_entry_by_inode(inode)
         elif location is not None:
+            if not self._IsValidLocation(location):
+                return None
             fsext_file_entry = self._fsext_volume.get_file_entry_by_path(location)
         else:
             raise errors.PathSpecError("Path specification missing location and inode.")
@@ -134,9 +146,15 @@ class EXTFileSystem(file_system.FileSystem):
         inode = getattr(path_spec, "inode", None)
 
         if inode is not None:
+            if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                return None
             is_root = inode == self.ROOT_DIRECTORY_INODE_NUMBER
-        else:
+        elif location is not None:
+            if not self._IsValidLocation(location):
+                return None
             is_root = location == self.LOCATION_ROOT
+        else:
+            is_root = False
 
         if is_root:
             try:
@@ -157,6 +175,8 @@ class EXTFileSystem(file_system.FileSystem):
 
         try:
             if inode is not None:
+                if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                    return None
                 fsext_file_entry = self._fsext_volume.get_file_entry_by_inode(inode)
             elif location is not None:
                 fsext_file_entry = self._fsext_volume.get_file_entry_by_path(location)

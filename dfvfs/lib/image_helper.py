@@ -28,14 +28,17 @@ def GetPathSpecIndex(path_spec, attribute_name, location_prefix):
         return index
 
     location = getattr(path_spec, "location", None)
-    if location is None or not location.startswith(location_prefix):
+    if not isinstance(location, str) or not location.startswith(location_prefix):
         return None
 
     suffix = location[len(location_prefix) :]
     if not suffix.isascii() or not suffix.isdigit():
         return None
 
-    index = int(suffix, 10) - 1
+    try:
+        index = int(suffix, 10) - 1
+    except ValueError:
+        return None
     if index < 0:
         return None
 
@@ -65,7 +68,7 @@ def NewSiblingPathSpec(
             raise errors.PathSpecError("Missing sibling filename and location.")
 
         location = getattr(path_spec, "location", None)
-        if not location:
+        if not isinstance(location, str) or not location:
             raise errors.PathSpecError(
                 "Unsupported path specification without location."
             )

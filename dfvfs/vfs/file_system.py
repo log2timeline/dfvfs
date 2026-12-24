@@ -282,6 +282,35 @@ class FileSystem:
         # Split the path with the path separator and remove empty path segments.
         return list(filter(None, path.split(self.PATH_SEPARATOR)))
 
+    @staticmethod
+    def _IsValidIdentifier(value, maximum_value):
+        """Determines if an integer identifier is within valid C-binding bounds.
+
+        Args:
+          value (object): identifier value.
+          maximum_value (int): maximum inclusive value.
+
+        Returns:
+          bool: True if the identifier is a non-boolean int in [0, maximum_value].
+        """
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and 0 <= value <= maximum_value
+        )
+
+    @staticmethod
+    def _IsValidLocation(location):
+        """Determines if a location string is safe to pass to C/OS bindings.
+
+        Args:
+          location (object): location value.
+
+        Returns:
+          bool: True if location is a string without embedded NUL bytes.
+        """
+        return isinstance(location, str) and "\x00" not in location
+
 
 # pylint: disable=abstract-method
 class ArchiveFileSystem(FileSystem):
@@ -361,7 +390,6 @@ class ArchiveFileSystem(FileSystem):
         member,
         is_directory,
         is_member_directory,
-        trailing_slash_for_directories=False,
     ):
         """Indexes a single archive member into the directory and lookup maps.
 
@@ -370,7 +398,7 @@ class ArchiveFileSystem(FileSystem):
         skipped.
 
         Args:
-          children_by_directory (dict[str, dict[str, str]]): mapping of parent
+          children_by_directory (dict[str, dict[str, None]]): mapping of parent
               directory paths to child location maps.
           directory_paths (set[str]): set of normalized directory paths.
           members_by_path (dict[str, object]): mapping of normalized locations
@@ -380,8 +408,6 @@ class ArchiveFileSystem(FileSystem):
           is_directory (bool): True if the member represents a directory.
           is_member_directory (callable): predicate returning True if an
               existing indexed member represents a directory.
-          trailing_slash_for_directories (Optional[bool]): True if directory
-              entries returned by GetDirectoryEntries should end with '/'.
         """
         path_segments = self._NormalizeArchivePathSegments(member_path)
         if not path_segments:
@@ -403,43 +429,78 @@ class ArchiveFileSystem(FileSystem):
                         child_directory = f"{current_parent:s}{separator:s}{segment:s}"
                     if child_directory not in directory_paths:
                         directory_paths.add(child_directory)
-                        if trailing_slash_for_directories:
-                            child_entry = f"{child_directory:s}{separator:s}"
-                        else:
-                            child_entry = child_directory
                         children_by_directory.setdefault(current_parent, {}).setdefault(
-                            child_directory, child_entry
+                            child_directory, None
                         )
                     current_parent = child_directory
 
         if is_directory:
             directory_paths.add(normalized_location)
-            if trailing_slash_for_directories:
-                entry_location = f"{normalized_location:s}{separator:s}"
-            else:
-                entry_location = normalized_location
-        else:
-            entry_location = normalized_location
 
         existing_member = members_by_path.get(normalized_location)
 
-        if existing_member is None or (
-            not is_directory and is_member_directory(existing_member)
+        # Follow standard archive extractor semantics (last entry wins) for
+        # duplicate paths, while keeping a regular member over a colliding
+        # directory entry so both /path (file) and /path/ (directory) stay
+        # accessible.
+        if not is_directory or (
+            existing_member is None or is_member_directory(existing_member)
         ):
             members_by_path[normalized_location] = member
 
-        stored_member = members_by_path.get(normalized_location)
-        children = children_by_directory.setdefault(parent_directory, {})
-        if normalized_location not in children:
-            children[normalized_location] = entry_location
-        elif not is_directory and stored_member is member:
-            children[normalized_location] = entry_location
-        elif (
-            is_directory
-            and trailing_slash_for_directories
-            and (stored_member is None or is_member_directory(stored_member))
-        ):
-            children[normalized_location] = entry_location
+        children_by_directory.setdefault(parent_directory, {}).setdefault(
+            normalized_location, None
+        )
+
+    def _FinalizeArchiveIndex(
+        self,
+        children_by_directory,
+        directory_paths,
+        members_by_path,
+        trailing_slash_for_directories=False,
+    ):
+        """Finalizes the in-memory archive directory and member lookup maps.
+
+        When a non-directory member and a directory share the same normalized
+        path, both '/path' (file) and '/path/' (directory) are emitted in the
+        parent directory listing so recursive traversal reaches the subtree.
+
+        Args:
+          children_by_directory (dict[str, dict[str, None]]): mapping of parent
+              directory paths to ordered child normalized locations.
+          directory_paths (set[str]): set of normalized directory paths.
+          members_by_path (dict[str, object]): mapping of normalized locations
+              to archive member objects.
+          trailing_slash_for_directories (Optional[bool]): True if directory
+              entries should end with '/'.
+        """
+        separator = self.PATH_SEPARATOR
+        finalized_children = {}
+        for parent_directory, children in children_by_directory.items():
+            entries = []
+            for child_location in children:
+                member = members_by_path.get(child_location)
+                is_dir = child_location in directory_paths
+                has_non_dir_member = member is not None and (
+                    not self._IsArchiveMemberDirectory(member)
+                )
+
+                if has_non_dir_member and is_dir:
+                    entries.append(child_location)
+                    entries.append(f"{child_location:s}{separator:s}")
+                elif is_dir:
+                    if trailing_slash_for_directories:
+                        entries.append(f"{child_location:s}{separator:s}")
+                    else:
+                        entries.append(child_location)
+                else:
+                    entries.append(child_location)
+
+            finalized_children[parent_directory] = entries
+
+        self._children_by_directory = finalized_children
+        self._directory_paths = directory_paths
+        self._members_by_path = members_by_path
 
     def _NormalizeArchivePathSegments(self, path):
         """Normalizes an archive member path into safe path segments.
@@ -511,6 +572,55 @@ class ArchiveFileSystem(FileSystem):
             return []
 
         return self._children_by_directory.get(normalized_location, [])
+
+    def GetSubFileEntryByName(self, parent_path_spec, name, case_sensitive=True):
+        """Retrieves a direct child file entry by name without instantiating siblings.
+
+        Args:
+          parent_path_spec (PathSpec): path specification of the parent directory.
+          name (str): name of the child file entry.
+          case_sensitive (Optional[bool]): True if the name is case sensitive.
+
+        Returns:
+          FileEntry: a file entry or None if not available.
+        """
+        parent_location = getattr(parent_path_spec, "location", None)
+        if not parent_location or not name:
+            return None
+
+        if not isinstance(parent_location, str):
+            try:
+                parent_location = parent_location.decode(self.encoding)
+            except UnicodeDecodeError:
+                return None
+
+        child_locations = self.GetDirectoryEntries(parent_location)
+        if not child_locations:
+            return None
+
+        name_lower = name.lower()
+        matching_location = None
+        for child_location in child_locations:
+            child_name = self.BasenamePath(child_location.rstrip(self.PATH_SEPARATOR))
+            if child_name == name:
+                matching_location = child_location
+                break
+            if (
+                not case_sensitive
+                and matching_location is None
+                and child_name is not None
+                and child_name.lower() == name_lower
+            ):
+                matching_location = child_location
+
+        if matching_location is None:
+            return None
+
+        # pylint: disable=not-callable
+        child_path_spec = self._PATH_SPEC_CLASS(
+            location=matching_location, parent=parent_path_spec.parent
+        )
+        return self.GetFileEntryByPathSpec(child_path_spec)
 
     def GetFileEntryByPathSpec(self, path_spec):
         """Retrieves a file entry for a path specification.
