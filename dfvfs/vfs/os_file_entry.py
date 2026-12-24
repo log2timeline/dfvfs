@@ -30,6 +30,10 @@ class OSFileEntry(file_entry.FileEntry):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_OS
 
+    # Value to indicate the creation time has not been retrieved with os.statx(),
+    # since None indicates it is not available.
+    _NOT_RETRIEVED = object()
+
     _OS_IS_WINDOWS = platform.system() == "Windows"
     _PY_3_11_AND_EARLIER = bool(tuple(sys.version_info[0:2]) <= (3, 11))
 
@@ -101,6 +105,7 @@ class OSFileEntry(file_entry.FileEntry):
         self._lookup_location = lookup_location
         self._name = None
         self._stat_info = stat_info
+        self._statx_creation_time = self._NOT_RETRIEVED
 
         if is_windows_device:
             self.entry_type = definitions.FILE_ENTRY_TYPE_DEVICE
@@ -363,7 +368,10 @@ class OSFileEntry(file_entry.FileEntry):
 
         timestamp = getattr(self._stat_info, "st_birthtime", None)
         if timestamp is None:
-            return self._GetCreationTimeWithStatx()
+            if self._statx_creation_time is self._NOT_RETRIEVED:
+                self._statx_creation_time = self._GetCreationTimeWithStatx()
+
+            return self._statx_creation_time
 
         if isinstance(timestamp, float):
             if not math.isfinite(timestamp):

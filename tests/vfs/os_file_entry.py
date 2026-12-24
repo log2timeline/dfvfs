@@ -154,6 +154,62 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(creation_time)
         self.assertEqual(creation_time.timestamp, statx_result.stx_btime_ns)
 
+    def testCreationTimeWithStatxStub(self):
+        """Test the creation_time property with a stub of os.statx()."""
+        statx_calls = []
+        statx_results = []
+
+        def _Statx(path, mask, follow_symlinks=True):
+            """Returns the next test result or raises OSError if there is none."""
+            statx_calls.append((path, mask, follow_symlinks))
+            if not statx_results:
+                raise OSError("denied")
+            return types.SimpleNamespace(stx_btime_ns=statx_results.pop())
+
+        missing = object()
+        original_values = {
+            name: getattr(os, name, missing) for name in ("STATX_BTIME", "statx")
+        }
+        original_os_is_windows = os_file_entry.OSFileEntry._OS_IS_WINDOWS
+        try:
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = False
+            setattr(os, "STATX_BTIME", 0x800)
+            setattr(os, "statx", _Statx)
+
+            for results, expected_timestamp in (
+                ([1700000000123456789], 1700000000123456789),
+                ([None], None),
+                ([], None),
+            ):
+                statx_calls.clear()
+                statx_results[:] = results
+
+                file_entry = os_file_entry.OSFileEntry(
+                    self._resolver_context, self._file_system, self._os_path_spec
+                )
+                # Remove st_birthtime, which is provided by some platforms.
+                file_entry._stat_info = types.SimpleNamespace()
+
+                creation_time = file_entry.creation_time
+                if expected_timestamp is None:
+                    self.assertIsNone(creation_time)
+                else:
+                    self.assertEqual(creation_time.timestamp, expected_timestamp)
+
+                # The result, including None, is cached.
+                self.assertIs(file_entry.creation_time, creation_time)
+                self.assertEqual(
+                    statx_calls, [(self._os_path_spec.location, 0x800, False)]
+                )
+
+        finally:
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_os_is_windows
+            for name, value in original_values.items():
+                if value is missing:
+                    delattr(os, name)
+                else:
+                    setattr(os, name, value)
+
     def testModificationTime(self):
         """Test the modification_time property."""
         file_entry = os_file_entry.OSFileEntry(
