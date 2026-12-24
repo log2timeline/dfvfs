@@ -6,6 +6,7 @@ import unittest
 
 from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 
@@ -14,6 +15,8 @@ from tests import test_lib as shared_test_lib
 
 class FakeFileTest(shared_test_lib.BaseTestCase):
     """Tests the fake file-like object."""
+
+    # pylint: disable=protected-access
 
     _FILE_DATA1 = (
         b"place,user,password\n"
@@ -123,6 +126,43 @@ class FakeFileTest(shared_test_lib.BaseTestCase):
         self.assertEqual(read_buffer, expected_buffer)
 
         # TODO: add boundary scenarios.
+
+    def testEdgeCasesAndErrors(self):
+        """Tests FakeFile error handling and closed-state operations."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/test"
+        )
+        closed_file = fake_file_io.FakeFile(self._resolver_context, path_spec, b"abc")
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        with_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/test"
+        )
+        with_parent.parent = path_spec
+        with self.assertRaises(errors.PathSpecError):
+            fake_file_io.FakeFile(self._resolver_context, with_parent, b"abc").Open()
+
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/test"
+        )
+        test_path_spec.location = None
+        with self.assertRaises(errors.PathSpecError):
+            fake_file_io.FakeFile(self._resolver_context, test_path_spec, b"abc").Open()
+
+        closed_file.Open()
+        try:
+            closed_file._current_offset = -1
+            with self.assertRaises(OSError):
+                closed_file.read(1)
+        finally:
+            closed_file.close()
 
 
 if __name__ == "__main__":

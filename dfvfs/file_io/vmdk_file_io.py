@@ -1,6 +1,7 @@
 """The VMDK image file-like object."""
 
 from dfvfs.file_io import file_object_io
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.lib import vmdk_helper
 from dfvfs.resolver import resolver
@@ -45,6 +46,12 @@ class VMDKFile(file_object_io.FileObjectIO):
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
         parent_path_spec = path_spec.parent
+        if parent_path_spec.type_indicator == definitions.TYPE_INDICATOR_MOUNT:
+            parent_path_spec = resolver.Resolver.ResolveMountPoint(
+                parent_path_spec,
+                resolver_context=self._resolver_context,
+                preserve_os_mount=True,
+            )
 
         parent_location = getattr(parent_path_spec, "location", None)
         if not parent_location:
@@ -64,7 +71,13 @@ class VMDKFile(file_object_io.FileObjectIO):
                 self._resolver_context, file_system, parent_path_spec, vmdk_handle
             )
 
-        except (OSError, errors.PathSpecError):
+        except (
+            errors.AccessError,
+            errors.BackEndError,
+            errors.PathSpecError,
+            OSError,
+            ValueError,
+        ):
             vmdk_handle.close()
             raise
 

@@ -1,15 +1,15 @@
 """The Core Storage (CS) file-like object."""
 
-import os
-
-from dfvfs.file_io import file_io
+from dfvfs.file_io import file_object_io
 from dfvfs.lib import cs_helper
 from dfvfs.lib import errors
 from dfvfs.resolver import resolver
 
 
-class CSFile(file_io.FileIO):
+class CSFile(file_object_io.FileObjectIO):
     """File input/output (IO) object using pyfvde."""
+
+    _CLOSE_FILE_OBJECT = False
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
@@ -20,16 +20,20 @@ class CSFile(file_io.FileIO):
         """
         super().__init__(resolver_context, path_spec)
         self._file_system = None
-        self._fvde_logical_volume = None
 
     def _Close(self):
         """Closes the file-like object."""
-        self._fvde_logical_volume = None
-
+        super()._Close()
         self._file_system = None
 
-    def _Open(self):
+    def _OpenFileObject(self, path_spec):
         """Opens the file-like object defined by path specification.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          pyfvde.logical_volume: a file-like object.
 
         Raises:
           AccessError: if the access to open the file was denied.
@@ -37,16 +41,14 @@ class CSFile(file_io.FileIO):
               logical volume could not be retrieved or unlocked.
           PathSpecError: if the path specification is incorrect.
         """
-        volume_index = cs_helper.CSPathSpecGetVolumeIndex(self._path_spec)
+        volume_index = cs_helper.CSPathSpecGetVolumeIndex(path_spec)
         if volume_index is None:
             raise errors.PathSpecError(
                 "Unable to retrieve volume index from path specification."
             )
 
-        resolver.Resolver.key_chain.ExtractCredentialsFromPathSpec(self._path_spec)
-
         self._file_system = resolver.Resolver.OpenFileSystem(
-            self._path_spec, resolver_context=self._resolver_context
+            path_spec, resolver_context=self._resolver_context
         )
         fvde_volume_group = self._file_system.GetFVDEVolumeGroup()
 
@@ -63,7 +65,7 @@ class CSFile(file_io.FileIO):
 
         try:
             is_locked = not cs_helper.CSUnlockLogicalVolume(
-                fvde_logical_volume, self._path_spec, resolver.Resolver.key_chain
+                fvde_logical_volume, path_spec, resolver.Resolver.key_chain
             )
         except OSError as exception:
             raise OSError(f"Unable to unlock volume with error: {exception!s}")
@@ -71,59 +73,11 @@ class CSFile(file_io.FileIO):
         if is_locked:
             raise OSError("Unable to unlock volume.")
 
-        self._fvde_logical_volume = fvde_logical_volume
+        return fvde_logical_volume
 
     @property
     def is_locked(self):
-        """bool: True if the volume is locked."""
-        return self._fvde_logical_volume.is_locked()
-
-    # Note: that the following functions do not follow the style guide
-    # because they are part of the file-like object interface.
-    # pylint: disable=invalid-name
-
-    def read(self, size=None):
-        """Reads a byte string from the file-like object at the current offset.
-
-        The function will read a byte string of the specified size or
-        all of the remaining data if no size was specified.
-
-        Args:
-          size (Optional[int]): number of bytes to read, where None is all
-              remaining data.
-
-        Returns:
-          bytes: data read.
-
-        Raises:
-          OSError: if the read failed.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        return self._fvde_logical_volume.read(size)
-
-    def seek(self, offset, whence=os.SEEK_SET):
-        """Seeks to an offset within the file-like object.
-
-        Args:
-          offset (int): offset to seek to.
-          whence (Optional(int)): value that indicates whether offset is an absolute
-              or relative position within the file.
-
-        Raises:
-          OSError: if the seek failed.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        self._fvde_logical_volume.seek(offset, whence)
-
-    def get_offset(self):
-        """Retrieves the current offset into the file-like object.
-
-        Returns:
-          int: current offset into the file-like object.
+        """bool: True if the volume is locked.
 
         Raises:
           OSError: if the file-like object has not been opened.
@@ -131,7 +85,11 @@ class CSFile(file_io.FileIO):
         if not self._is_open:
             raise OSError("Not opened.")
 
-        return self._fvde_logical_volume.get_offset()
+        return self._file_object.is_locked()
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the file-like object interface.
+    # pylint: disable=invalid-name
 
     def get_size(self):
         """Retrieves the size of the file-like object.
@@ -145,4 +103,4 @@ class CSFile(file_io.FileIO):
         if not self._is_open:
             raise OSError("Not opened.")
 
-        return self._fvde_logical_volume.size
+        return self._file_object.size

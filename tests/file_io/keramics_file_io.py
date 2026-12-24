@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """Tests for the Keramics file-like object."""
 
 import os
@@ -18,9 +17,35 @@ from dfvfs.resolver import context
 from tests import test_lib as shared_test_lib
 
 
+class _FailDataStream:
+    """Fake data stream raising RuntimeError."""
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the file-like object interface.
+    # pylint: disable=invalid-name
+
+    def read(self, _size):
+        """Raises RuntimeError."""
+        raise RuntimeError("read fail")
+
+    def seek(self, _offset, _whence):
+        """Raises RuntimeError."""
+        raise RuntimeError("seek fail")
+
+    def get_offset(self):
+        """Raises RuntimeError."""
+        raise RuntimeError("offset fail")
+
+    def get_size(self):
+        """Raises RuntimeError."""
+        raise RuntimeError("size fail")
+
+
 @unittest.skipIf(pykeramics_vfs is None, "requires pykeramics")
 class KeramicsFileTest(shared_test_lib.BaseTestCase):
     """Tests the file-like object implementation using pyfsext.file_entry."""
+
+    # pylint: disable=protected-access
 
     def GetPathSpec(self, path):
         """Retrieves a path specification of the test file.
@@ -116,6 +141,57 @@ class KeramicsFileTest(shared_test_lib.BaseTestCase):
         self.assertEqual(read_buffer, expected_buffer)
 
         # TODO: add boundary scenarios.
+
+    def testEdgeCasesAndErrors(self):
+        """Tests KeramicsFile error handling and closed-state operations."""
+        valid_path_spec = self.GetPathSpec("/passwords.txt")
+        closed_file = keramics_file_io.KeramicsFile(
+            self._resolver_context, valid_path_spec
+        )
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        missing_path_spec = self.GetPathSpec("/does_not_exist")
+        with self.assertRaises(OSError):
+            keramics_file_io.KeramicsFile(
+                self._resolver_context, missing_path_spec
+            ).Open()
+
+        # Directory has no default data stream.
+        directory_path_spec = self.GetPathSpec("/")
+        with self.assertRaises(OSError):
+            keramics_file_io.KeramicsFile(
+                self._resolver_context, directory_path_spec
+            ).Open()
+
+        # RuntimeError from underlying data stream is converted to OSError, and
+        # read(-1) reads all remaining bytes without raising.
+        open_file = keramics_file_io.KeramicsFile(
+            self._resolver_context, valid_path_spec
+        )
+        open_file.Open()
+        try:
+            open_file.seek(10, os.SEEK_SET)
+            remaining = open_file.read(-1)
+            self.assertEqual(len(remaining), open_file.get_size() - 10)
+
+            open_file._keramics_data_stream = _FailDataStream()
+            with self.assertRaises(OSError):
+                open_file.read(1)
+            with self.assertRaises(OSError):
+                open_file.seek(0)
+            with self.assertRaises(OSError):
+                open_file.get_offset()
+            with self.assertRaises(OSError):
+                open_file.get_size()
+        finally:
+            open_file.close()
 
 
 if __name__ == "__main__":

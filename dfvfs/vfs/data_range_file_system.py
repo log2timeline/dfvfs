@@ -12,6 +12,8 @@ class DataRangeFileSystem(root_only_file_system.RootOnlyFileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_DATA_RANGE
 
+    _FILE_ENTRY_CLASS = data_range_file_entry.DataRangeFileEntry
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a data range file system.
 
@@ -51,30 +53,17 @@ class DataRangeFileSystem(root_only_file_system.RootOnlyFileSystem):
         range_offset = getattr(self._path_spec, "range_offset", None)
         if range_offset is None:
             raise errors.PathSpecError(
-                "Unsupported path specification without encoding method."
+                "Unsupported path specification without range offset."
             )
 
         range_size = getattr(self._path_spec, "range_size", None)
         if range_size is None:
             raise errors.PathSpecError(
-                "Unsupported path specification without encoding method."
+                "Unsupported path specification without range size."
             )
 
         self._range_offset = range_offset
         self._range_size = range_size
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          DataRangeFileEntry: a file entry or None if not available.
-        """
-        return data_range_file_entry.DataRangeFileEntry(
-            self._resolver_context, self, path_spec, is_root=True, is_virtual=True
-        )
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

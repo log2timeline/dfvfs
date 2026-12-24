@@ -1,8 +1,11 @@
 """The RAW storage media image file-like object implementation."""
 
+import copy
+
 import pysmraw
 
 from dfvfs.file_io import file_object_io
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.lib import raw_helper
 from dfvfs.resolver import resolver
@@ -43,9 +46,21 @@ class RawFile(file_object_io.FileObjectIO):
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
         parent_path_spec = path_spec.parent
+        if parent_path_spec.type_indicator == definitions.TYPE_INDICATOR_MOUNT:
+            parent_path_spec = resolver.Resolver.ResolveMountPoint(
+                parent_path_spec,
+                resolver_context=self._resolver_context,
+                preserve_os_mount=True,
+            )
+            path_spec = copy.copy(path_spec)
+            path_spec.parent = parent_path_spec
         parent_location = getattr(parent_path_spec, "location", None)
 
-        if parent_location and parent_path_spec.IsSystemLevel():
+        if (
+            parent_location
+            and parent_path_spec.type_indicator == definitions.TYPE_INDICATOR_OS
+            and not parent_path_spec.HasParent()
+        ):
             segment_file_paths = pysmraw.glob(parent_location)
 
             raw_handle = pysmraw.handle()
@@ -63,14 +78,16 @@ class RawFile(file_object_io.FileObjectIO):
             if not segment_file_path_specs:
                 return None
 
+            file_objects = []
             for segment_file_path_spec in segment_file_path_specs:
                 file_object = resolver.Resolver.OpenFileObject(
                     segment_file_path_spec, resolver_context=self._resolver_context
                 )
-                self._file_objects.append(file_object)
+                file_objects.append(file_object)
 
             raw_handle = pysmraw.handle()
-            raw_handle.open_file_objects(self._file_objects)
+            raw_handle.open_file_objects(file_objects)
+            self._file_objects = file_objects
 
         return raw_handle
 

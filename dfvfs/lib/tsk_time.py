@@ -6,20 +6,18 @@ from dfdatetime import definitions as dfdatetime_definitions
 from dfdatetime import factory as dfdatetime_factory
 from dfdatetime import interface as dfdatetime_interface
 
-import pytsk3
-
 
 class TSKTime(dfdatetime_interface.DateTimeValues):
     """The SleuthKit timestamp.
 
     Attributes:
       fraction_of_second (int): fraction of second, which is an integer that
-          contains the number 100 nanoseconds before Sleuthkit 4.2.0 or
-          number of nanoseconds in Sleuthkit 4.2.0 and later.
+          contains the number of nanoseconds in Sleuthkit 4.2.0 and later.
     """
 
-    _100_NANOSECONDS_PER_SECOND = 10000000
     _NANOSECONDS_PER_SECOND = 1000000000
+
+    _DEFAULT_PRECISION = dfdatetime_definitions.PRECISION_1_NANOSECOND
 
     def __init__(
         self,
@@ -32,26 +30,17 @@ class TSKTime(dfdatetime_interface.DateTimeValues):
 
         Args:
           fraction_of_second (Optional[int]): fraction of second, which is
-              an integer that contains the number 100 nanoseconds before
-              Sleuthkit 4.2.0 or number of nanoseconds in Sleuthkit 4.2.0
-              and later.
+              an integer that contains the number of nanoseconds.
           precision (Optional[int]): precision of the date and time value, which
               should be one of the PRECISION_VALUES in dfDateTime definitions.
           time_zone_offset (Optional[int]): time zone offset in number of minutes
               from UTC or None if not set.
           timestamp (Optional[int]): POSIX timestamp.
         """
-        # Sleuthkit 4.2.0 switched from 100 nanoseconds granularity to
-        # 1 nanosecond granularity.
-        if pytsk3.TSK_VERSION_NUM >= 0x040200FF:
-            granularity = dfdatetime_definitions.PRECISION_1_NANOSECOND
-        else:
-            granularity = dfdatetime_definitions.PRECISION_100_NANOSECONDS
-
         super().__init__(
-            precision=precision or granularity, time_zone_offset=time_zone_offset
+            precision=precision or self._DEFAULT_PRECISION,
+            time_zone_offset=time_zone_offset,
         )
-        self._granularity = granularity
         self._timestamp = timestamp
         self.fraction_of_second = fraction_of_second
 
@@ -74,16 +63,10 @@ class TSKTime(dfdatetime_interface.DateTimeValues):
                 self._normalized_timestamp = decimal.Decimal(self._timestamp)
 
                 if self.fraction_of_second is not None:
-                    fraction_of_second = decimal.Decimal(self.fraction_of_second)
-
-                    if (
-                        self._granularity
-                        == dfdatetime_definitions.PRECISION_1_NANOSECOND
-                    ):
-                        fraction_of_second /= self._NANOSECONDS_PER_SECOND
-                    else:
-                        fraction_of_second /= self._100_NANOSECONDS_PER_SECOND
-
+                    fraction_of_second = (
+                        decimal.Decimal(self.fraction_of_second)
+                        / self._NANOSECONDS_PER_SECOND
+                    )
                     self._normalized_timestamp += fraction_of_second
 
                 if self._time_zone_offset:
@@ -136,33 +119,69 @@ class TSKTime(dfdatetime_interface.DateTimeValues):
         Returns:
           str: date and time value formatted as:
               YYYY-MM-DD hh:mm:ss or
+              YYYY-MM-DD hh:mm:ss.### or
+              YYYY-MM-DD hh:mm:ss.###### or
               YYYY-MM-DD hh:mm:ss.####### or
               YYYY-MM-DD hh:mm:ss.#########
+              or None if the timestamp cannot be represented.
         """
         if self._timestamp is None:
             return None
 
-        number_of_days, hours, minutes, seconds = self._GetTimeValues(self._timestamp)
+        try:
+            number_of_days, hours, minutes, seconds = self._GetTimeValues(
+                self._timestamp
+            )
+            year, month, day_of_month = self._GetDateValues(number_of_days, 1970, 1, 1)
+        except ValueError:
+            return None
 
-        year, month, day_of_month = self._GetDateValues(number_of_days, 1970, 1, 1)
-
-        if self.fraction_of_second is None:
+        if (
+            self.fraction_of_second is None
+            or self._precision == dfdatetime_definitions.PRECISION_1_SECOND
+        ):
             return (
                 f"{year:04d}-{month:02d}-{day_of_month:02d} "
                 f"{hours:02d}:{minutes:02d}:{seconds:02d}"
             )
+
+        if (
+            self.fraction_of_second < 0
+            or self.fraction_of_second >= self._NANOSECONDS_PER_SECOND
+        ):
+            return None
+
+        nanoseconds = self.fraction_of_second
 
         if self._precision == dfdatetime_definitions.PRECISION_1_NANOSECOND:
             return (
                 f"{year:04d}-{month:02d}-{day_of_month:02d} "
                 f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-                f".{self.fraction_of_second:09d}"
+                f".{nanoseconds:09d}"
             )
+
+        if self._precision == dfdatetime_definitions.PRECISION_1_MICROSECOND:
+            microseconds = nanoseconds // 1000
+            return (
+                f"{year:04d}-{month:02d}-{day_of_month:02d} "
+                f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+                f".{microseconds:06d}"
+            )
+
+        if self._precision == dfdatetime_definitions.PRECISION_1_MILLISECOND:
+            milliseconds = nanoseconds // 1000000
+            return (
+                f"{year:04d}-{month:02d}-{day_of_month:02d} "
+                f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+                f".{milliseconds:03d}"
+            )
+
+        fraction_of_second = nanoseconds // 100
 
         return (
             f"{year:04d}-{month:02d}-{day_of_month:02d} "
             f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-            f".{self.fraction_of_second:07d}"
+            f".{fraction_of_second:07d}"
         )
 
     def CopyToSerializableDict(self):

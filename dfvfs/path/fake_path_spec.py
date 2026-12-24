@@ -17,7 +17,7 @@ class FakePathSpec(location_path_spec.LocationPathSpec):
         Note that the fake path specification cannot have a parent.
 
         Args:
-          location (Optional[str]): location e.g. /opt/dfvfs.
+          location (Optional[str]): location, for example /opt/dfvfs.
 
         Raises:
           ValueError: when parent is set.
