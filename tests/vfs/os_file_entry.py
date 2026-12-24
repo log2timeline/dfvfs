@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the operating system file entry implementation."""
 
+import ntpath
 import os
 import stat
 import tempfile
@@ -15,6 +16,7 @@ from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
 from dfvfs.vfs import os_attribute
 from dfvfs.vfs import os_file_entry
 from dfvfs.vfs import os_file_system
@@ -271,9 +273,9 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
             # Simulate Windows ntpath.realpath() which calls normpath() first
             # and would lexically collapse '<symlink>/..' if '..' were passed.
-            original_os_is_windows = os_file_entry.OSFileEntry._OS_IS_WINDOWS
+            original_os_is_windows = resolver.Resolver._OS_IS_WINDOWS
             original_realpath = os.path.realpath
-            os_file_entry.OSFileEntry._OS_IS_WINDOWS = True
+            resolver.Resolver._OS_IS_WINDOWS = True
             os.path.realpath = lambda path: original_realpath(os.path.normpath(path))
             try:
                 win_dotdot_entry = self._file_system.GetFileEntryByPathSpec(
@@ -289,7 +291,7 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
                 )
                 self.assertEqual(win_parent_entry._GetLink(), safe_dir)
             finally:
-                os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_os_is_windows
+                resolver.Resolver._OS_IS_WINDOWS = original_os_is_windows
                 os.path.realpath = original_realpath
 
             # Mounted symlink traversing <outside_dir_symlink>/.. cannot hide a
@@ -332,6 +334,67 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
                     mounted_link_entry.GetLinkedFileEntry()
             finally:
                 self._resolver_context.DeregisterMountPoint("SYM_MNT")
+
+            # Simulate Windows os.readlink() returning an extended-length
+            # '\\?\' path for a mounted chained symlink.
+            win_mount_root = "C:\\Users\\RUNNER~1\\mount_root"
+            win_chain_a = "C:\\Users\\runneradmin\\mount_root\\safe\\chain_a"
+            win_chain_b_link = "\\\\?\\C:\\Users\\RUNNER~1\\mount_root\\safe\\chain_b"
+            fake_win_path = types.SimpleNamespace(
+                sep="\\",
+                altsep="/",
+                basename=ntpath.basename,
+                commonpath=ntpath.commonpath,
+                dirname=ntpath.dirname,
+                islink=lambda path: path.endswith(("chain_a", "chain_b")),
+                join=ntpath.join,
+                realpath=lambda path: path.replace("RUNNER~1", "runneradmin"),
+                relpath=ntpath.relpath,
+                split=ntpath.split,
+                splitdrive=ntpath.splitdrive,
+            )
+            fake_win_os = types.SimpleNamespace(
+                path=fake_win_path,
+                readlink=lambda _path: win_chain_b_link,
+                lstat=lambda _path: types.SimpleNamespace(st_mode=stat.S_IFLNK | 0o777),
+            )
+            win_mount_target_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location=os.path.sep
+            )
+            win_mount_target_spec.location = win_mount_root
+            self._resolver_context.RegisterMountPoint("WIN_MNT", win_mount_target_spec)
+            original_resolver_windows = resolver.Resolver._OS_IS_WINDOWS
+            original_entry_windows = os_file_entry.OSFileEntry._OS_IS_WINDOWS
+            original_resolver_os = resolver.os
+            original_entry_os = os_file_entry.os
+            resolver.Resolver._OS_IS_WINDOWS = True
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = False
+            resolver.os = fake_win_os
+            os_file_entry.os = fake_win_os
+            try:
+                win_mount_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_MOUNT, identifier="WIN_MNT"
+                )
+                win_chain_entry = os_file_entry.OSFileEntry(
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_OS,
+                        location="\\safe\\chain_a",
+                        parent=win_mount_spec,
+                    ),
+                    resolved_location=win_chain_a,
+                )
+                sep = self._file_system.PATH_SEPARATOR
+                self.assertEqual(
+                    win_chain_entry._GetLink(), f"{sep:s}safe{sep:s}chain_b"
+                )
+            finally:
+                resolver.Resolver._OS_IS_WINDOWS = original_resolver_windows
+                os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_entry_windows
+                resolver.os = original_resolver_os
+                os_file_entry.os = original_entry_os
+                self._resolver_context.DeregisterMountPoint("WIN_MNT")
 
     def testGetParentFileEntry(self):
         """Tests the GetParentFileEntry function."""

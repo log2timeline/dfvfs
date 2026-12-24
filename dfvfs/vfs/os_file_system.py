@@ -124,7 +124,9 @@ class OSFileSystem(file_system.FileSystem):
             mount_root_spec = resolver.Resolver.ResolveMountPoint(
                 path_spec.parent, resolver_context=self._resolver_context
             )
-            resolved_mount_path = os.path.realpath(mount_root_spec.location)
+            resolved_mount_path = resolver.Resolver.ResolveRealPath(
+                mount_root_spec.location
+            )
             relative_path = os.path.relpath(
                 resolved_path_spec.location, resolved_mount_path
             )

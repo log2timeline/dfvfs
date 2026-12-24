@@ -106,6 +106,44 @@ class AESDecrypterTestCase(test_lib.DecrypterTestCase):
         self.assertEqual(decrypted_data, b"This is secret e")
         self.assertEqual(remaining_encrypted_data, b"B\x01\xdb8E7\xfe")
 
+        # Test partial block with finalize=True and ECB mode.
+        ecb_decrypter = aes_decrypter.AESDecrypter(
+            cipher_mode=definitions.ENCRYPTION_MODE_ECB, key=self._AES_KEY
+        )
+        decrypted_ecb, remaining_ecb = ecb_decrypter.Decrypt(
+            b"\x00" * 10, finalize=True
+        )
+        self.assertEqual(remaining_ecb, b"")
+        self.assertEqual(decrypted_ecb, b"")
+
+        # Short chunk (< block size) in CBC mode must preserve IV for next call.
+        cbc_decrypter = aes_decrypter.AESDecrypter(
+            cipher_mode=definitions.ENCRYPTION_MODE_CBC,
+            initialization_vector=self._AES_INITIALIZATION_VECTOR,
+            key=self._AES_KEY,
+        )
+        full_ciphertext = (
+            b"2|\x7f\xd7\xff\xbay\xf9\x95?\x81\xc7\xaafV\xceB\x01\xdb8E7\xfe"
+            b"\x92j\xf0\x1d(\xb9\x9f\xad\x13"
+        )
+        decrypted_1, remaining_1 = cbc_decrypter.Decrypt(full_ciphertext[:5])
+        self.assertEqual(decrypted_1, b"")
+        self.assertEqual(remaining_1, full_ciphertext[:5])
+
+        decrypted_2, remaining_2 = cbc_decrypter.Decrypt(
+            remaining_1 + full_ciphertext[5:], finalize=True
+        )
+        self.assertEqual(decrypted_2, expected_decrypted_data)
+        self.assertEqual(remaining_2, b"")
+
+        # Unsupported keyword arguments raise ValueError.
+        with self.assertRaises(ValueError):
+            aes_decrypter.AESDecrypter(
+                cipher_mode=definitions.ENCRYPTION_MODE_ECB,
+                key=self._AES_KEY,
+                unsupported="value",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
