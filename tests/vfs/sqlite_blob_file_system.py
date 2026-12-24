@@ -17,6 +17,8 @@ from tests import test_lib as shared_test_lib
 class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
     """Tests for the sqlite blob file system."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
@@ -331,7 +333,6 @@ class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
                 self._resolver_context, user_rowid_root_spec
             )
             user_rowid_fs.Open()
-            # pylint: disable=protected-access
             self.assertFalse(user_rowid_fs._HasRowIdentifier("user_rowid"))
             user_rowid_entries = list(user_rowid_fs.GetRootFileEntry().sub_file_entries)
             self.assertEqual(

@@ -22,6 +22,8 @@ from tests import test_lib as shared_test_lib
 class TARFileSystemTest(shared_test_lib.BaseTestCase):
     """Tests the TAR file system."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
@@ -470,7 +472,7 @@ class TARFileSystemTest(shared_test_lib.BaseTestCase):
             bad_tar_fs = tar_file_system.TARFileSystem(resolver_context, bad_tar_spec)
             with self.assertRaises(OSError):
                 bad_tar_fs.Open()
-            self.assertIsNone(bad_tar_fs._tar_file)  # pylint: disable=protected-access
+            self.assertIsNone(bad_tar_fs._tar_file)
             bad_tar_obj.close()
         finally:
             resolver_context.Empty()

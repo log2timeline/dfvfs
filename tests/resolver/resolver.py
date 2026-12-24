@@ -19,6 +19,8 @@ from tests import test_lib as shared_test_lib
 class ResolverTest(shared_test_lib.BaseTestCase):
     """Tests for the Resolver class."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
@@ -82,7 +84,6 @@ class ResolverTest(shared_test_lib.BaseTestCase):
     def testMountTrailingSlashSymlinkAndWindowsResolveRealPath(self):
         """Tests mounted symlink trailing slash and Windows ResolveRealPath."""
         # Case-insensitive \\?\unc\ prefix stripping.
-        # pylint: disable=protected-access
         self.assertEqual(
             resolver.Resolver._StripWindowsExtendedPrefix(
                 "\\\\?\\unc\\server\\share\\file.txt"

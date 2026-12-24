@@ -74,6 +74,8 @@ class _FakeSMDevHandle:
 class OSFileTest(shared_test_lib.BaseTestCase):
     """The unit test for the operating system file-like object."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
@@ -346,7 +348,6 @@ class OSFileTest(shared_test_lib.BaseTestCase):
             self.assertEqual(device_file.read(0), b"")
             device_data = device_file.read()
             self.assertEqual(len(device_data), 512)
-            # pylint: disable=protected-access
             self.assertTrue(
                 all(size <= 64 for size in device_file._file_object.read_sizes)
             )
@@ -474,7 +475,6 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                         tricky_file.close()
 
                     # Simulate Windows ntpath.realpath() calling normpath() first.
-                    # pylint: disable=protected-access
                     original_resolver_windows = resolver.Resolver._OS_IS_WINDOWS
                     original_realpath = os.path.realpath
                     resolver.Resolver._OS_IS_WINDOWS = True

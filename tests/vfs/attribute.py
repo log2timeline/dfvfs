@@ -59,6 +59,8 @@ class _FakeLibyalExtendedAttribute:
 class AttributeTest(shared_test_lib.BaseTestCase):
     """Tests the VFS attribute interface."""
 
+    # pylint: disable=protected-access
+
     def testTypeIndicator(self):
         """Tests the type_indicator property."""
         test_attribute = attribute.Attribute()
@@ -94,7 +96,7 @@ class AttributeTest(shared_test_lib.BaseTestCase):
         # Chunked read clamps and restores original offset on mid-read failure.
         chunk_native = _FakeLibyalExtendedAttribute("user.chunk", b"abcdefghij")
         chunk_attr = attribute.LibyalExtendedAttribute(chunk_native)
-        chunk_attr._MAXIMUM_READ_CHUNK_SIZE = 4  # pylint: disable=protected-access
+        chunk_attr._MAXIMUM_READ_CHUNK_SIZE = 4
         self.assertEqual(chunk_attr.read(1 << 40), b"abcdefghij")
 
         chunk_attr.seek(2, os.SEEK_SET)

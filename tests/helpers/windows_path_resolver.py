@@ -521,14 +521,18 @@ class WindowsPathResolverTest(shared_test_lib.BaseTestCase):
                 unmounted_root_resolver.GetWindowsPath(resolved_mounted)
 
             # Mounted OSPathSpec with '..' traversal outside mount is rejected.
-            sub_mount = os_path_spec.OSPathSpec(location="/sub", parent=mount_spec)
+            sep = self._os_file_system.PATH_SEPARATOR
+            sub_mount = os_path_spec.OSPathSpec(
+                location=f"{sep:s}sub", parent=mount_spec
+            )
             sub_mounted_resolver = windows_path_resolver.WindowsPathResolver(
                 self._os_file_system, sub_mount
             )
             with self.assertRaises(errors.PathSpecError):
                 sub_mounted_resolver.GetWindowsPath(
                     os_path_spec.OSPathSpec(
-                        location="/sub/../secret.txt", parent=mount_spec
+                        location=f"{sep:s}sub{sep:s}..{sep:s}secret.txt",
+                        parent=mount_spec,
                     )
                 )
 

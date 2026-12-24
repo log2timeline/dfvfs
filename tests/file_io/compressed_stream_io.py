@@ -21,6 +21,8 @@ from tests.file_io import test_lib
 class BZIP2CompressedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a BZIP2 compressed stream file-like object."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
@@ -102,7 +104,7 @@ class BZIP2CompressedStreamTest(test_lib.SyslogTestCase):
         lazy_stream.Open()
         first_chunk = lazy_stream.read(16)
         self.assertEqual(len(first_chunk), 16)
-        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        self.assertIsNone(lazy_stream._stream_size)
         stream_size = lazy_stream.get_size()
         self.assertGreater(stream_size, 16)
         second_chunk = lazy_stream.read(16)
@@ -237,6 +239,8 @@ class BZIP2MultiStreamCompressedStreamTest(test_lib.SyslogTestCase):
 class DeflateCompressedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a DEFLATE compressed stream file-like object."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
@@ -334,7 +338,7 @@ class DeflateCompressedStreamTest(test_lib.SyslogTestCase):
         lazy_stream.Open()
         first_chunk = lazy_stream.read(16)
         self.assertEqual(len(first_chunk), 16)
-        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        self.assertIsNone(lazy_stream._stream_size)
         stream_size = lazy_stream.get_size()
         self.assertGreater(stream_size, 16)
         second_chunk = lazy_stream.read(16)
@@ -346,6 +350,8 @@ class DeflateCompressedStreamTest(test_lib.SyslogTestCase):
 
 class LZMACompressedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a LZMA compressed stream file-like object."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -428,7 +434,7 @@ class LZMACompressedStreamTest(test_lib.SyslogTestCase):
         lazy_stream.Open()
         first_chunk = lazy_stream.read(16)
         self.assertEqual(len(first_chunk), 16)
-        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        self.assertIsNone(lazy_stream._stream_size)
         stream_size = lazy_stream.get_size()
         self.assertGreater(stream_size, 16)
         second_chunk = lazy_stream.read(16)
@@ -440,6 +446,8 @@ class LZMACompressedStreamTest(test_lib.SyslogTestCase):
 
 class XZCompressedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a XZ compressed stream file-like object."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -522,7 +530,7 @@ class XZCompressedStreamTest(test_lib.SyslogTestCase):
         lazy_stream.Open()
         first_chunk = lazy_stream.read(16)
         self.assertEqual(len(first_chunk), 16)
-        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        self.assertIsNone(lazy_stream._stream_size)
         stream_size = lazy_stream.get_size()
         self.assertGreater(stream_size, 16)
         second_chunk = lazy_stream.read(16)
@@ -618,7 +626,7 @@ class ZlibCompressedStreamTest(test_lib.SyslogTestCase):
         lazy_stream.Open()
         first_chunk = lazy_stream.read(16)
         self.assertEqual(len(first_chunk), 16)
-        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        self.assertIsNone(lazy_stream._stream_size)
         stream_size = lazy_stream.get_size()
         self.assertGreater(stream_size, 16)
         second_chunk = lazy_stream.read(16)

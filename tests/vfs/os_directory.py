@@ -59,7 +59,9 @@ class OSDirectoryTest(shared_test_lib.BaseTestCase):
                 definitions.TYPE_INDICATOR_MOUNT, identifier="test_mount"
             )
             mounted_os_spec = path_spec_factory.Factory.NewPathSpec(
-                definitions.TYPE_INDICATOR_OS, location="/", parent=mount_spec
+                definitions.TYPE_INDICATOR_OS,
+                location=self._file_system.PATH_SEPARATOR,
+                parent=mount_spec,
             )
             mounted_dir = os_directory.OSDirectory(self._file_system, mounted_os_spec)
             mounted_entries = list(mounted_dir.entries)

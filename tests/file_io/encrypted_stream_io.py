@@ -109,7 +109,6 @@ class AESEncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
         )
         file_object.Open()
         try:
-            # pylint: disable=protected-access
             original_read = file_object._file_object.read
 
             def _FailRead(_size=None):
@@ -240,7 +239,6 @@ class AESEncryptedStreamTest(test_lib.PaddedSyslogTestCase):
         )
         file_object.Open()
         try:
-            # pylint: disable=protected-access
             original_read = file_object._file_object.read
 
             def _FailRead(_size=None):
@@ -430,6 +428,8 @@ class BlowfishEncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
     The credentials are passed via the key chain.
     """
 
+    # pylint: disable=protected-access
+
     _BLOWFISH_KEY = b"This is a key123"
     _BLOWFISH_MODE = definitions.ENCRYPTION_MODE_CBC
     _BLOWFISH_IV = b"This IV!"
@@ -517,7 +517,6 @@ class BlowfishEncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
         )
         file_object.Open()
         try:
-            # pylint: disable=protected-access
             original_read = file_object._file_object.read
 
             def _FailRead(_size=None):
@@ -564,6 +563,8 @@ class DES3EncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
 
     The credentials are passed via the key chain.
     """
+
+    # pylint: disable=protected-access
 
     _DES3_KEY = b"This is a key123"
     _DES3_MODE = definitions.ENCRYPTION_MODE_CBC
@@ -652,7 +653,6 @@ class DES3EncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
         )
         file_object.Open()
         try:
-            # pylint: disable=protected-access
             original_read = file_object._file_object.read
 
             def _FailRead(_size=None):
@@ -699,6 +699,8 @@ class RC4EncryptedStreamWithKeyChainTest(test_lib.SyslogTestCase):
 
     The credentials are passed via the key chain.
     """
+
+    # pylint: disable=protected-access
 
     _RC4_KEY = b"rc4test"
 
@@ -778,7 +780,6 @@ class RC4EncryptedStreamWithKeyChainTest(test_lib.SyslogTestCase):
         )
         file_object.Open()
         try:
-            # pylint: disable=protected-access
             original_read = file_object._file_object.read
 
             def _FailRead(_size=None):

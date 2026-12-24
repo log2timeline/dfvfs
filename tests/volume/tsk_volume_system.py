@@ -149,6 +149,8 @@ class TSKVolumeSystemTestGPT(shared_test_lib.BaseTestCase):
 class TSKVolumeSystemTestMBR(shared_test_lib.BaseTestCase):
     """Tests the SleuthKit (TSK) volume system on MBR."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         test_path = self._GetTestFilePath(["mbr.raw"])
@@ -236,7 +238,7 @@ class TSKVolumeSystemTestMBR(shared_test_lib.BaseTestCase):
 
         # _Parse() handles GetRootFileEntry() returning None without crashing.
         empty_vs = tsk_volume_system.TSKVolumeSystem()
-        empty_vs._file_system = type(  # pylint: disable=protected-access
+        empty_vs._file_system = type(
             "_EmptyTSKFS",
             (),
             {

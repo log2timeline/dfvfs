@@ -1304,19 +1304,22 @@ class FileSystemSearcherTest(shared_test_lib.BaseTestCase):
 
         # Mounted OSPathSpec with unresolved '..' segments is rejected by
         # GetRelativePath and FindSpec.ComparePathSpecLocation.
+        sep = self._os_file_system.PATH_SEPARATOR
         mount_parent = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_MOUNT, identifier="M"
         )
-        sub_mount = os_path_spec.OSPathSpec(location="/sub", parent=mount_parent)
+        sub_mount = os_path_spec.OSPathSpec(location=f"{sep:s}sub", parent=mount_parent)
         escape_spec = os_path_spec.OSPathSpec(
-            location="/sub/../secret.txt", parent=mount_parent
+            location=f"{sep:s}sub{sep:s}..{sep:s}secret.txt", parent=mount_parent
         )
         os_sub_searcher = file_system_searcher.FileSystemSearcher(
             self._os_file_system, sub_mount
         )
         with self.assertRaises(errors.PathSpecError):
             os_sub_searcher.GetRelativePath(escape_spec)
-        loc_find_spec = file_system_searcher.FindSpec(location="/secret.txt")
+        loc_find_spec = file_system_searcher.FindSpec(
+            location=f"{sep:s}secret.txt", location_separator=sep
+        )
         with self.assertRaises(ValueError):
             loc_find_spec.ComparePathSpecLocation(
                 escape_spec, self._os_file_system, mount_point=sub_mount

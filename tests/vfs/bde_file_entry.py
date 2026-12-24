@@ -17,6 +17,8 @@ from tests import test_lib as shared_test_lib
 class BDEFileEntryTest(shared_test_lib.BaseTestCase):
     """Tests the BDE file entry."""
 
+    # pylint: disable=protected-access
+
     _BDE_PASSWORD = "bde-TEST"
 
     def setUp(self):
@@ -61,7 +63,6 @@ class BDEFileEntryTest(shared_test_lib.BaseTestCase):
         none_time_entry = bde_file_entry.BDEFileEntry(
             self._resolver_context, self._file_system, self._bde_path_spec
         )
-        # pylint: disable=protected-access
         none_time_entry._bde_volume = types.SimpleNamespace(
             get_creation_time_as_integer=lambda: None
         )
