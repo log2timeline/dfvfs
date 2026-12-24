@@ -258,6 +258,10 @@ class NTFSFileEntry(file_entry.FileEntry):
     def name_aliases(self):
         """Retrieves the name aliases.
 
+        Note that NTFS does not store which long name a short name belongs to. No
+        name aliases are returned if the parent directory contains multiple long
+        or short names of the file entry, such as Windows hard links.
+
         Returns:
           list[str]: name aliases, such as the short (8.3) name of a long name.
         """
@@ -274,22 +278,28 @@ class NTFSFileEntry(file_entry.FileEntry):
         if fsntfs_attribute.attribute_type != 0x00000030:
             return []
 
-        alias_name_space = self._NAME_ALIAS_NAME_SPACES.get(fsntfs_attribute.name_space)
+        name_space = fsntfs_attribute.name_space
+        alias_name_space = self._NAME_ALIAS_NAME_SPACES.get(name_space)
         if alias_name_space is None:
             return []
 
         parent_file_reference = fsntfs_attribute.parent_file_reference
 
-        name_aliases = []
+        names_per_name_space = {name_space: [], alias_name_space: []}
         for fsntfs_attribute in self._fsntfs_file_entry.attributes:
             if (
                 fsntfs_attribute.attribute_type == 0x00000030
-                and fsntfs_attribute.name_space == alias_name_space
+                and fsntfs_attribute.name_space in names_per_name_space
                 and fsntfs_attribute.parent_file_reference == parent_file_reference
             ):
-                name_aliases.append(fsntfs_attribute.name)
+                names_per_name_space[fsntfs_attribute.name_space].append(
+                    fsntfs_attribute.name
+                )
 
-        return name_aliases
+        if any(len(names) > 1 for names in names_per_name_space.values()):
+            return []
+
+        return names_per_name_space[alias_name_space]
 
     @property
     def size(self):

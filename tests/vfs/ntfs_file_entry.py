@@ -1089,10 +1089,36 @@ class NTFSFileEntryTest(shared_test_lib.BaseTestCase):
             self.assertIsNone(attr.modification_time)
 
 
+class TestFileNameAttribute:
+    """NTFS $FILE_NAME attribute for testing."""
+
+    def __init__(self, name, name_space, parent_file_reference):
+        """Initializes a $FILE_NAME attribute."""
+        super().__init__()
+        self.attribute_type = 0x00000030
+        self.name = name
+        self.name_space = name_space
+        self.parent_file_reference = parent_file_reference
+
+
+class TestFsNTFSFileEntry:
+    """File entry of pyfsntfs for testing."""
+
+    def __init__(self, attributes):
+        """Initializes a file entry."""
+        super().__init__()
+        self.attributes = attributes
+
+    def get_attribute(self, attribute_index):  # pylint: disable=invalid-name
+        """Retrieves a specific attribute."""
+        return self.attributes[attribute_index]
+
+
 class NTFSFileEntryWithShortNamesTest(shared_test_lib.BaseTestCase):
     """Tests the NTFS file entry with short (8.3) names."""
 
-    _MFT_ENTRY_A_DIRECTORY = 64
+    # pylint: disable=protected-access
+
     _MFT_ENTRY_PASSWORDS_TXT = 66
 
     def setUp(self):
@@ -1168,8 +1194,8 @@ class NTFSFileEntryWithShortNamesTest(shared_test_lib.BaseTestCase):
         file_entry = self._GetFileEntryByLocation("\\a_directory\\a_file")
         self.assertEqual(file_entry.name_aliases, [])
 
-        # A file with a long name and a hard link without a short name in the
-        # same directory.
+        # A file with a long name and a hard link in the same directory, where
+        # the name of the hard link is in the POSIX name space.
         file_entry = self._GetFileEntryByLocation("\\passwords.txt")
         self.assertEqual(file_entry.name_aliases, ["PASSWO~1.TXT"])
 
@@ -1198,6 +1224,33 @@ class NTFSFileEntryWithShortNamesTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "PASSWO~1.TXT")
         self.assertEqual(file_entry.name_aliases, ["passwords.txt"])
+
+    def testNameAliasesWithHardLinks(self):
+        """Test the name_aliases property with hard links created by Windows."""
+        file_entry = self._GetFileEntryByLocation("\\passwords.txt")
+
+        # The attributes are: long and short name in directory 5, hard link with
+        # a long name in directory 5, long and short name in directory 64.
+        for number_of_attributes, expected_name_aliases in (
+            (2, [["PASSWO~1.TXT"], ["passwords.txt"]]),
+            (3, [[], [], []]),
+            (5, [[], [], [], ["COPY~1.TXT"], ["copy of passwords.txt"]]),
+        ):
+            attributes = [
+                TestFileNameAttribute("passwords.txt", 1, 5),
+                TestFileNameAttribute("PASSWO~1.TXT", 2, 5),
+                TestFileNameAttribute("a_hard_link", 1, 5),
+                TestFileNameAttribute("copy of passwords.txt", 1, 64),
+                TestFileNameAttribute("COPY~1.TXT", 2, 64),
+            ][:number_of_attributes]
+
+            name_aliases = []
+            for attribute_index in range(number_of_attributes):
+                file_entry._fsntfs_file_entry = TestFsNTFSFileEntry(attributes)
+                file_entry.path_spec.mft_attribute = attribute_index
+                name_aliases.append(file_entry.name_aliases)
+
+            self.assertEqual(name_aliases, expected_name_aliases)
 
     def testSubFileEntries(self):
         """Test the sub file entries properties."""
