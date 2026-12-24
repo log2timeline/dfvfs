@@ -1,18 +1,28 @@
 """The compressed stream file-like object implementation."""
 
-import os
-
 from dfvfs.compression import manager as compression_manager
-from dfvfs.file_io import file_io
+from dfvfs.file_io import stream_io
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.resolver import resolver
 
 
-class CompressedStream(file_io.FileIO):
+class CompressedStream(stream_io.TransformStream):
     """File input/output (IO) object of a compressed stream."""
 
     # The size of the compressed data buffer.
-    _COMPRESSED_DATA_BUFFER_SIZE = 8 * 1024 * 1024
+    _COMPRESSED_DATA_BUFFER_SIZE = 64 * 1024
+
+    # Maximum uncompressed bytes produced per decompression step.
+    _MAXIMUM_UNCOMPRESSED_DATA_SIZE = 8 * 1024 * 1024
+
+    # Compression methods that support concatenated multi-stream files.
+    _MULTI_STREAM_METHODS = frozenset(
+        [
+            definitions.COMPRESSION_METHOD_BZIP2,
+            definitions.COMPRESSION_METHOD_XZ,
+        ]
+    )
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
@@ -23,69 +33,77 @@ class CompressedStream(file_io.FileIO):
         """
         super().__init__(resolver_context, path_spec)
         self._compression_method = None
-        self._file_object = None
-        self._compressed_data = b""
-        self._current_offset = 0
-        self._decompressor = None
-        self._realign_offset = True
-        self._uncompressed_data = b""
-        # Offset of relative to the start of uncompressed_data.
-        self._uncompressed_data_offset = 0
-        self._uncompressed_data_size = 0
-        # Offset of uncompressed_data relative to the start of the (uncompressed)
-        # stream.
-        self._uncompressed_stream_offset = 0
-        self._uncompressed_stream_size = None
+        self._strip_xz_padding = False
 
     def _Close(self):
-        """Closes the file-like object.
+        """Closes the file-like object."""
+        self._strip_xz_padding = False
+        super()._Close()
 
-        If the file-like object was passed in the init function the compressed stream
-        file-like object does not control the file-like object and should not actually
-        close it.
+    def _GetBufferSize(self):
+        """Retrieves the compressed data read buffer size.
+
+        Returns:
+          int: buffer size in bytes.
         """
-        self._compressed_data = b""
-        self._file_object = None
-        self._decompressor = None
-        self._uncompressed_data = b""
-        self._uncompressed_data_size = 0
-        self._uncompressed_stream_size = None
+        return self._COMPRESSED_DATA_BUFFER_SIZE
 
-    def _GetDecompressor(self):
+    def _GetTransformer(self):
         """Retrieves the decompressor.
 
         Returns:
           Decompressor: decompressor.
+
+        Raises:
+          OSError: if the compression method is unsupported.
         """
-        return compression_manager.CompressionManager.GetDecompressor(
+        decompressor = compression_manager.CompressionManager.GetDecompressor(
             self._compression_method
         )
+        if not decompressor:
+            raise OSError(
+                f"Unsupported compression method: {self._compression_method!s}."
+            )
+        return decompressor
 
-    def _GetUncompressedStreamSize(self):
-        """Retrieves the uncompressed stream size.
+    def _HasBufferedTransformData(self):
+        """Determines if the decompressor has buffered output ready.
 
         Returns:
-          int: uncompressed stream size.
+          bool: True if more uncompressed data can be drained without reading.
         """
-        self._file_object.seek(0, os.SEEK_SET)
-        self._uncompressed_stream_offset = 0
+        if not self._transformer or self._transformer.eof:
+            return False
 
-        self._decompressor = self._GetDecompressor()
-        self._uncompressed_data = b""
+        if not self._transformer.needs_input:
+            return True
 
-        compressed_data_offset = 0
-        compressed_data_size = self._file_object.get_size()
-        uncompressed_stream_size = 0
+        return bool(
+            self._input_data and self._compression_method in self._MULTI_STREAM_METHODS
+        )
 
-        while compressed_data_offset < compressed_data_size:
-            read_count = self._ReadCompressedData(self._COMPRESSED_DATA_BUFFER_SIZE)
-            if read_count == 0:
-                break
+    def _IsTransformAtEnd(self):
+        """Determines if the decompressor has reached end of stream.
 
-            compressed_data_offset += read_count
-            uncompressed_stream_size += self._uncompressed_data_size
+        Returns:
+          bool: True if the decompressor has reached end of stream.
+        """
+        if not self._transformer or not self._transformer.eof:
+            return False
 
-        return uncompressed_stream_size
+        if self._compression_method in self._MULTI_STREAM_METHODS:
+            if self._compression_method == definitions.COMPRESSION_METHOD_XZ:
+                self._strip_xz_padding = True
+                self._input_data = self._input_data.lstrip(b"\x00")
+            self._transformer = self._GetTransformer()
+            return False
+
+        return True
+
+    def _ResetTransformState(self):
+        """Resets the transformer and stream buffers to offset 0."""
+        self._strip_xz_padding = False
+        super()._ResetTransformState()
 
     def _Open(self):
         """Opens the file-like object.
@@ -98,230 +116,42 @@ class CompressedStream(file_io.FileIO):
         if not self._path_spec.HasParent():
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
-        self._compression_method = getattr(self._path_spec, "compression_method", None)
+        compression_method = getattr(self._path_spec, "compression_method", None)
 
-        if self._compression_method is None:
+        if compression_method is None:
             raise errors.PathSpecError("Path specification missing compression method.")
 
+        if not compression_manager.CompressionManager.HasDecompressor(
+            compression_method
+        ):
+            raise errors.PathSpecError(
+                f"Unsupported compression method: {compression_method!s}."
+            )
+
+        self._compression_method = compression_method.lower()
         self._file_object = resolver.Resolver.OpenFileObject(
             self._path_spec.parent, resolver_context=self._resolver_context
         )
 
-    def _AlignUncompressedData(self, uncompressed_stream_offset):
-        """Aligns the compressed stream with the uncompressed stream offset.
+    def _TransformData(self, input_data, finalize=False):
+        """Decompresses a chunk of compressed bytes.
 
         Args:
-          uncompressed_stream_offset (int): offset relative to the start of the
-              uncompressed stream.
+          input_data (bytes): compressed bytes.
+          finalize (Optional[bool]): True if end of input has been reached.
+
+        Returns:
+          tuple[bytes, bytes]: uncompressed bytes and remaining compressed bytes.
         """
-        if (
-            not self._decompressor
-            or uncompressed_stream_offset < self._uncompressed_stream_offset
-        ):
-            self._file_object.seek(0, os.SEEK_SET)
-            self._uncompressed_stream_offset = 0
+        if self._strip_xz_padding and input_data:
+            input_data = input_data.lstrip(b"\x00")
+            if not input_data:
+                return b"", b""
+            self._strip_xz_padding = False
 
-            self._decompressor = self._GetDecompressor()
-            self._uncompressed_data = b""
+        if finalize or not input_data and self._transformer.needs_input:
+            return b"", b""
 
-        uncompressed_data_offset = (
-            uncompressed_stream_offset - self._uncompressed_stream_offset
+        return self._transformer.Decompress(
+            input_data, max_length=self._MAXIMUM_UNCOMPRESSED_DATA_SIZE
         )
-        # Check if the uncompressed stream offset is within the uncompressed data
-        # buffer.
-        if uncompressed_data_offset < self._uncompressed_data_size:
-            self._uncompressed_data_offset = uncompressed_data_offset
-            return
-
-        compressed_data_offset = 0
-        compressed_data_size = self._file_object.get_size()
-
-        while compressed_data_offset < compressed_data_size:
-            read_count = self._ReadCompressedData(self._COMPRESSED_DATA_BUFFER_SIZE)
-            if read_count == 0:
-                break
-
-            compressed_data_offset += read_count
-
-            if uncompressed_data_offset < self._uncompressed_data_size:
-                self._uncompressed_data_offset = uncompressed_data_offset
-                break
-
-            uncompressed_data_offset -= self._uncompressed_data_size
-
-    def _ReadCompressedData(self, read_size):
-        """Reads compressed data from the file-like object.
-
-        Args:
-          read_size (int): number of bytes of compressed data to read.
-
-        Returns:
-          int: number of bytes of compressed data read.
-        """
-        compressed_data = self._file_object.read(read_size)
-
-        read_count = len(compressed_data)
-
-        self._compressed_data = b"".join([self._compressed_data, compressed_data])
-
-        self._uncompressed_data, self._compressed_data = self._decompressor.Decompress(
-            self._compressed_data
-        )
-        self._uncompressed_stream_offset += self._uncompressed_data_size
-        self._uncompressed_data_size = len(self._uncompressed_data)
-
-        return read_count
-
-    # Note: that the following functions do not follow the style guide
-    # because they are part of the file-like object interface.
-    # pylint: disable=invalid-name
-
-    def read(self, size=None):
-        """Reads bytes from the file-like object at the current offset.
-
-        The function will read a specified number of bytes or all of the remaining data
-        if no size was specified.
-
-        Args:
-          size (Optional[int]): number of bytes to read, where None is all remaining
-              data.
-
-        Returns:
-          bytes: data read.
-
-        Raises:
-          OSError: if the read failed.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        if self._current_offset < 0:
-            raise OSError(
-                f"Invalid current offset: {self._current_offset:d} value less than "
-                f"zero."
-            )
-
-        if self._uncompressed_stream_size is None:
-            self._uncompressed_stream_size = self._GetUncompressedStreamSize()
-
-        if self._uncompressed_stream_size < 0:
-            raise OSError("Invalid uncompressed stream size.")
-
-        if self._current_offset >= self._uncompressed_stream_size:
-            return b""
-
-        if self._realign_offset:
-            self._AlignUncompressedData(self._current_offset)
-            self._realign_offset = False
-
-        if size is None:
-            size = self._uncompressed_stream_size
-        if self._current_offset + size > self._uncompressed_stream_size:
-            size = self._uncompressed_stream_size - self._current_offset
-
-        if size == 0:
-            return b""
-
-        uncompressed_data_parts = []
-
-        while size > self._uncompressed_data_size:
-            uncompressed_data_parts.append(
-                self._uncompressed_data[self._uncompressed_data_offset :]
-            )
-            remaining_uncompressed_data_size = (
-                self._uncompressed_data_size - self._uncompressed_data_offset
-            )
-            self._current_offset += remaining_uncompressed_data_size
-            size -= remaining_uncompressed_data_size
-
-            if self._current_offset >= self._uncompressed_stream_size:
-                break
-
-            read_count = self._ReadCompressedData(self._COMPRESSED_DATA_BUFFER_SIZE)
-            self._uncompressed_data_offset = 0
-            if read_count == 0:
-                break
-
-        if size > 0:
-            slice_start_offset = self._uncompressed_data_offset
-            slice_end_offset = slice_start_offset + size
-
-            uncompressed_data_parts.append(
-                self._uncompressed_data[slice_start_offset:slice_end_offset]
-            )
-            self._uncompressed_data_offset += size
-            self._current_offset += size
-
-        return b"".join(uncompressed_data_parts)
-
-    def seek(self, offset, whence=os.SEEK_SET):
-        """Seeks to an offset within the file-like object.
-
-        Args:
-          offset (int): offset to seek to.
-          whence (Optional(int)): value that indicates whether offset is an absolute or
-              relative position within the file.
-
-        Raises:
-          OSError: if the seek failed.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        if self._current_offset < 0:
-            raise OSError(
-                f"Invalid current offset: {self._current_offset:d} value less than "
-                f"zero."
-            )
-
-        if whence == os.SEEK_CUR:
-            offset += self._current_offset
-
-        elif whence == os.SEEK_END:
-            if self._uncompressed_stream_size is None:
-                self._uncompressed_stream_size = self._GetUncompressedStreamSize()
-                if self._uncompressed_stream_size is None:
-                    raise OSError("Invalid uncompressed stream size.")
-
-            offset += self._uncompressed_stream_size
-
-        elif whence != os.SEEK_SET:
-            raise OSError("Unsupported whence.")
-
-        if offset < 0:
-            raise OSError("Invalid offset value less than zero.")
-
-        if offset != self._current_offset:
-            self._current_offset = offset
-            self._realign_offset = True
-
-    def get_offset(self):
-        """Retrieves the current offset into the file-like object.
-
-        Returns:
-          int: current offset in the uncompressed stream.
-
-        Raises:
-          OSError: if the file-like object has not been opened.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        return self._current_offset
-
-    def get_size(self):
-        """Retrieves the size of the file-like object.
-
-        Returns:
-          int: size of the uncompressed stream.
-
-        Raises:
-          OSError: if the file-like object has not been opened.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        if self._uncompressed_stream_size is None:
-            self._uncompressed_stream_size = self._GetUncompressedStreamSize()
-
-        return self._uncompressed_stream_size

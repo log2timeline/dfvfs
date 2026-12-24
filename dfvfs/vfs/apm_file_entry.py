@@ -1,10 +1,10 @@
 """The Apple Partition Map (APM) file entry implementation."""
 
+from dfvfs.lib import apm_helper
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
-from dfvfs.lib import apm_helper
-from dfvfs.vfs import file_entry
 from dfvfs.vfs import apm_directory
+from dfvfs.vfs import file_entry
 
 
 class APMFileEntry(file_entry.FileEntry):
@@ -85,14 +85,14 @@ class APMFileEntry(file_entry.FileEntry):
     def name(self):
         """str: name of the file entry, without the full path."""
         if self._name is None:
-            location = getattr(self.path_spec, "location", None)
-            if location is not None:
-                self._name = self._file_system.BasenamePath(location)
+            entry_index = getattr(self.path_spec, "entry_index", None)
+            if entry_index is not None:
+                apm_entry_index = entry_index + 1
+                self._name = f"p{apm_entry_index:d}"
             else:
-                entry_index = getattr(self.path_spec, "entry_index", None)
-                if entry_index is not None:
-                    apm_entry_index = entry_index + 1
-                    self._name = f"p{apm_entry_index:d}"
+                location = getattr(self.path_spec, "location", None)
+                if location is not None:
+                    self._name = self._file_system.BasenamePath(location)
                 else:
                     self._name = ""
         return self._name

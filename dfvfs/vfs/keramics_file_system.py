@@ -1,10 +1,10 @@
-# -*- coding: utf-8 -*-
 """The Keramics file system implementation."""
 
 from pykeramics import vfs as pykeramics_vfs
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
+from dfvfs.path import keramics_path_spec
 from dfvfs.vfs import file_system
 from dfvfs.vfs import keramics_file_entry
 
@@ -70,6 +70,8 @@ class KeramicsFileSystem(file_system.FileSystem):
           BackEndError: if unable to determine if the file entry exists.
         """
         pykeramics_location = getattr(path_spec, "location", None)
+        if pykeramics_location is None:
+            return False
 
         try:
             return self._keramics_file_system.file_entry_exists(
@@ -91,6 +93,8 @@ class KeramicsFileSystem(file_system.FileSystem):
           BackEndError: if the file entry cannot be opened.
         """
         pykeramics_location = getattr(path_spec, "location", None)
+        if pykeramics_location is None:
+            return None
 
         if pykeramics_location.path.is_root():
             return self.GetRootFileEntry()
@@ -119,6 +123,8 @@ class KeramicsFileSystem(file_system.FileSystem):
           BackEndError: if the file entry cannot be opened.
         """
         pykeramics_location = getattr(path_spec, "location", None)
+        if pykeramics_location is None:
+            return None
 
         try:
             return self._keramics_file_system.get_file_entry_by_path(
@@ -132,6 +138,9 @@ class KeramicsFileSystem(file_system.FileSystem):
 
         Returns:
           KeramicsFileEntry: file entry or None if not available.
+
+        Raises:
+          BackEndError: if the root file entry cannot be retrieved.
         """
         try:
             pykeramics_file_entry = self._keramics_file_system.get_root_file_entry()
@@ -141,10 +150,25 @@ class KeramicsFileSystem(file_system.FileSystem):
         if not pykeramics_file_entry:
             return None
 
+        root_path_spec = self._path_spec
+        pykeramics_location = getattr(self._path_spec, "location", None)
+        if pykeramics_location is not None and not pykeramics_location.path.is_root():
+            root_path = pykeramics_location.path
+            try:
+                while not root_path.is_root():
+                    next_path = root_path.new_with_parent_directory()
+                    if next_path == root_path:
+                        break
+                    root_path = next_path
+                root_location = pykeramics_location.new_with_parent(root_path)
+            except RuntimeError as exception:
+                raise errors.BackEndError(exception)
+            root_path_spec = keramics_path_spec.KeramicsPathSpec(location=root_location)
+
         return keramics_file_entry.KeramicsFileEntry(
             self._resolver_context,
             self,
-            self._path_spec,
+            root_path_spec,
             is_root=True,
             pykeramics_file_entry=pykeramics_file_entry,
         )

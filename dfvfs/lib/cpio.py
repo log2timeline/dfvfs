@@ -75,9 +75,14 @@ class CPIOArchiveFile(data_format.DataFormat):
 
     _CPIO_SIGNATURE_BINARY_BIG_ENDIAN = b"\x71\xc7"
     _CPIO_SIGNATURE_BINARY_LITTLE_ENDIAN = b"\xc7\x71"
+    _CPIO_SIGNATURE_BINARY_VALUE = 0x71C7
     _CPIO_SIGNATURE_PORTABLE_ASCII = b"070707"
     _CPIO_SIGNATURE_NEW_ASCII = b"070701"
     _CPIO_SIGNATURE_NEW_ASCII_WITH_CHECKSUM = b"070702"
+
+    _HEX_DIGITS = frozenset(b"0123456789abcdefABCDEF")
+    _MAXIMUM_PATH_SIZE = 65536
+    _OCTAL_DIGITS = frozenset(b"01234567")
 
     _CPIO_ATTRIBUTE_NAMES_ODC = (
         "device_number",
@@ -127,6 +132,43 @@ class CPIOArchiveFile(data_format.DataFormat):
         """str: encoding of paths within the archive file."""
         return self._encoding
 
+    # Maximum number of file entries indexed per CPIO archive.
+    _MAXIMUM_NUMBER_OF_FILE_ENTRIES = 1000000
+
+    def _ReadFileEntries(self, file_object):
+        """Reads the file entries from the cpio archive.
+
+        Args:
+          file_object (FileIO): file-like object.
+        """
+        self._file_entries = {}
+
+        file_offset = 0
+        number_of_file_entries = 0
+        while file_offset < self._file_size or self._file_size == 0:
+            file_entry = self._ReadFileEntry(file_object, file_offset)
+            if file_entry.size <= 0:
+                raise errors.FileFormatError("Invalid file entry size.")
+
+            file_offset += file_entry.size
+            if file_entry.path == "TRAILER!!!":
+                break
+
+            number_of_file_entries += 1
+            if number_of_file_entries > self._MAXIMUM_NUMBER_OF_FILE_ENTRIES:
+                raise errors.FileFormatError(
+                    (
+                        f"Number of CPIO file entries exceeds maximum: "
+                        f"{self._MAXIMUM_NUMBER_OF_FILE_ENTRIES:d}."
+                    )
+                )
+
+            if file_entry.path in self._file_entries:
+                # TODO: alert on file entries with duplicate paths?
+                continue
+
+            self._file_entries[file_entry.path] = file_entry
+
     def _ReadFileEntry(self, file_object, file_offset):
         """Reads a file entry.
 
@@ -142,18 +184,29 @@ class CPIOArchiveFile(data_format.DataFormat):
           FileFormatError: if the file entry cannot be read.
         """
         data_type_map = None
+        expected_signature = None
         if self.file_format == "bin-big-endian":
             data_type_map = self._CPIO_BINARY_BIG_ENDIAN_FILE_ENTRY
+            expected_signature = self._CPIO_SIGNATURE_BINARY_VALUE
         elif self.file_format == "bin-little-endian":
             data_type_map = self._CPIO_BINARY_LITTLE_ENDIAN_FILE_ENTRY
+            expected_signature = self._CPIO_SIGNATURE_BINARY_VALUE
         elif self.file_format == "odc":
             data_type_map = self._CPIO_PORTABLE_ASCII_FILE_ENTRY
-        elif self.file_format in ("crc", "newc"):
+            expected_signature = self._CPIO_SIGNATURE_PORTABLE_ASCII
+        elif self.file_format == "newc":
             data_type_map = self._CPIO_NEW_ASCII_FILE_ENTRY
+            expected_signature = self._CPIO_SIGNATURE_NEW_ASCII
+        elif self.file_format == "crc":
+            data_type_map = self._CPIO_NEW_ASCII_FILE_ENTRY
+            expected_signature = self._CPIO_SIGNATURE_NEW_ASCII_WITH_CHECKSUM
 
         file_entry, file_entry_data_size = self._ReadStructureFromFileObject(
             file_object, file_offset, data_type_map
         )
+
+        if file_entry.signature != expected_signature:
+            raise errors.FileFormatError("Unsupported CPIO file entry signature.")
 
         file_offset += file_entry_data_size
 
@@ -169,9 +222,9 @@ class CPIOArchiveFile(data_format.DataFormat):
         if self.file_format == "odc":
             for attribute_name in self._CPIO_ATTRIBUTE_NAMES_ODC:
                 value = getattr(file_entry, attribute_name, None)
-                try:
-                    value = int(value, 8)
-                except ValueError:
+                if not value or any(
+                    byte_value not in self._OCTAL_DIGITS for byte_value in value
+                ):
                     raise errors.FileFormatError(
                         (
                             f"Unable to convert attribute: {attribute_name:s} into "
@@ -179,14 +232,14 @@ class CPIOArchiveFile(data_format.DataFormat):
                         )
                     )
 
-                value = setattr(file_entry, attribute_name, value)
+                setattr(file_entry, attribute_name, int(value, 8))
 
         elif self.file_format in ("crc", "newc"):
             for attribute_name in self._CPIO_ATTRIBUTE_NAMES_CRC:
                 value = getattr(file_entry, attribute_name, None)
-                try:
-                    value = int(value, 16)
-                except ValueError:
+                if not value or any(
+                    byte_value not in self._HEX_DIGITS for byte_value in value
+                ):
                     raise errors.FileFormatError(
                         (
                             f"Unable to convert attribute: {attribute_name:s} into "
@@ -194,13 +247,20 @@ class CPIOArchiveFile(data_format.DataFormat):
                         )
                     )
 
-                value = setattr(file_entry, attribute_name, value)
+                setattr(file_entry, attribute_name, int(value, 16))
+
+        if file_entry.path_size <= 0 or file_entry.path_size > self._MAXIMUM_PATH_SIZE:
+            raise errors.FileFormatError(
+                f"Unsupported path size: {file_entry.path_size:d}."
+            )
 
         path_data = file_object.read(file_entry.path_size)
+        if len(path_data) != file_entry.path_size:
+            raise errors.FileFormatError("Unable to read file entry path data.")
 
         file_offset += file_entry.path_size
 
-        path = path_data.decode(self._encoding)
+        path = path_data.decode(self._encoding, errors="backslashreplace")
         path, _, _ = path.partition("\x00")
 
         if self.file_format in ("bin-big-endian", "bin-little-endian"):
@@ -217,6 +277,13 @@ class CPIOArchiveFile(data_format.DataFormat):
                 padding_size = 4 - padding_size
 
         file_offset += padding_size
+
+        if file_entry.file_size < 0 or (
+            self._file_size > 0 and file_offset + file_entry.file_size > self._file_size
+        ):
+            raise errors.FileFormatError(
+                f"Unsupported file size: {file_entry.file_size:d}."
+            )
 
         archive_file_entry = CPIOArchiveFileEntry()
 
@@ -255,27 +322,6 @@ class CPIOArchiveFile(data_format.DataFormat):
             archive_file_entry.size += padding_size
 
         return archive_file_entry
-
-    def _ReadFileEntries(self, file_object):
-        """Reads the file entries from the cpio archive.
-
-        Args:
-          file_object (FileIO): file-like object.
-        """
-        self._file_entries = {}
-
-        file_offset = 0
-        while file_offset < self._file_size or self._file_size == 0:
-            file_entry = self._ReadFileEntry(file_object, file_offset)
-            file_offset += file_entry.size
-            if file_entry.path == "TRAILER!!!":
-                break
-
-            if file_entry.path in self._file_entries:
-                # TODO: alert on file entries with duplicate paths?
-                continue
-
-            self._file_entries[file_entry.path] = file_entry
 
     def Close(self):
         """Closes the CPIO archive file."""
@@ -325,6 +371,7 @@ class CPIOArchiveFile(data_format.DataFormat):
           file_object (FileIO): a file-like object.
 
         Raises:
+          FileFormatError: if the CPIO archive file entries cannot be read.
           OSError: if the file format signature is not supported.
         """
         file_object.seek(0, os.SEEK_SET)
@@ -349,7 +396,14 @@ class CPIOArchiveFile(data_format.DataFormat):
         self._file_object = file_object
         self._file_size = file_object.get_size()
 
-        self._ReadFileEntries(self._file_object)
+        try:
+            self._ReadFileEntries(self._file_object)
+        except (OSError, errors.FileFormatError):
+            self._file_entries = {}
+            self._file_object = None
+            self._file_size = 0
+            self.file_format = None
+            raise
 
     def ReadDataAtOffset(self, file_offset, size):
         """Reads a byte string from the file-like object at a specific offset.
@@ -364,5 +418,8 @@ class CPIOArchiveFile(data_format.DataFormat):
         Raises:
           OSError: if the read failed.
         """
+        if not self._file_object:
+            raise OSError("Not opened.")
+
         self._file_object.seek(file_offset, os.SEEK_SET)
         return self._file_object.read(size)

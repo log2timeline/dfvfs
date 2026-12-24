@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """The Keramics path specification resolver helper implementation."""
 
 from dfvfs.file_io import keramics_file_io

@@ -52,14 +52,6 @@ dfvfs.lib.data\_format module
    :show-inheritance:
    :undoc-members:
 
-dfvfs.lib.decorators module
----------------------------
-
-.. automodule:: dfvfs.lib.decorators
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 dfvfs.lib.definitions module
 ----------------------------
 
@@ -96,6 +88,14 @@ dfvfs.lib.gzipfile module
 -------------------------
 
 .. automodule:: dfvfs.lib.gzipfile
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+dfvfs.lib.image\_helper module
+------------------------------
+
+.. automodule:: dfvfs.lib.image_helper
    :members:
    :show-inheritance:
    :undoc-members:
@@ -160,6 +160,14 @@ dfvfs.lib.tsk\_time module
 --------------------------
 
 .. automodule:: dfvfs.lib.tsk_time
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+dfvfs.lib.vmdk\_helper module
+-----------------------------
+
+.. automodule:: dfvfs.lib.vmdk_helper
    :members:
    :show-inheritance:
    :undoc-members:

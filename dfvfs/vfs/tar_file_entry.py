@@ -1,5 +1,7 @@
 """The TAR file entry implementation."""
 
+import math
+
 from dfdatetime import posix_time as dfdatetime_posix_time
 
 from dfvfs.lib import definitions
@@ -115,22 +117,21 @@ class TARFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            tar_file = self._file_system.GetTARFile()
-            if tar_file:
-                for path_spec in self._directory.entries:
-                    location = getattr(path_spec, "location", None)
-                    if location is None:
-                        continue
+            for path_spec in self._directory.entries:
+                location = getattr(path_spec, "location", None)
+                if location is None:
+                    continue
 
-                    kwargs = {}
-                    try:
-                        kwargs["tar_info"] = tar_file.getmember(location[1:])
-                    except KeyError:
-                        kwargs["is_virtual"] = True
+                tar_info = self._file_system.GetTARInfoByPathSpec(path_spec)
+                kwargs = {}
+                if tar_info is not None:
+                    kwargs["tar_info"] = tar_info
+                else:
+                    kwargs["is_virtual"] = True
 
-                    yield TARFileEntry(
-                        self._resolver_context, self._file_system, path_spec, **kwargs
-                    )
+                yield TARFileEntry(
+                    self._resolver_context, self._file_system, path_spec, **kwargs
+                )
 
     @property
     def modification_time(self):
@@ -138,17 +139,38 @@ class TARFileEntry(file_entry.FileEntry):
         timestamp = getattr(self._tar_info, "mtime", None)
         if timestamp is None:
             return None
+
+        if isinstance(timestamp, float):
+            if not math.isfinite(timestamp):
+                return None
+
+            if timestamp.is_integer():
+                return dfdatetime_posix_time.PosixTime(timestamp=int(timestamp))
+
+            timestamp_ns = round(timestamp * 1000000000)
+            return dfdatetime_posix_time.PosixTimeInNanoseconds(timestamp=timestamp_ns)
+
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
 
     @property
     def name(self):
         """str: name of the file entry, which does not include the full path."""
+        if self._is_root:
+            return ""
+
         path = getattr(self.path_spec, "location", None)
         if path is not None and not isinstance(path, str):
             try:
                 path = path.decode(self._file_system.encoding)
             except UnicodeDecodeError:
                 path = None
+
+        if path is None:
+            return None
+
+        normalized_path = self._file_system.NormalizeLocation(path)
+        if normalized_path is not None:
+            path = normalized_path
 
         return self._file_system.BasenamePath(path)
 
@@ -163,9 +185,17 @@ class TARFileEntry(file_entry.FileEntry):
         Returns:
           TARFileEntry: parent file entry or None.
         """
+        if self._is_root:
+            return None
+
         location = getattr(self.path_spec, "location", None)
         if location is None:
             return None
+
+        if isinstance(location, str):
+            normalized_location = self._file_system.NormalizeLocation(location)
+            if normalized_location is not None:
+                location = normalized_location
 
         parent_location = self._file_system.DirnamePath(location)
         if parent_location is None:
@@ -173,23 +203,12 @@ class TARFileEntry(file_entry.FileEntry):
 
         if parent_location == "":
             parent_location = self._file_system.PATH_SEPARATOR
-            is_root = True
-            is_virtual = True
-        else:
-            is_root = False
-            is_virtual = False
 
         parent_path_spec = getattr(self.path_spec, "parent", None)
         path_spec = tar_path_spec.TARPathSpec(
             location=parent_location, parent=parent_path_spec
         )
-        return TARFileEntry(
-            self._resolver_context,
-            self._file_system,
-            path_spec,
-            is_root=is_root,
-            is_virtual=is_virtual,
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetTARInfo(self):
         """Retrieves the TAR info.
@@ -201,20 +220,6 @@ class TARFileEntry(file_entry.FileEntry):
           PathSpecError: if the path specification is incorrect.
         """
         if not self._tar_info:
-            location = getattr(self.path_spec, "location", None)
-            if location is None:
-                raise errors.PathSpecError("Path specification missing location.")
-
-            if not location.startswith(self._file_system.LOCATION_ROOT):
-                raise errors.PathSpecError("Invalid location in path specification.")
-
-            if len(location) == 1:
-                return None
-
-            tar_file = self._file_system.GetTARFile()
-            try:
-                self._tar_info = tar_file.getmember(location[1:])
-            except KeyError:
-                pass
+            self._tar_info = self._file_system.GetTARInfoByPathSpec(self.path_spec)
 
         return self._tar_info

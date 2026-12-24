@@ -3,8 +3,10 @@
 
 import unittest
 
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.lib import raw_helper
+from dfvfs.path import factory as path_spec_factory
 from dfvfs.path import fake_path_spec
 from dfvfs.path import raw_path_spec
 from dfvfs.resolver import context
@@ -674,6 +676,179 @@ class GlobRawFileTest(shared_test_lib.BaseTestCase):
 
         segment_file_path_specs = raw_helper.RawGlobPathSpec(file_system, path_spec)
         self.assertEqual(segment_file_path_specs, [])
+
+        # Test invalid starting segment number: 2of3.
+        path_spec = fake_path_spec.FakePathSpec(location="/image.2of3")
+        path_spec = raw_path_spec.RawPathSpec(parent=path_spec)
+
+        with self.assertRaises(errors.PathSpecError):
+            raw_helper.RawGlobPathSpec(file_system, path_spec)
+
+    def testGlobRawEdgeCases(self):
+        """Tests RawGlobPathSpec error handling and edge cases."""
+        file_system = self._BuildFileFakeFileSystem(
+            [
+                "image01",
+                "image02",
+                "image0001",
+                "image0002",
+                "image.01",
+                "image.02",
+                "image.0001",
+                "image.0002",
+            ],
+            [],
+        )
+
+        # Missing parent path spec.
+        path_spec = fake_path_spec.FakePathSpec(location="/image.raw")
+        with self.assertRaises(errors.PathSpecError):
+            raw_helper.RawGlobPathSpec(file_system, path_spec)
+
+        # Parent path spec without location.
+        parent_without_location = raw_path_spec.RawPathSpec(parent=path_spec)
+        nested_path_spec = raw_path_spec.RawPathSpec(parent=parent_without_location)
+        with self.assertRaises(errors.PathSpecError):
+            raw_helper.RawGlobPathSpec(file_system, nested_path_spec)
+
+        # Single extension that does not exist.
+        missing_raw = raw_path_spec.RawPathSpec(
+            parent=fake_path_spec.FakePathSpec(location="/missing.raw")
+        )
+        self.assertEqual(raw_helper.RawGlobPathSpec(file_system, missing_raw), [])
+
+        # Filename without extension and without known suffix.
+        test_path_spec = raw_path_spec.RawPathSpec(
+            parent=fake_path_spec.FakePathSpec(location="/plainimage")
+        )
+        self.assertEqual(raw_helper.RawGlobPathSpec(file_system, test_path_spec), [])
+
+        # 2-digit and 4-digit numeric suffixes without extension.
+        for first_name, expected in (
+            ("image01", ["/image01", "/image02"]),
+            ("image0001", ["/image0001", "/image0002"]),
+            ("image.01", ["/image.01", "/image.02"]),
+            ("image.0001", ["/image.0001", "/image.0002"]),
+        ):
+            test_path_spec = raw_path_spec.RawPathSpec(
+                parent=fake_path_spec.FakePathSpec(location=f"/{first_name:s}")
+            )
+            results = raw_helper.RawGlobPathSpec(file_system, test_path_spec)
+            self.assertEqual([item.location for item in results], expected)
+
+        # Invalid numeric suffix and extension schemes (including Unicode digits).
+        for test_location in (
+            "/image2",
+            "/image00001",
+            "/image.2",
+            "/image.00001",
+            "/image\u00b2",
+            "/image.\u00b2",
+            "/image.\u00b2of2",
+        ):
+            test_path_spec = raw_path_spec.RawPathSpec(
+                parent=fake_path_spec.FakePathSpec(location=test_location)
+            )
+            with self.assertRaises(errors.PathSpecError):
+                raw_helper.RawGlobPathSpec(file_system, test_path_spec)
+
+        # Nested parent_path_spec with non-None parent for alpha, numeric, and #of#.
+        grandparent = fake_path_spec.FakePathSpec(location="/")
+        for nested_location in ("/missing.aa", "/missing.01"):
+            nested_parent = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK,
+                location=nested_location,
+                parent=grandparent,
+            )
+            nested_raw_path_spec = raw_path_spec.RawPathSpec(parent=nested_parent)
+            self.assertEqual(
+                raw_helper.RawGlobPathSpec(file_system, nested_raw_path_spec), []
+            )
+
+        nested_of_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/image.1of2", parent=grandparent
+        )
+        nested_of_path_spec = raw_path_spec.RawPathSpec(parent=nested_of_parent)
+        with self.assertRaises(errors.PathSpecError):
+            raw_helper.RawGlobPathSpec(file_system, nested_of_path_spec)
+
+        # Alphabetical schema raises RuntimeError instead of looping forever
+        # when all 26 single-letter segments (.a .. .z) exist.
+        alpha_segments = [f"image.{chr(ord('a') + index):s}" for index in range(26)]
+        alpha_file_system = self._BuildFileFakeFileSystem(alpha_segments, [])
+        alpha_spec = raw_path_spec.RawPathSpec(
+            parent=fake_path_spec.FakePathSpec(location="/image.a")
+        )
+        with self.assertRaises(RuntimeError):
+            raw_helper.RawGlobPathSpec(alpha_file_system, alpha_spec)
+
+        # Root "/" raises PathSpecError instead of IndexError.
+        root_raw_spec = raw_path_spec.RawPathSpec(
+            parent=fake_path_spec.FakePathSpec(location="/")
+        )
+        with self.assertRaises(errors.PathSpecError):
+            raw_helper.RawGlobPathSpec(file_system, root_raw_spec)
+
+        # Split VMDK inside a directory containing "-f" in its name.
+        vmdk_expected = []
+        vmdk_fs = self._BuildFileFakeFileSystem(
+            ["case-files/disk-f001.vmdk", "case-files/disk-f002.vmdk"],
+            vmdk_expected,
+        )
+        vmdk_spec = raw_path_spec.RawPathSpec(
+            parent=fake_path_spec.FakePathSpec(location="/case-files/disk-f001.vmdk")
+        )
+        self.assertEqual(raw_helper.RawGlobPathSpec(vmdk_fs, vmdk_spec), vmdk_expected)
+
+        # Windows UNC and extended-length paths preserve prefixes when globbing.
+        class _WindowsPathFileSystem:
+            """Minimal file system using backslash separators for glob testing."""
+
+            PATH_SEPARATOR = "\\"
+
+            def __init__(self, existing_locations):
+                """Initializes with known file locations."""
+                self._existing_locations = set(existing_locations)
+
+            def FileEntryExistsByPathSpec(self, path_spec):
+                """Returns True if path_spec.location is in existing locations."""
+                return path_spec.location in self._existing_locations
+
+        for directory_prefix in (
+            "\\\\server\\share\\images",
+            "\\\\?\\C:\\images",
+            "C:\\images",
+        ):
+            segment_1 = f"{directory_prefix:s}\\disk.001"
+            segment_2 = f"{directory_prefix:s}\\disk.002"
+            windows_fs = _WindowsPathFileSystem([segment_1, segment_2])
+            windows_spec = raw_path_spec.RawPathSpec(
+                parent=fake_path_spec.FakePathSpec(location=segment_1)
+            )
+            globbed = raw_helper.RawGlobPathSpec(windows_fs, windows_spec)
+            self.assertEqual(
+                [item.location for item in globbed], [segment_1, segment_2]
+            )
+
+        # Bare "001.vmdk" without "-f" separator returns no segments.
+        bare_vmdk_spec = raw_path_spec.RawPathSpec(
+            parent=fake_path_spec.FakePathSpec(location="/001.vmdk")
+        )
+        self.assertEqual(raw_helper.RawGlobPathSpec(file_system, bare_vmdk_spec), [])
+
+        # Zero-padded #of# segment filenames (01of10 .. 10of10) glob cleanly.
+        padded_of_names = [f"image.{index:02d}of10" for index in range(1, 11)]
+        padded_of_expected = []
+        padded_of_fs = self._BuildFileFakeFileSystem(
+            padded_of_names, padded_of_expected
+        )
+        padded_of_spec = raw_path_spec.RawPathSpec(
+            parent=fake_path_spec.FakePathSpec(location="/image.01of10")
+        )
+        self.assertEqual(
+            raw_helper.RawGlobPathSpec(padded_of_fs, padded_of_spec),
+            padded_of_expected,
+        )
 
 
 if __name__ == "__main__":

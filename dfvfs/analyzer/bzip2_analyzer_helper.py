@@ -25,8 +25,9 @@ class BZIP2AnalyzerHelper(analyzer_helper.AnalyzerHelper):
         # TODO: add support for signature chains so that we add the 'BZ' at
         # offset 0.
 
-        # BZIP2 compressed steam signature.
+        # BZIP2 compressed stream signature (non-empty and empty stream).
         format_specification.AddNewSignature(b"\x31\x41\x59\x26\x53\x59", offset=4)
+        format_specification.AddNewSignature(b"\x17\x72\x45\x38\x50\x90", offset=4)
 
         return format_specification
 

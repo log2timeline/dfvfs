@@ -2,9 +2,9 @@
 
 import copy
 
-from dfdatetime import definitions as dfdatetime_definitions
-
 import pytsk3
+
+from dfdatetime import definitions as dfdatetime_definitions
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
@@ -12,7 +12,6 @@ from dfvfs.lib import tsk_time
 from dfvfs.path import tsk_path_spec
 from dfvfs.resolver import resolver
 from dfvfs.vfs import attribute
-from dfvfs.vfs import extent
 from dfvfs.vfs import file_entry
 from dfvfs.vfs import tsk_attribute
 from dfvfs.vfs import tsk_data_stream
@@ -114,6 +113,12 @@ class TSKFileEntry(file_entry.FileEntry):
     _ATTRIBUTE_TYPE_CLASS_MAPPINGS = {
         pytsk3.TSK_FS_ATTR_TYPE_HFS_EXT_ATTR: tsk_attribute.TSKExtendedAttribute,
         pytsk3.TSK_FS_ATTR_TYPE_NTFS_FNAME: tsk_attribute.TSKFileNameNTFSAttribute,
+        pytsk3.TSK_FS_ATTR_TYPE_NTFS_OBJID: (
+            tsk_attribute.TSKObjectIdentifierNTFSAttribute
+        ),
+        pytsk3.TSK_FS_ATTR_TYPE_NTFS_SEC: (
+            tsk_attribute.TSKSecurityDescriptorNTFSAttribute
+        ),
         pytsk3.TSK_FS_ATTR_TYPE_NTFS_SI: (
             tsk_attribute.TSKStandardInformationNTFSAttribute
         ),
@@ -293,7 +298,15 @@ class TSKFileEntry(file_entry.FileEntry):
         if self.entry_type != definitions.FILE_ENTRY_TYPE_DIRECTORY:
             return None
 
-        return tsk_directory.TSKDirectory(self._file_system, self.path_spec)
+        inode = None
+        tsk_file_info = getattr(self._tsk_file, "info", None)
+        tsk_file_meta = getattr(tsk_file_info, "meta", None)
+        if tsk_file_meta is not None:
+            inode = getattr(tsk_file_meta, "addr", None)
+
+        return tsk_directory.TSKDirectory(
+            self._file_system, self.path_spec, inode=inode
+        )
 
     def _GetLink(self):
         """Retrieves the link.
@@ -310,17 +323,16 @@ class TSKFileEntry(file_entry.FileEntry):
             # Note that the SleuthKit does not expose NTFS IO_REPARSE_TAG_MOUNT_POINT
             # or IO_REPARSE_TAG_SYMLINK as a link.
             link = getattr(self._tsk_file.info.meta, "link", None)
-            if link is None:
+            if not link:
                 return self._link
 
             try:
-                # pytsk3 returns an UTF-8 encoded byte string without a leading
-                # path segment separator.
+                # pytsk3 returns an UTF-8 encoded byte string.
                 link = link.decode("utf8")
             except UnicodeError:
                 raise errors.BackEndError("pytsk3 returned a non UTF-8 formatted link.")
 
-            self._link = "".join([self._file_system.PATH_SEPARATOR, link])
+            self._link = self._ResolveSymbolicLinkTarget(link)
 
         return self._link
 
@@ -490,12 +502,18 @@ class TSKFileEntry(file_entry.FileEntry):
           BackEndError: if pytsk3 returns a non UTF-8 formatted name.
         """
         if self._name is None:
+            if self._is_root:
+                self._name = ""
+                return self._name
+
             # If pytsk3.FS_Info.open() was used file.info has an attribute name
             # (pytsk3.TSK_FS_FILE) that contains the name string. Otherwise the
             # name from the path specification is used.
+            name = None
             if getattr(self._tsk_file.info, "name", None) is not None:
                 name = getattr(self._tsk_file.info.name, "name", None)
 
+            if name is not None:
                 try:
                     # pytsk3 returns an UTF-8 encoded byte string.
                     self._name = name.decode("utf8")
@@ -548,50 +566,12 @@ class TSKFileEntry(file_entry.FileEntry):
                 data_attribute = pytsk_attribute
                 break
 
-        extents = []
         if data_attribute:
-            tsk_file_system = self._file_system.GetFsInfo()
-            block_size = getattr(tsk_file_system.info, "block_size", None)
-            if not block_size:
-                raise errors.BackEndError("pytsk3 returned no file system block size.")
-
-            data_stream_size = getattr(data_attribute.info, "size", None)
-            if data_stream_size is None:
-                raise errors.BackEndError("pytsk3 returned no data stream size.")
-
-            data_stream_number_of_blocks, remainder = divmod(
-                data_stream_size, block_size
+            return tsk_data_stream.GetTSKAttributeExtents(
+                self._file_system, data_attribute
             )
-            if remainder:
-                data_stream_number_of_blocks += 1
 
-            total_number_of_blocks = 0
-            for tsk_attr_run in data_attribute:
-                if tsk_attr_run.flags & pytsk3.TSK_FS_ATTR_RUN_FLAG_SPARSE:
-                    extent_type = definitions.EXTENT_TYPE_SPARSE
-                else:
-                    extent_type = definitions.EXTENT_TYPE_DATA
-
-                extent_offset = tsk_attr_run.addr * block_size
-                extent_size = tsk_attr_run.len
-
-                # Note that the attribute data runs can be larger than the actual
-                # allocated size.
-                if total_number_of_blocks + extent_size > data_stream_number_of_blocks:
-                    extent_size = data_stream_number_of_blocks - total_number_of_blocks
-
-                total_number_of_blocks += extent_size
-                extent_size *= block_size
-
-                data_stream_extent = extent.Extent(
-                    extent_type=extent_type, offset=extent_offset, size=extent_size
-                )
-                extents.append(data_stream_extent)
-
-                if total_number_of_blocks >= data_stream_number_of_blocks:
-                    break
-
-        return extents
+        return []
 
     def GetFileObject(self, data_stream_name=""):
         """Retrieves a file-like object of a specific data stream.
@@ -614,18 +594,25 @@ class TSKFileEntry(file_entry.FileEntry):
             # these differently when opened and the correct behavior seems to be
             # treating this as the default (nameless) fork instead. For context libtsk
             # 4.5.0 is unable to read the data steam and yields an error.
-            if not self._file_system.IsHFS() or data_stream_name != "DECOMP":
+            if self._file_system.IsHFS() and data_stream_name == "DECOMP":
+                if getattr(path_spec, "data_stream", None):
+                    path_spec = copy.copy(path_spec)
+                    setattr(path_spec, "data_stream", None)
+            else:
                 # Make sure to make the changes on a shallow copy of the path
                 # specification, so we do not alter self.path_spec.
                 path_spec = copy.copy(path_spec)
                 setattr(path_spec, "data_stream", data_stream_name)
+        elif getattr(path_spec, "data_stream", None):
+            path_spec = copy.copy(path_spec)
+            setattr(path_spec, "data_stream", None)
 
         return resolver.Resolver.OpenFileObject(
             path_spec, resolver_context=self._resolver_context
         )
 
     def GetLinkedFileEntry(self):
-        """Retrieves the linked file entry, e.g. for a symbolic link.
+        """Retrieves the linked file entry, for example for a symbolic link.
 
         Returns:
           TSKFileEntry: linked file entry or None.
@@ -634,25 +621,9 @@ class TSKFileEntry(file_entry.FileEntry):
         if not link:
             return None
 
-        # TODO: is there a way to determine the link inode number here?
-        link_inode = None
-
         parent_path_spec = getattr(self.path_spec, "parent", None)
         path_spec = tsk_path_spec.TSKPathSpec(location=link, parent=parent_path_spec)
-
-        root_inode = self._file_system.GetRootInode()
-        is_root = bool(
-            link == self._file_system.LOCATION_ROOT
-            or (
-                link_inode is not None
-                and root_inode is not None
-                and link_inode == root_inode
-            )
-        )
-
-        return TSKFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.
@@ -660,11 +631,14 @@ class TSKFileEntry(file_entry.FileEntry):
         Returns:
           TSKFileEntry: parent file entry or None.
         """
-        location = getattr(self.path_spec, "location", None)
-        if location is None:
+        if self._is_root:
             return None
+
+        location = getattr(self.path_spec, "location", None)
         parent_inode = self._parent_inode
-        parent_location = self._file_system.DirnamePath(location)
+        parent_location = (
+            self._file_system.DirnamePath(location) if location is not None else None
+        )
         if parent_inode is None and parent_location is None:
             return None
 
@@ -672,21 +646,29 @@ class TSKFileEntry(file_entry.FileEntry):
             parent_location = self._file_system.PATH_SEPARATOR
 
         root_inode = self._file_system.GetRootInode()
-        is_root = bool(
-            parent_location == self._file_system.LOCATION_ROOT
-            or (
-                parent_inode is not None
-                and root_inode is not None
-                and parent_inode == root_inode
-            )
-        )
+        if parent_inode is not None:
+            is_root = root_inode is not None and parent_inode == root_inode
+        else:
+            is_root = parent_location == self._file_system.LOCATION_ROOT
 
         parent_path_spec = getattr(self.path_spec, "parent", None)
         path_spec = tsk_path_spec.TSKPathSpec(
             inode=parent_inode, location=parent_location, parent=parent_path_spec
         )
+        try:
+            tsk_file = self._file_system.GetTSKFileByPathSpec(path_spec)
+        except (OSError, errors.PathSpecError):
+            return None
+
+        if tsk_file is None:
+            return None
+
         return TSKFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
+            self._resolver_context,
+            self._file_system,
+            path_spec,
+            is_root=is_root,
+            tsk_file=tsk_file,
         )
 
     def GetTSKFile(self):

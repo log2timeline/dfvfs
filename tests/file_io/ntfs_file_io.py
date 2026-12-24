@@ -94,6 +94,72 @@ class NTFSFileTest(test_lib.NTFSImageFileTestCase):
 
         self._TestReadADS(file_object)
 
+    def testEdgeCasesAndErrors(self):
+        """Tests NTFSFile error handling and closed-state operations."""
+        valid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            location="\\passwords.txt",
+            parent=self._os_path_spec,
+        )
+        closed_file = ntfs_file_io.NTFSFile(self._resolver_context, valid_path_spec)
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        # Missing file entry raises OSError.
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            location="\\missing.txt",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(OSError):
+            ntfs_file_io.NTFSFile(self._resolver_context, missing_path_spec).Open()
+
+        # Missing alternate data stream raises OSError.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            data_stream="NONEXISTENT",
+            location="\\passwords.txt",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(OSError):
+            ntfs_file_io.NTFSFile(self._resolver_context, test_path_spec).Open()
+
+        # Directory (no default data stream) raises OSError.
+        directory_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            location="\\",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(OSError):
+            ntfs_file_io.NTFSFile(self._resolver_context, directory_path_spec).Open()
+
+        # ADS get_offset / get_size delegation.
+        data_stream_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            data_stream="$SDS",
+            location="\\$Secure",
+            mft_attribute=2,
+            mft_entry=9,
+            parent=self._os_path_spec,
+        )
+        data_stream_file = ntfs_file_io.NTFSFile(
+            self._resolver_context, data_stream_path_spec
+        )
+        data_stream_file.Open()
+        try:
+            self.assertGreater(data_stream_file.get_size(), 0)
+            self.assertEqual(data_stream_file.get_offset(), 0)
+            data_stream_file.seek(4)
+            self.assertEqual(data_stream_file.get_offset(), 4)
+        finally:
+            data_stream_file.close()
+
 
 if __name__ == "__main__":
     unittest.main()

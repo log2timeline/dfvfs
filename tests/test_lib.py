@@ -61,4 +61,6 @@ class BaseTestCase(unittest.TestCase):
         """
         if not os.path.exists(path):
             filename = os.path.basename(path)
+            if getattr(unittest, "fail_unless_has_test_file", False):
+                self.fail(f"missing test file: {filename:s}")
             raise unittest.SkipTest(f"missing test file: {filename:s}")

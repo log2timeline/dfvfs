@@ -18,6 +18,7 @@ from dfvfs.path import gpt_path_spec
 from dfvfs.path import gzip_path_spec
 from dfvfs.path import hfs_path_spec
 from dfvfs.path import keramics_path_spec
+from dfvfs.path import luksde_path_spec
 from dfvfs.path import lvm_path_spec
 from dfvfs.path import modi_path_spec
 from dfvfs.path import mount_path_spec
@@ -30,8 +31,8 @@ from dfvfs.path import raw_path_spec
 from dfvfs.path import sgzip_path_spec
 from dfvfs.path import sqlite_blob_path_spec
 from dfvfs.path import tar_path_spec
-from dfvfs.path import tsk_path_spec
 from dfvfs.path import tsk_partition_path_spec
+from dfvfs.path import tsk_path_spec
 from dfvfs.path import vhdi_path_spec
 from dfvfs.path import vmdk_path_spec
 from dfvfs.path import vshadow_path_spec

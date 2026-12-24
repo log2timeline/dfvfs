@@ -132,6 +132,7 @@ class APFSContainerFileEntryTest(shared_test_lib.BaseTestCase):
         sub_file_entry_names = []
         for sub_file_entry in file_entry.sub_file_entries:
             sub_file_entry_names.append(sub_file_entry.name)
+            self.assertIsNotNone(sub_file_entry.GetParentFileEntry())
 
         self.assertEqual(len(sub_file_entry_names), len(expected_sub_file_entry_names))
         self.assertEqual(
@@ -382,6 +383,7 @@ class APFSContainerFileEntryTestEncrypted(shared_test_lib.BaseTestCase):
         sub_file_entry_names = []
         for sub_file_entry in file_entry.sub_file_entries:
             sub_file_entry_names.append(sub_file_entry.name)
+            self.assertIsNotNone(sub_file_entry.GetParentFileEntry())
 
         self.assertEqual(len(sub_file_entry_names), len(expected_sub_file_entry_names))
         self.assertEqual(
