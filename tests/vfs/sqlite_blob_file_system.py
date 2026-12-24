@@ -345,6 +345,18 @@ class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
             )
             self.assertFalse(user_rowid_fs.GetDatabaseFile().HasColumn(None, "data"))
 
+            # Non-string table_name or column_name returns False/None safely.
+            bad_table_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_SQLITE_BLOB,
+                table_name=123,
+                column_name="data",
+                parent=os_spec,
+            )
+            self.assertFalse(user_rowid_fs.FileEntryExistsByPathSpec(bad_table_spec))
+            self.assertIsNone(user_rowid_fs.GetFileEntryByPathSpec(bad_table_spec))
+            self.assertFalse(user_rowid_fs.HasColumn(123, "data"))
+            self.assertFalse(user_rowid_fs.HasColumn("user_rowid", 123))
+
             # Table with a generated _rowid_ column also disables _rowid_ cache.
             gen_rowid_root_spec = path_spec_factory.Factory.NewPathSpec(
                 definitions.TYPE_INDICATOR_SQLITE_BLOB,

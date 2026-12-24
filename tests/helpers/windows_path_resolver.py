@@ -556,6 +556,26 @@ class WindowsPathResolverTest(shared_test_lib.BaseTestCase):
                         parent=raw_mount,
                     )
                 )
+
+            # Windows drive-root mount ('C:\\') resolves root with trailing
+            # backslash instead of drive-relative 'C:'.
+            win_root_spec = os_path_spec.OSPathSpec(location="/")
+            win_root_spec.location = "C:\\"
+            win_root_entry = types.SimpleNamespace(
+                name="", path_spec=win_root_spec, sub_file_entries=[]
+            )
+            win_os_fs = types.SimpleNamespace(
+                PATH_SEPARATOR="\\",
+                type_indicator=definitions.TYPE_INDICATOR_OS,
+                GetFileEntryByPathSpec=lambda _spec: win_root_entry,
+                JoinPath=lambda segments: "\\".join(segments) or "\\",
+                SplitPath=lambda path: [part for part in path.split("\\") if part],
+            )
+            win_drive_resolver = windows_path_resolver.WindowsPathResolver(
+                win_os_fs, win_root_spec
+            )
+            resolved_root_location, _ = win_drive_resolver._ResolvePath("C:\\")
+            self.assertEqual(resolved_root_location, "C:\\")
         finally:
             self._resolver_context.DeregisterMountPoint("WIN_MNT")
 

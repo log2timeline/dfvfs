@@ -540,7 +540,7 @@ class ArchiveFileSystem(FileSystem):
           bool: True if the file entry exists, False otherwise.
         """
         location = getattr(path_spec, "location", None)
-        if location is None or not location.startswith(self.LOCATION_ROOT):
+        if not isinstance(location, str) or not location.startswith(self.LOCATION_ROOT):
             return False
 
         normalized_location = self.NormalizeLocation(location)
@@ -588,11 +588,13 @@ class ArchiveFileSystem(FileSystem):
         if not parent_location or not name:
             return None
 
-        if not isinstance(parent_location, str):
+        if isinstance(parent_location, bytes):
             try:
                 parent_location = parent_location.decode(self.encoding)
             except UnicodeDecodeError:
                 return None
+        elif not isinstance(parent_location, str):
+            return None
 
         child_locations = self.GetDirectoryEntries(parent_location)
         if not child_locations:
@@ -632,7 +634,7 @@ class ArchiveFileSystem(FileSystem):
           FileEntry: a file entry or None if not available.
         """
         location = getattr(path_spec, "location", None)
-        if location is None or not location.startswith(self.LOCATION_ROOT):
+        if not isinstance(location, str) or not location.startswith(self.LOCATION_ROOT):
             return None
 
         normalized_location = self.NormalizeLocation(location)
@@ -699,7 +701,11 @@ class ArchiveFileSystem(FileSystem):
         Returns:
           str: normalized location starting with '/', or None if invalid.
         """
-        if not location or not location.startswith(self.LOCATION_ROOT):
+        if (
+            not isinstance(location, str)
+            or not location
+            or not location.startswith(self.LOCATION_ROOT)
+        ):
             return None
 
         path_segments = self._NormalizeArchivePathSegments(location)

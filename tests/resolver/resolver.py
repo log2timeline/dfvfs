@@ -100,7 +100,11 @@ class ResolverTest(shared_test_lib.BaseTestCase):
                 real_dir = os.path.join(temp_directory, "real_dir")
                 os.mkdir(real_dir)
                 dir_link = os.path.join(temp_directory, "dir_link")
-                os.symlink(real_dir, dir_link)
+                try:
+                    os.symlink(real_dir, dir_link)
+                    has_symlink = True
+                except (AttributeError, NotImplementedError, OSError):
+                    has_symlink = False
 
                 self._resolver_context.RegisterMountPoint(
                     "TRAIL_SYM",
@@ -112,26 +116,27 @@ class ResolverTest(shared_test_lib.BaseTestCase):
                     mount_spec = path_spec_factory.Factory.NewPathSpec(
                         definitions.TYPE_INDICATOR_MOUNT, identifier="TRAIL_SYM"
                     )
-                    no_slash_entry = resolver.Resolver.OpenFileEntry(
-                        path_spec_factory.Factory.NewPathSpec(
-                            definitions.TYPE_INDICATOR_OS,
-                            location=f"{os.path.sep:s}dir_link",
-                            parent=mount_spec,
-                        ),
-                        resolver_context=self._resolver_context,
-                    )
-                    self.assertTrue(no_slash_entry.IsLink())
+                    if has_symlink:
+                        no_slash_entry = resolver.Resolver.OpenFileEntry(
+                            path_spec_factory.Factory.NewPathSpec(
+                                definitions.TYPE_INDICATOR_OS,
+                                location=f"{os.path.sep:s}dir_link",
+                                parent=mount_spec,
+                            ),
+                            resolver_context=self._resolver_context,
+                        )
+                        self.assertTrue(no_slash_entry.IsLink())
 
-                    slash_entry = resolver.Resolver.OpenFileEntry(
-                        path_spec_factory.Factory.NewPathSpec(
-                            definitions.TYPE_INDICATOR_OS,
-                            location=f"{os.path.sep:s}dir_link{os.path.sep:s}",
-                            parent=mount_spec,
-                        ),
-                        resolver_context=self._resolver_context,
-                    )
-                    self.assertTrue(slash_entry.IsDirectory())
-                    self.assertFalse(slash_entry.IsLink())
+                        slash_entry = resolver.Resolver.OpenFileEntry(
+                            path_spec_factory.Factory.NewPathSpec(
+                                definitions.TYPE_INDICATOR_OS,
+                                location=f"{os.path.sep:s}dir_link{os.path.sep:s}",
+                                parent=mount_spec,
+                            ),
+                            resolver_context=self._resolver_context,
+                        )
+                        self.assertTrue(slash_entry.IsDirectory())
+                        self.assertFalse(slash_entry.IsLink())
 
                     # ResolveMountPoint(..., preserve_os_mount=True) validates
                     # mount existence and path confinement instead of bypassing.

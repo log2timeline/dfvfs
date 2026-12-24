@@ -106,7 +106,7 @@ class FakeFileSystem(file_system.FileSystem):
         Returns:
           bool: True if the file entry exists.
         """
-        if not path:
+        if not isinstance(path, str) or not path:
             return False
         normalized_path = self.JoinPath([path])
         return normalized_path in self._paths
@@ -132,7 +132,7 @@ class FakeFileSystem(file_system.FileSystem):
         Returns:
           list[str]: direct child paths.
         """
-        if not path:
+        if not isinstance(path, str) or not path:
             return []
         normalized_path = self.JoinPath([path])
         return list(self._children_by_parent.get(normalized_path, ()))
@@ -146,6 +146,8 @@ class FakeFileSystem(file_system.FileSystem):
         Returns:
           bytes: data or None if not available.
         """
+        if not isinstance(path, str):
+            return None
         if path:
             path = self.JoinPath([path])
         _, path_data = self._paths.get(path, (None, None))
@@ -160,7 +162,7 @@ class FakeFileSystem(file_system.FileSystem):
         Returns:
           FakeFileEntry: a file entry or None if not available.
         """
-        if path is None:
+        if not isinstance(path, str):
             return None
 
         if path:

@@ -518,7 +518,13 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
         Returns:
           bool: True if the table and column exist.
         """
-        if not self._database_object or not table_name or not column_name:
+        if (
+            not self._database_object
+            or not isinstance(table_name, str)
+            or not table_name
+            or not isinstance(column_name, str)
+            or not column_name
+        ):
             return False
 
         if not self._database_object.HasTable(table_name):

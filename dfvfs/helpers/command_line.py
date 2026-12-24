@@ -516,13 +516,17 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
         Raises:
           ScannerError: if a volume cannot be resolved from its identifier.
         """
-        for volume_identifier in sorted(
-            volume_identifiers,
-            key=lambda string: int(
-                "".join([character for character in string if character.isdigit()])
-                or "0"
-            ),
-        ):
+
+        def _VolumeSortKey(volume_identifier):
+            """Returns a numeric sort key safe for Unicode and oversized digits."""
+            digits = "".join(
+                character
+                for character in volume_identifier
+                if character.isascii() and character.isdigit()
+            ).lstrip("0")
+            return (len(digits), digits)
+
+        for volume_identifier in sorted(volume_identifiers, key=_VolumeSortKey):
             volume = volume_system.GetVolumeByIdentifier(volume_identifier)
             if not volume:
                 raise errors.ScannerError(

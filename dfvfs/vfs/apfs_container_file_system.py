@@ -176,7 +176,7 @@ class APFSContainerFileSystem(file_system.FileSystem):
             return volume_index
 
         location = getattr(path_spec, "location", None)
-        if location is None or location[:5] != self._APFS_LOCATION_PREFIX:
+        if not isinstance(location, str) or location[:5] != self._APFS_LOCATION_PREFIX:
             return None
 
         volume_index = None
@@ -190,7 +190,10 @@ class APFSContainerFileSystem(file_system.FileSystem):
         else:
             suffix = location[5:]
             if suffix.isascii() and suffix.isdigit():
-                volume_index = int(suffix, 10) - 1
+                try:
+                    volume_index = int(suffix, 10) - 1
+                except ValueError:
+                    return None
 
         if volume_index is None or volume_index < 0 or volume_index > 99:
             volume_index = None

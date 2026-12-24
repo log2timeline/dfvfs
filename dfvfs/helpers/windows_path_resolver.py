@@ -311,6 +311,12 @@ class WindowsPathResolver:
             return None, None
 
         location = self._file_system.JoinPath(expanded_path_segments)
+        if (
+            getattr(self._file_system, "PATH_SEPARATOR", None) == "\\"
+            and len(location) == 2
+            and location[1] == ":"
+        ):
+            location = f"{location:s}\\"
         return location, file_entry.path_spec
 
     def GetWindowsPath(self, path_spec):

@@ -474,6 +474,25 @@ class TARFileSystemTest(shared_test_lib.BaseTestCase):
                 bad_tar_fs.Open()
             self.assertIsNone(bad_tar_fs._tar_file)
             bad_tar_obj.close()
+
+            # Non-string locations return False/None or PathSpecError safely.
+            good_tar_fs = tar_file_system.TARFileSystem(
+                resolver_context, self._tar_path_spec
+            )
+            good_tar_fs.Open()
+            for bad_location in (b"/syslog", 123):
+                bad_loc_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_TAR,
+                    location=bad_location,
+                    parent=self._os_path_spec,
+                )
+                self.assertFalse(good_tar_fs.FileEntryExistsByPathSpec(bad_loc_spec))
+                self.assertIsNone(good_tar_fs.GetFileEntryByPathSpec(bad_loc_spec))
+                self.assertIsNone(
+                    good_tar_fs.GetSubFileEntryByName(bad_loc_spec, "syslog")
+                )
+                with self.assertRaises(errors.PathSpecError):
+                    good_tar_fs.GetTARInfoByPathSpec(bad_loc_spec)
         finally:
             resolver_context.Empty()
 

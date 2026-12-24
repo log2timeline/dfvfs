@@ -127,7 +127,7 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
         if location is None:
             raise errors.PathSpecError("Path specification missing location.")
 
-        if not location.startswith(self.LOCATION_ROOT):
+        if not isinstance(location, str) or not location.startswith(self.LOCATION_ROOT):
             raise errors.PathSpecError("Invalid location in path specification.")
 
         return self._GetArchiveMemberByLocation(location)

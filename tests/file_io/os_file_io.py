@@ -377,6 +377,23 @@ class OSFileTest(shared_test_lib.BaseTestCase):
             pysmdev.handle = original_handle
             os.stat = original_stat
 
+        # Regular OSFile.read() ignores stale/zero _size (e.g. /proc virtual files).
+        zero_size_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
+        zero_size_file.Open()
+        try:
+            setattr(zero_size_file, "_size", 0)
+            self.assertEqual(len(zero_size_file.read()), 116)
+        finally:
+            zero_size_file.close()
+
+        # OSFileSystem.GetFileEntryByPathSpec marks OS root with IsRoot() == True.
+        os_root_spec = os_path_spec.OSPathSpec(location=os.path.sep)
+        os_root_entry = resolver.Resolver.OpenFileEntry(
+            os_root_spec, resolver_context=self._resolver_context
+        )
+        self.assertIsNotNone(os_root_entry)
+        self.assertTrue(os_root_entry.IsRoot())
+
         # Symlink inside mounted directory pointing outside raises AccessError,
         # and mounted RawFile does not bypass mount confinement.
         if hasattr(os, "symlink"):
@@ -390,7 +407,10 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                 mount_root = os.path.join(temp_directory, "mount_root")
                 os.mkdir(mount_root)
                 escape_link = os.path.join(mount_root, "escape.txt")
-                os.symlink(outside_file, escape_link)
+                try:
+                    os.symlink(outside_file, escape_link)
+                except (AttributeError, NotImplementedError, OSError):
+                    return
 
                 inside_raw = os.path.join(mount_root, "disk.raw")
                 shutil.copyfile(self._GetTestFilePath(["password.txt"]), inside_raw)
@@ -647,23 +667,6 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                     mount_context.DeregisterMountPoint("SANDBOX")
                     mount_context.DeregisterMountPoint("DIRECT_RAW")
                     mount_context.DeregisterMountPoint("SYMLINK_MOUNT")
-
-        # Regular OSFile.read() ignores stale/zero _size (e.g. /proc virtual files).
-        zero_size_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
-        zero_size_file.Open()
-        try:
-            setattr(zero_size_file, "_size", 0)
-            self.assertEqual(len(zero_size_file.read()), 116)
-        finally:
-            zero_size_file.close()
-
-        # OSFileSystem.GetFileEntryByPathSpec marks OS root with IsRoot() == True.
-        os_root_spec = os_path_spec.OSPathSpec(location=os.path.sep)
-        os_root_entry = resolver.Resolver.OpenFileEntry(
-            os_root_spec, resolver_context=self._resolver_context
-        )
-        self.assertIsNotNone(os_root_entry)
-        self.assertTrue(os_root_entry.IsRoot())
 
 
 if __name__ == "__main__":
