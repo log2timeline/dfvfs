@@ -462,6 +462,29 @@ class GzipCompressedStreamTest(shared_test_lib.BaseTestCase):
                 test_file.close()
                 file_object.close()
 
+    def testReadTruncatedEmptyLastMember(self):
+        """Tests reading a file where the last member is empty and truncated."""
+        resolver_context = context.Context()
+
+        # Truncate the footer of the last member to 4 bytes.
+        file_data = b"".join([gzip.compress(b"hello"), gzip.compress(b"")[:-4]])
+        file_object = self._OpenFakeFileObject(resolver_context, file_data)
+
+        test_file = gzipfile.GzipCompressedStream()
+        test_file.Open(file_object)
+
+        try:
+            self.assertEqual(len(test_file.members), 2)
+            self.assertEqual(test_file.members[0].uncompressed_data_size, 5)
+            self.assertEqual(test_file.members[1].uncompressed_data_size, 0)
+            self.assertEqual(test_file.members[1].member_end_offset, len(file_data))
+            self.assertEqual(test_file.uncompressed_data_size, 5)
+            self.assertEqual(test_file.read(5), b"hello")
+
+        finally:
+            test_file.close()
+            file_object.close()
+
     def testReadCorruptMember(self):
         """Tests reading a file where a member has corrupt compressed data."""
         resolver_context = context.Context()
