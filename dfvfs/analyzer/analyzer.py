@@ -1,5 +1,7 @@
 """The format analyzer."""
 
+import os
+
 import pysigscan
 
 from dfvfs.analyzer import specification
@@ -14,55 +16,9 @@ class Analyzer:
 
     _analyzer_helpers = {}
 
-    # The archive format category analyzer helpers that do not have
-    # a format specification.
-    _archive_remainder_list = None
-
-    # The archive format category signature scanner.
-    _archive_scanner = None
-
-    # The archive format category specification store.
-    _archive_store = None
-
-    # The compressed stream format category analyzer helpers that do not have
-    # a format specification.
-    _compressed_stream_remainder_list = None
-
-    # The compressed stream format category signature scanner.
-    _compressed_stream_scanner = None
-
-    # The compressed stream format category specification store.
-    _compressed_stream_store = None
-
-    # The file system format category analyzer helpers that do not have
-    # a format specification.
-    _file_system_remainder_list = None
-
-    # The file system format category signature scanner.
-    _file_system_scanner = None
-
-    # The file system format category specification store.
-    _file_system_store = None
-
-    # The storage media image format category analyzer helpers that do not have
-    # a format specification.
-    _storage_media_image_remainder_list = None
-
-    # The storage media image format category signature scanner.
-    _storage_media_image_scanner = None
-
-    # The storage media image format category specification store.
-    _storage_media_image_store = None
-
-    # The volume system format category analyzer helpers that do not have
-    # a format specification.
-    _volume_system_remainder_list = None
-
-    # The volume system format category signature scanner.
-    _volume_system_scanner = None
-
-    # The volume system format category specification store.
-    _volume_system_store = None
+    # Cached (signature_scanner, specification_store, remainder_list) per
+    # (format_category, preferred_back_ends).
+    _category_caches = {}
 
     @classmethod
     def _FlushCache(cls, format_categories):
@@ -71,30 +27,30 @@ class Analyzer:
         Args:
           format_categories (set[str]): format categories.
         """
-        if definitions.FORMAT_CATEGORY_ARCHIVE in format_categories:
-            cls._archive_remainder_list = None
-            cls._archive_scanner = None
-            cls._archive_store = None
+        keys_to_remove = [
+            cache_key
+            for cache_key in cls._category_caches
+            if cache_key[0] in format_categories
+        ]
+        for cache_key in keys_to_remove:
+            cls._category_caches.pop(cache_key, None)
 
-        if definitions.FORMAT_CATEGORY_COMPRESSED_STREAM in format_categories:
-            cls._compressed_stream_remainder_list = None
-            cls._compressed_stream_scanner = None
-            cls._compressed_stream_store = None
+    @classmethod
+    def _GetPreferredBackEndsKey(cls):
+        """Retrieves a hashable snapshot of preferred back-end settings.
 
-        if definitions.FORMAT_CATEGORY_FILE_SYSTEM in format_categories:
-            cls._file_system_remainder_list = None
-            cls._file_system_scanner = None
-            cls._file_system_store = None
-
-        if definitions.FORMAT_CATEGORY_STORAGE_MEDIA_IMAGE in format_categories:
-            cls._storage_media_image_remainder_list = None
-            cls._storage_media_image_scanner = None
-            cls._storage_media_image_store = None
-
-        if definitions.FORMAT_CATEGORY_VOLUME_SYSTEM in format_categories:
-            cls._volume_system_remainder_list = None
-            cls._volume_system_scanner = None
-            cls._volume_system_store = None
+        Returns:
+          tuple[str, ...]: preferred back-end type indicators.
+        """
+        return (
+            definitions.PREFERRED_APM_BACK_END,
+            definitions.PREFERRED_EXT_BACK_END,
+            definitions.PREFERRED_FAT_BACK_END,
+            definitions.PREFERRED_GPT_BACK_END,
+            definitions.PREFERRED_HFS_BACK_END,
+            definitions.PREFERRED_MBR_BACK_END,
+            definitions.PREFERRED_NTFS_BACK_END,
+        )
 
     @classmethod
     def _GetSignatureScanner(cls, specification_store):
@@ -114,6 +70,7 @@ class Analyzer:
                 pattern_offset = signature.offset
 
                 if pattern_offset is None:
+                    pattern_offset = 0
                     signature_flags = pysigscan.signature_flags.NO_OFFSET
                 elif pattern_offset < 0:
                     pattern_offset *= -1
@@ -138,9 +95,9 @@ class Analyzer:
           format_category (str): format category.
 
         Returns:
-          tuple[FormatSpecificationStore, list[AnalyzerHelper]]: a format specification
-              store and remaining analyzer helpers that do not have a format
-              specification.
+          tuple[FormatSpecificationStore, list[AnalyzerHelper]]: a format
+              specification store and remaining analyzer helpers that do not
+              have a format specification.
         """
         specification_store = specification.FormatSpecificationStore()
         remainder_list = []
@@ -173,11 +130,11 @@ class Analyzer:
         Args:
           signature_scanner (pysigscan.scanner): signature scanner.
           specification_store (FormatSpecificationStore): specification store.
-          remainder_list (list[AnalyzerHelper]): remaining analyzer helpers that do not
-              have a format specification.
+          remainder_list (list[AnalyzerHelper]): remaining analyzer helpers that
+              do not have a format specification.
           path_spec (PathSpec): path specification.
-          resolver_context (Optional[Context]): resolver context, where None represents
-              the built-in context which is not multi process safe.
+          resolver_context (Optional[Context]): resolver context, where None
+              represents the built-in context which is not multi process safe.
 
         Returns:
           list[str]: supported format type indicators.
@@ -187,24 +144,63 @@ class Analyzer:
         file_object = resolver.Resolver.OpenFileObject(
             path_spec, resolver_context=resolver_context
         )
-        scan_state = pysigscan.scan_state()
+        original_offset = file_object.get_offset()
+        try:
+            scan_state = pysigscan.scan_state()
 
-        signature_scanner.scan_file_object(scan_state, file_object)
+            signature_scanner.scan_file_object(scan_state, file_object)
 
-        for scan_result in iter(scan_state.scan_results):
-            format_specification = specification_store.GetSpecificationBySignature(
-                scan_result.identifier
-            )
-            if format_specification.identifier not in type_indicator_list:
-                type_indicator_list.append(format_specification.identifier)
+            for scan_result in iter(scan_state.scan_results):
+                format_specification = specification_store.GetSpecificationBySignature(
+                    scan_result.identifier
+                )
+                if format_specification.identifier not in type_indicator_list:
+                    type_indicator_list.append(format_specification.identifier)
 
-        for analyzer_helper in remainder_list:
-            result = analyzer_helper.AnalyzeFileObject(file_object)
+            for analyzer_helper in remainder_list:
+                file_object.seek(0, os.SEEK_SET)
+                result = analyzer_helper.AnalyzeFileObject(file_object)
 
-            if result is not None:
-                type_indicator_list.append(result)
+                if result is not None and result not in type_indicator_list:
+                    type_indicator_list.append(result)
+        finally:
+            file_object.seek(original_offset, os.SEEK_SET)
 
         return type_indicator_list
+
+    @classmethod
+    def _GetTypeIndicatorsForCategory(
+        cls, format_category, path_spec, resolver_context=None
+    ):
+        """Determines supported format type indicators for a format category.
+
+        Args:
+          format_category (str): format category.
+          path_spec (PathSpec): path specification.
+          resolver_context (Optional[Context]): resolver context, where None
+              represents the built-in context which is not multi process safe.
+
+        Returns:
+          list[str]: supported format type indicators.
+        """
+        cache_key = (format_category, cls._GetPreferredBackEndsKey())
+        cached = cls._category_caches.get(cache_key)
+        if cached is None:
+            specification_store, remainder_list = cls._GetSpecificationStore(
+                format_category
+            )
+            signature_scanner = cls._GetSignatureScanner(specification_store)
+            cached = (signature_scanner, specification_store, remainder_list)
+            cls._category_caches[cache_key] = cached
+
+        signature_scanner, specification_store, remainder_list = cached
+        return cls._GetTypeIndicators(
+            signature_scanner,
+            specification_store,
+            remainder_list,
+            path_spec,
+            resolver_context=resolver_context,
+        )
 
     @classmethod
     def DeregisterHelper(cls, analyzer_helper):
@@ -235,26 +231,14 @@ class Analyzer:
 
         Args:
           path_spec (PathSpec): path specification.
-          resolver_context (Optional[Context]): resolver context, where None represents
-              the built-in context which is not multi process safe.
+          resolver_context (Optional[Context]): resolver context, where None
+              represents the built-in context which is not multi process safe.
 
         Returns:
           list[str]: supported format type indicators.
         """
-        if cls._archive_remainder_list is None or cls._archive_store is None:
-            specification_store, remainder_list = cls._GetSpecificationStore(
-                definitions.FORMAT_CATEGORY_ARCHIVE
-            )
-            cls._archive_remainder_list = remainder_list
-            cls._archive_store = specification_store
-
-        if cls._archive_scanner is None:
-            cls._archive_scanner = cls._GetSignatureScanner(cls._archive_store)
-
-        return cls._GetTypeIndicators(
-            cls._archive_scanner,
-            cls._archive_store,
-            cls._archive_remainder_list,
+        return cls._GetTypeIndicatorsForCategory(
+            definitions.FORMAT_CATEGORY_ARCHIVE,
             path_spec,
             resolver_context=resolver_context,
         )
@@ -271,25 +255,8 @@ class Analyzer:
         Returns:
           list[str]: supported format type indicators.
         """
-        if (
-            cls._compressed_stream_remainder_list is None
-            or cls._compressed_stream_store is None
-        ):
-            specification_store, remainder_list = cls._GetSpecificationStore(
-                definitions.FORMAT_CATEGORY_COMPRESSED_STREAM
-            )
-            cls._compressed_stream_remainder_list = remainder_list
-            cls._compressed_stream_store = specification_store
-
-        if cls._compressed_stream_scanner is None:
-            cls._compressed_stream_scanner = cls._GetSignatureScanner(
-                cls._compressed_stream_store
-            )
-
-        return cls._GetTypeIndicators(
-            cls._compressed_stream_scanner,
-            cls._compressed_stream_store,
-            cls._compressed_stream_remainder_list,
+        return cls._GetTypeIndicatorsForCategory(
+            definitions.FORMAT_CATEGORY_COMPRESSED_STREAM,
             path_spec,
             resolver_context=resolver_context,
         )
@@ -306,20 +273,8 @@ class Analyzer:
         Returns:
           list[str]: supported format type indicators.
         """
-        if cls._file_system_remainder_list is None or cls._file_system_store is None:
-            specification_store, remainder_list = cls._GetSpecificationStore(
-                definitions.FORMAT_CATEGORY_FILE_SYSTEM
-            )
-            cls._file_system_remainder_list = remainder_list
-            cls._file_system_store = specification_store
-
-        if cls._file_system_scanner is None:
-            cls._file_system_scanner = cls._GetSignatureScanner(cls._file_system_store)
-
-        return cls._GetTypeIndicators(
-            cls._file_system_scanner,
-            cls._file_system_store,
-            cls._file_system_remainder_list,
+        return cls._GetTypeIndicatorsForCategory(
+            definitions.FORMAT_CATEGORY_FILE_SYSTEM,
             path_spec,
             resolver_context=resolver_context,
         )
@@ -336,25 +291,8 @@ class Analyzer:
         Returns:
           list[str]: supported format type indicators.
         """
-        if (
-            cls._storage_media_image_remainder_list is None
-            or cls._storage_media_image_store is None
-        ):
-            specification_store, remainder_list = cls._GetSpecificationStore(
-                definitions.FORMAT_CATEGORY_STORAGE_MEDIA_IMAGE
-            )
-            cls._storage_media_image_remainder_list = remainder_list
-            cls._storage_media_image_store = specification_store
-
-        if cls._storage_media_image_scanner is None:
-            cls._storage_media_image_scanner = cls._GetSignatureScanner(
-                cls._storage_media_image_store
-            )
-
-        return cls._GetTypeIndicators(
-            cls._storage_media_image_scanner,
-            cls._storage_media_image_store,
-            cls._storage_media_image_remainder_list,
+        return cls._GetTypeIndicatorsForCategory(
+            definitions.FORMAT_CATEGORY_STORAGE_MEDIA_IMAGE,
             path_spec,
             resolver_context=resolver_context,
         )
@@ -371,37 +309,11 @@ class Analyzer:
         Returns:
           list[str]: supported format type indicators.
         """
-        if (
-            cls._volume_system_remainder_list is None
-            or cls._volume_system_store is None
-        ):
-            specification_store, remainder_list = cls._GetSpecificationStore(
-                definitions.FORMAT_CATEGORY_VOLUME_SYSTEM
-            )
-            cls._volume_system_remainder_list = remainder_list
-            cls._volume_system_store = specification_store
-
-        if cls._volume_system_scanner is None:
-            cls._volume_system_scanner = cls._GetSignatureScanner(
-                cls._volume_system_store
-            )
-
-        type_indicators = cls._GetTypeIndicators(
-            cls._volume_system_scanner,
-            cls._volume_system_store,
-            cls._volume_system_remainder_list,
+        return cls._GetTypeIndicatorsForCategory(
+            definitions.FORMAT_CATEGORY_VOLUME_SYSTEM,
             path_spec,
             resolver_context=resolver_context,
         )
-        if (
-            len(type_indicators) > 1
-            and definitions.TYPE_INDICATOR_TSK_PARTITION in type_indicators
-        ):
-            # The TSK partition analyzer is used as a fallback, remove it if
-            # an alternative analyzer detected a supported volume system.
-            type_indicators.remove(definitions.TYPE_INDICATOR_TSK_PARTITION)
-
-        return type_indicators
 
     @classmethod
     def RegisterHelper(cls, analyzer_helper):

@@ -42,18 +42,27 @@ class FileNameNTFSAttribute(NTFSAttribute):
     def access_time(self):
         """dfdatetime.Filetime: access time or None if not set."""
         timestamp = self._fsntfs_attribute.get_access_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property
     def creation_time(self):
         """dfdatetime.Filetime: creation time or None if not set."""
         timestamp = self._fsntfs_attribute.get_creation_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property
     def entry_modification_time(self):
         """dfdatetime.Filetime: entry modification time or None if not set."""
         timestamp = self._fsntfs_attribute.get_entry_modification_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property
@@ -63,8 +72,11 @@ class FileNameNTFSAttribute(NTFSAttribute):
 
     @property
     def modification_time(self):
-        """dfdatetime.Filetime: modification time."""
+        """dfdatetime.Filetime: modification time or None if not set."""
         timestamp = self._fsntfs_attribute.get_modification_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property
@@ -101,9 +113,13 @@ class SecurityDescriptorNTFSAttribute(NTFSAttribute):
 
     @property
     def security_descriptor(self):
-        """pyfwnt.security_descriptor: security descriptor."""
+        """pyfwnt.security_descriptor: security descriptor or None if empty."""
+        security_descriptor_data = self._fsntfs_attribute.data
+        if not security_descriptor_data:
+            return None
+
         fwnt_security_descriptor = pyfwnt.security_descriptor()
-        fwnt_security_descriptor.copy_from_byte_stream(self._fsntfs_attribute.data)
+        fwnt_security_descriptor.copy_from_byte_stream(security_descriptor_data)
         return fwnt_security_descriptor
 
 
@@ -116,18 +132,27 @@ class StandardInformationNTFSAttribute(NTFSAttribute):
     def access_time(self):
         """dfdatetime.Filetime: access time or None if not set."""
         timestamp = self._fsntfs_attribute.get_access_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property
     def creation_time(self):
         """dfdatetime.Filetime: creation time or None if not set."""
         timestamp = self._fsntfs_attribute.get_creation_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property
     def entry_modification_time(self):
         """dfdatetime.Filetime: entry modification time or None if not set."""
         timestamp = self._fsntfs_attribute.get_entry_modification_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property
@@ -139,6 +164,9 @@ class StandardInformationNTFSAttribute(NTFSAttribute):
     def modification_time(self):
         """dfdatetime.Filetime: modification time or None if not set."""
         timestamp = self._fsntfs_attribute.get_modification_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property

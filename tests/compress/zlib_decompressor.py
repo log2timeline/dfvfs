@@ -23,6 +23,22 @@ class ZlibDecompressorTestCase(test_lib.DecompressorTestCase):
         uncompressed_data, _ = decompressor.Decompress(compressed_data)
         expected_uncompressed_data = b"This is a test."
         self.assertEqual(uncompressed_data, expected_uncompressed_data)
+        self.assertTrue(decompressor.eof)
+
+        # Calling Decompress after EOF raises BackEndError.
+        with self.assertRaises(errors.BackEndError):
+            decompressor.Decompress(b"more")
+
+        # Bounded max_length decompression returns unconsumed_tail until EOF.
+        bounded_decompressor = zlib_decompressor.ZlibDecompressor()
+        chunks = []
+        remaining = compressed_data + b"TRAIL"
+        while not bounded_decompressor.eof:
+            chunk, remaining = bounded_decompressor.Decompress(remaining, max_length=4)
+            self.assertLessEqual(len(chunk), 4)
+            chunks.append(chunk)
+        self.assertEqual(b"".join(chunks), expected_uncompressed_data)
+        self.assertEqual(bounded_decompressor.unused_data, b"TRAIL")
 
         decompressor = zlib_decompressor.ZlibDecompressor()
 

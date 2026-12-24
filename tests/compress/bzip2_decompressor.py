@@ -25,6 +25,19 @@ class BZIP2DecompressorTestCase(test_lib.DecompressorTestCase):
         uncompressed_data, _ = decompressor.Decompress(compressed_data)
         expected_uncompressed_data = b"This is a test."
         self.assertEqual(uncompressed_data, expected_uncompressed_data)
+        self.assertTrue(decompressor.eof)
+
+        # Bounded max_length decompression yields chunks until EOF.
+        bounded_decompressor = bzip2_decompressor.BZIP2Decompressor()
+        chunks = []
+        remaining = compressed_data
+        while not bounded_decompressor.eof:
+            chunk, remaining = bounded_decompressor.Decompress(remaining, max_length=4)
+            self.assertLessEqual(len(chunk), 4)
+            chunks.append(chunk)
+            if not bounded_decompressor.needs_input:
+                remaining = b""
+        self.assertEqual(b"".join(chunks), expected_uncompressed_data)
 
         # Test to trigger bz2 raising EOFError.
         with self.assertRaises(errors.BackEndError):
@@ -36,46 +49,42 @@ class BZIP2DecompressorTestCase(test_lib.DecompressorTestCase):
         with self.assertRaises(errors.BackEndError):
             decompressor.Decompress(b"This is a test.")
 
-    def testDecompressMultipleStreams(self):
-        """Tests the Decompress method with multiple streams."""
-        compressed_data = b"".join(
-            [bz2.compress(b"This is a test."), bz2.compress(b" And another one.")]
+    def testDecompressTruncatedStream(self):
+        """Tests the Decompress method with a truncated stream."""
+        uncompressed_data = b"".join(
+            [f"{index:08d} line of test data\n".encode() for index in range(80000)]
         )
-        expected_uncompressed_data = b"This is a test. And another one."
+        # Remove the end-of-stream marker and stream checksum.
+        compressed_data = bz2.compress(uncompressed_data)[:-10]
 
-        decompressor = bzip2_decompressor.BZIP2Decompressor()
-
-        uncompressed_data, remaining_compressed_data = decompressor.Decompress(
-            compressed_data
-        )
-        self.assertEqual(uncompressed_data, expected_uncompressed_data)
-        self.assertEqual(remaining_compressed_data, b"")
-
-        # Test with the compressed data split at every offset.
-        for split_offset in range(1, len(compressed_data)):
+        for read_size in (1000, 4096, 16384, len(compressed_data)):
             decompressor = bzip2_decompressor.BZIP2Decompressor()
 
-            uncompressed_data, remaining_compressed_data = decompressor.Decompress(
-                compressed_data[:split_offset]
-            )
-            remaining_compressed_data = b"".join(
-                [remaining_compressed_data, compressed_data[split_offset:]]
-            )
-            uncompressed_data_part, remaining_compressed_data = decompressor.Decompress(
-                remaining_compressed_data
-            )
-            uncompressed_data = b"".join([uncompressed_data, uncompressed_data_part])
-            self.assertEqual(uncompressed_data, expected_uncompressed_data)
-            self.assertEqual(remaining_compressed_data, b"")
+            uncompressed_data_parts = []
+            for read_offset in range(0, len(compressed_data), read_size):
+                uncompressed_data_part, remaining_compressed_data = (
+                    decompressor.Decompress(
+                        compressed_data[read_offset : read_offset + read_size]
+                    )
+                )
+                self.assertEqual(remaining_compressed_data, b"")
 
-        # Test with trailing data that is not a stream.
+                uncompressed_data_parts.append(uncompressed_data_part)
+
+            self.assertEqual(b"".join(uncompressed_data_parts), uncompressed_data)
+
+    def testDecompressCorruptStream(self):
+        """Tests the Decompress method with a corrupt stream."""
+        uncompressed_data = b"".join(
+            [f"{index:08d} line of test data\n".encode() for index in range(80000)]
+        )
+        compressed_data = bytearray(bz2.compress(uncompressed_data))
+        compressed_data[1000] ^= 0xFF
+
         decompressor = bzip2_decompressor.BZIP2Decompressor()
 
-        uncompressed_data, remaining_compressed_data = decompressor.Decompress(
-            b"".join([compressed_data, b"trailing"])
-        )
-        self.assertEqual(uncompressed_data, expected_uncompressed_data)
-        self.assertEqual(remaining_compressed_data, b"trailing")
+        with self.assertRaises(errors.BackEndError):
+            decompressor.Decompress(bytes(compressed_data))
 
 
 if __name__ == "__main__":

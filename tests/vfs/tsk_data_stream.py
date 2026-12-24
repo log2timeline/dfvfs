@@ -1,17 +1,34 @@
 #!/usr/bin/env python3
 """Tests for the data stream implementation using pytsk3."""
 
+import types
 import unittest
 
 import pytsk3
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import tsk_data_stream
 from dfvfs.vfs import tsk_file_system
 
 from tests import test_lib as shared_test_lib
+
+
+class _FakeAttribute:
+    """Fake pytsk3 attribute yielding sparse and oversized runs."""
+
+    info = types.SimpleNamespace(name=b"ads", type=128, size=512)
+
+    def __iter__(self):
+        return iter(
+            [
+                types.SimpleNamespace(
+                    flags=pytsk3.TSK_FS_ATTR_RUN_FLAG_SPARSE, addr=0, len=3
+                )
+            ]
+        )
 
 
 class TSKDataStreamTestExt2(shared_test_lib.BaseTestCase):
@@ -352,6 +369,69 @@ class TSKDataStreamTestNTFS(shared_test_lib.BaseTestCase):
 
         result = test_data_stream.IsDefault()
         self.assertFalse(result)
+
+    def testEdgeCasesAndErrors(self):
+        """Tests non-UTF8 attribute name, missing block/stream size, and sparse runs."""
+        # Non-UTF8 attribute name uses backslash escapes so it never collides
+        # with the default data stream ("").
+        test_attribute = types.SimpleNamespace(
+            info=types.SimpleNamespace(
+                name=b"\xff\xfe",
+                type=pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA,
+                size=1024,
+            )
+        )
+        test_data_stream = tsk_data_stream.TSKDataStream(None, test_attribute)
+        self.assertEqual(test_data_stream.name, "\\xff\\xfe")
+        self.assertFalse(test_data_stream.IsDefault())
+
+        # Missing block_size raises BackEndError.
+        fake_file_entry_no_block_size = types.SimpleNamespace(
+            GetFileSystem=lambda: types.SimpleNamespace(
+                GetFsInfo=lambda: types.SimpleNamespace(info=types.SimpleNamespace())
+            )
+        )
+        with self.assertRaises(errors.BackEndError):
+            tsk_data_stream.TSKDataStream(
+                fake_file_entry_no_block_size, test_attribute
+            ).GetExtents()
+
+        # Missing data stream size raises BackEndError.
+        fake_file_entry_block_size = types.SimpleNamespace(
+            GetFileSystem=lambda: types.SimpleNamespace(
+                GetFsInfo=lambda: types.SimpleNamespace(
+                    info=types.SimpleNamespace(block_size=512)
+                )
+            )
+        )
+        test_attribute = types.SimpleNamespace(
+            info=types.SimpleNamespace(name=b"ads", type=128)
+        )
+        with self.assertRaises(errors.BackEndError):
+            tsk_data_stream.TSKDataStream(
+                fake_file_entry_block_size, test_attribute
+            ).GetExtents()
+
+        # Sparse run and run exceeding allocated blocks.
+        extents = tsk_data_stream.TSKDataStream(
+            fake_file_entry_block_size, _FakeAttribute()
+        ).GetExtents()
+        self.assertEqual(len(extents), 1)
+        self.assertEqual(extents[0].extent_type, definitions.EXTENT_TYPE_SPARSE)
+        self.assertEqual(extents[0].size, 512)
+
+        # Zero-byte data stream with preallocated runs returns [].
+        class _ZeroSizeAttribute(_FakeAttribute):
+            """Fake pytsk3 attribute with size=0 and non-empty runs."""
+
+            info = types.SimpleNamespace(name=b"ads", type=128, size=0)
+
+        self.assertEqual(
+            tsk_data_stream.TSKDataStream(
+                fake_file_entry_block_size, _ZeroSizeAttribute()
+            ).GetExtents(),
+            [],
+        )
 
 
 if __name__ == "__main__":

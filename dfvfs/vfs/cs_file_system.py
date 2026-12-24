@@ -24,9 +24,9 @@ class CSFileSystem(file_system.FileSystem):
           path_spec (PathSpec): a path specification.
         """
         super().__init__(resolver_context, path_spec)
+        self._file_object = None
         self._fvde_volume = None
         self._fvde_volume_group = None
-        self._file_object = None
 
     def _Close(self):
         """Closes the file system.
@@ -55,24 +55,21 @@ class CSFileSystem(file_system.FileSystem):
         if not self._path_spec.HasParent():
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
-        resolver.Resolver.key_chain.ExtractCredentialsFromPathSpec(self._path_spec)
-
         file_object = resolver.Resolver.OpenFileObject(
             self._path_spec.parent, resolver_context=self._resolver_context
         )
 
         fvde_volume = pyfvde.volume()
-
-        encrypted_root_plist = resolver.Resolver.key_chain.GetCredential(
-            self._path_spec, "encrypted_root_plist"
+        cs_helper.CSOpenVolume(
+            fvde_volume, self._path_spec, file_object, resolver.Resolver.key_chain
         )
-        if encrypted_root_plist:
-            fvde_volume.read_encrypted_root_plist(encrypted_root_plist)
-
-        fvde_volume.open_file_object(file_object)
-        # TODO: implement multi physical volume support.
-        fvde_volume.open_physical_volume_files_as_file_objects([file_object])
-        fvde_volume_group = fvde_volume.get_volume_group()
+        try:
+            # TODO: implement multi physical volume support.
+            fvde_volume.open_physical_volume_files_as_file_objects([file_object])
+            fvde_volume_group = fvde_volume.get_volume_group()
+        except Exception:
+            fvde_volume.close()
+            raise
 
         self._file_object = file_object
         self._fvde_volume = fvde_volume
@@ -92,6 +89,8 @@ class CSFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding volume index but
         # should have a location.
         if volume_index is None:
+            if getattr(path_spec, "volume_index", None) is not None:
+                return False
             location = getattr(path_spec, "location", None)
             return location is not None and location == self.LOCATION_ROOT
 
@@ -111,6 +110,8 @@ class CSFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding volume index but
         # should have a location.
         if volume_index is None:
+            if getattr(path_spec, "volume_index", None) is not None:
+                return None
             location = getattr(path_spec, "location", None)
             if location is None or location != self.LOCATION_ROOT:
                 return None
@@ -138,7 +139,11 @@ class CSFileSystem(file_system.FileSystem):
               available.
         """
         volume_index = cs_helper.CSPathSpecGetVolumeIndex(path_spec)
-        if volume_index is None:
+        if (
+            volume_index is None
+            or volume_index < 0
+            or volume_index >= self._fvde_volume_group.number_of_logical_volumes
+        ):
             return None
 
         return self._fvde_volume_group.get_logical_volume(volume_index)
@@ -158,6 +163,10 @@ class CSFileSystem(file_system.FileSystem):
           CSFileEntry: root file entry or None if not available.
         """
         path_spec = cs_path_spec.CSPathSpec(
-            location=self.LOCATION_ROOT, parent=self._path_spec.parent
+            encrypted_root_plist=getattr(self._path_spec, "encrypted_root_plist", None),
+            location=self.LOCATION_ROOT,
+            parent=self._path_spec.parent,
+            password=getattr(self._path_spec, "password", None),
+            recovery_password=getattr(self._path_spec, "recovery_password", None),
         )
         return self.GetFileEntryByPathSpec(path_spec)

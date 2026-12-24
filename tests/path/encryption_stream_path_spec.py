@@ -57,15 +57,13 @@ class EncryptedStreamPathSpecTest(test_lib.PathSpecTestCase):
         expected_comparable = "\n".join(
             [
                 "type: TEST",
-                (
-                    "type: ENCRYPTED_STREAM, cipher_mode: cbc, encryption_method: "
-                    "test, initialization_vector: 546869732069732049562e, key: "
-                    "54686973206973206b65792e"
-                ),
+                "type: ENCRYPTED_STREAM, cipher_mode: cbc, encryption_method: test",
                 "",
             ]
         )
         self.assertEqual(path_spec.comparable, expected_comparable)
+        self.assertNotIn("key:", path_spec.comparable)
+        self.assertNotIn("initialization_vector:", path_spec.comparable)
 
 
 if __name__ == "__main__":

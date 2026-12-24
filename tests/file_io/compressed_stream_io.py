@@ -2,6 +2,7 @@
 """Tests for the compressed stream file-like object."""
 
 import bz2
+import lzma
 import os
 import unittest
 import zlib
@@ -9,6 +10,7 @@ import zlib
 from dfvfs.file_io import compressed_stream_io
 from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.path import fake_path_spec
 from dfvfs.resolver import context
@@ -91,6 +93,23 @@ class BZIP2CompressedStreamTest(test_lib.SyslogTestCase):
         file_object.Open()
 
         self._TestReadFileObject(file_object)
+
+        # Small initial read is lazy (does not force _GetStreamSize), and
+        # calling get_size() mid-stream preserves subsequent reads.
+        lazy_stream = compressed_stream_io.CompressedStream(
+            self._resolver_context, self._compressed_stream_path_spec
+        )
+        lazy_stream.Open()
+        first_chunk = lazy_stream.read(16)
+        self.assertEqual(len(first_chunk), 16)
+        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        stream_size = lazy_stream.get_size()
+        self.assertGreater(stream_size, 16)
+        second_chunk = lazy_stream.read(16)
+        self.assertEqual(len(second_chunk), 16)
+        lazy_stream.seek(0, os.SEEK_SET)
+        self.assertEqual(lazy_stream.read(32), first_chunk + second_chunk)
+        lazy_stream.close()
 
 
 class BZIP2MultiStreamCompressedStreamTest(test_lib.SyslogTestCase):
@@ -243,6 +262,23 @@ class DeflateCompressedStreamTest(test_lib.SyslogTestCase):
 
         self._TestReadFileObject(file_object)
 
+        # Small initial read is lazy (does not force _GetStreamSize), and
+        # calling get_size() mid-stream preserves subsequent reads.
+        lazy_stream = compressed_stream_io.CompressedStream(
+            self._resolver_context, self._compressed_stream_path_spec
+        )
+        lazy_stream.Open()
+        first_chunk = lazy_stream.read(16)
+        self.assertEqual(len(first_chunk), 16)
+        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        stream_size = lazy_stream.get_size()
+        self.assertGreater(stream_size, 16)
+        second_chunk = lazy_stream.read(16)
+        self.assertEqual(len(second_chunk), 16)
+        lazy_stream.seek(0, os.SEEK_SET)
+        self.assertEqual(lazy_stream.read(32), first_chunk + second_chunk)
+        lazy_stream.close()
+
 
 class LZMACompressedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a LZMA compressed stream file-like object."""
@@ -319,6 +355,23 @@ class LZMACompressedStreamTest(test_lib.SyslogTestCase):
         file_object.Open()
 
         self._TestReadFileObject(file_object)
+
+        # Small initial read is lazy (does not force _GetStreamSize), and
+        # calling get_size() mid-stream preserves subsequent reads.
+        lazy_stream = compressed_stream_io.CompressedStream(
+            self._resolver_context, self._compressed_stream_path_spec
+        )
+        lazy_stream.Open()
+        first_chunk = lazy_stream.read(16)
+        self.assertEqual(len(first_chunk), 16)
+        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        stream_size = lazy_stream.get_size()
+        self.assertGreater(stream_size, 16)
+        second_chunk = lazy_stream.read(16)
+        self.assertEqual(len(second_chunk), 16)
+        lazy_stream.seek(0, os.SEEK_SET)
+        self.assertEqual(lazy_stream.read(32), first_chunk + second_chunk)
+        lazy_stream.close()
 
 
 class XZCompressedStreamTest(test_lib.SyslogTestCase):
@@ -397,9 +450,28 @@ class XZCompressedStreamTest(test_lib.SyslogTestCase):
 
         self._TestReadFileObject(file_object)
 
+        # Small initial read is lazy (does not force _GetStreamSize), and
+        # calling get_size() mid-stream preserves subsequent reads.
+        lazy_stream = compressed_stream_io.CompressedStream(
+            self._resolver_context, self._compressed_stream_path_spec
+        )
+        lazy_stream.Open()
+        first_chunk = lazy_stream.read(16)
+        self.assertEqual(len(first_chunk), 16)
+        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        stream_size = lazy_stream.get_size()
+        self.assertGreater(stream_size, 16)
+        second_chunk = lazy_stream.read(16)
+        self.assertEqual(len(second_chunk), 16)
+        lazy_stream.seek(0, os.SEEK_SET)
+        self.assertEqual(lazy_stream.read(32), first_chunk + second_chunk)
+        lazy_stream.close()
+
 
 class ZlibCompressedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a zlib compressed stream file-like object."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -474,6 +546,23 @@ class ZlibCompressedStreamTest(test_lib.SyslogTestCase):
 
         self._TestReadFileObject(file_object)
 
+        # Small initial read is lazy (does not force _GetStreamSize), and
+        # calling get_size() mid-stream preserves subsequent reads.
+        lazy_stream = compressed_stream_io.CompressedStream(
+            self._resolver_context, self._compressed_stream_path_spec
+        )
+        lazy_stream.Open()
+        first_chunk = lazy_stream.read(16)
+        self.assertEqual(len(first_chunk), 16)
+        self.assertIsNone(lazy_stream._stream_size)  # pylint: disable=protected-access
+        stream_size = lazy_stream.get_size()
+        self.assertGreater(stream_size, 16)
+        second_chunk = lazy_stream.read(16)
+        self.assertEqual(len(second_chunk), 16)
+        lazy_stream.seek(0, os.SEEK_SET)
+        self.assertEqual(lazy_stream.read(32), first_chunk + second_chunk)
+        lazy_stream.close()
+
     def testReadInParts(self):
         """Test reading the stream in parts."""
         file_object = compressed_stream_io.CompressedStream(
@@ -498,6 +587,186 @@ class ZlibCompressedStreamTest(test_lib.SyslogTestCase):
 
         file_object.seek(0, os.SEEK_SET)
         self.assertEqual(file_object.read(0), b"")
+
+    def testSmallBufferAndErrors(self):
+        """Tests multi-buffer reading, realignment, and error handling."""
+        # Missing parent path spec.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            compression_method=definitions.COMPRESSION_METHOD_ZLIB,
+            parent=self._compressed_stream_path_spec.parent,
+        )
+        test_path_spec.parent = None
+        test_file = compressed_stream_io.CompressedStream(
+            self._resolver_context, test_path_spec
+        )
+        with self.assertRaises(errors.PathSpecError):
+            test_file.Open()
+
+        # Missing compression_method attribute.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            compression_method=definitions.COMPRESSION_METHOD_ZLIB,
+            parent=self._compressed_stream_path_spec.parent,
+        )
+        test_path_spec.compression_method = None
+        test_file = compressed_stream_io.CompressedStream(
+            self._resolver_context, test_path_spec
+        )
+        with self.assertRaises(errors.PathSpecError):
+            test_file.Open()
+
+        file_object = compressed_stream_io.CompressedStream(
+            self._resolver_context, self._compressed_stream_path_spec
+        )
+        with self.assertRaises(OSError):
+            file_object.read(1)
+        with self.assertRaises(OSError):
+            file_object.seek(0)
+        with self.assertRaises(OSError):
+            file_object.get_offset()
+        with self.assertRaises(OSError):
+            file_object.get_size()
+
+        setattr(file_object, "_COMPRESSED_DATA_BUFFER_SIZE", 64)
+        file_object.Open()
+        try:
+            expected_data = file_object.read()
+            self.assertEqual(len(expected_data), 1247)
+            self.assertEqual(len(expected_data), file_object.get_size())
+
+            # Seek to middle, read across multiple buffers, then seek backwards.
+            file_object.seek(200, os.SEEK_SET)
+            self.assertEqual(file_object.read(400), expected_data[200:600])
+
+            file_object.seek(50, os.SEEK_SET)
+            self.assertEqual(file_object.read(20), expected_data[50:70])
+
+            # Forward seek within current buffer, then read straddling buffer end.
+            file_object.seek(80, os.SEEK_SET)
+            self.assertEqual(file_object.read(100), expected_data[80:180])
+
+            # Forward seek beyond current buffer.
+            file_object.seek(900, os.SEEK_SET)
+            self.assertEqual(file_object.read(200), expected_data[900:1100])
+
+            # Seek past EOF and read returns empty bytes.
+            file_object.seek(file_object.get_size() + 5, os.SEEK_SET)
+            self.assertEqual(file_object.read(10), b"")
+
+            # Invalid negative _current_offset and negative stream size error paths.
+            file_object._current_offset = -1
+            with self.assertRaises(OSError):
+                file_object.read(1)
+            with self.assertRaises(OSError):
+                file_object.seek(0)
+            file_object._current_offset = 0
+
+            file_object._stream_size = -1
+            with self.assertRaises(OSError):
+                file_object.read(1)
+        finally:
+            file_object.close()
+
+        # Test unknown compression method raises PathSpecError on Open().
+        unknown_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            compression_method="unknown_compression",
+            parent=self._compressed_stream_path_spec.parent,
+        )
+        with self.assertRaises(errors.PathSpecError):
+            compressed_stream_io.CompressedStream(
+                self._resolver_context, unknown_path_spec
+            ).Open()
+
+        # Test bounded decompression (small max_length) and negative read(-1).
+        bounded_file = compressed_stream_io.CompressedStream(
+            self._resolver_context, self._compressed_stream_path_spec
+        )
+        setattr(bounded_file, "_MAXIMUM_UNCOMPRESSED_DATA_SIZE", 128)
+        bounded_file.Open()
+        try:
+            all_data = bounded_file.read(-1)
+            self.assertEqual(len(all_data), 1247)
+        finally:
+            bounded_file.close()
+
+        # Raw DEFLATE stream crossing max_length must not truncate output.
+        raw_payload = b"A" * 200
+        compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        raw_deflate_data = compressor.compress(raw_payload) + compressor.flush()
+        deflate_context = context.Context()
+        parent_fake_spec = fake_path_spec.FakePathSpec(location="/raw.deflate")
+        parent_fake_file = fake_file_io.FakeFile(
+            deflate_context, parent_fake_spec, raw_deflate_data
+        )
+        parent_fake_file.Open()
+        deflate_context.CacheFileObject(parent_fake_spec, parent_fake_file)
+        deflate_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            compression_method=definitions.COMPRESSION_METHOD_DEFLATE,
+            parent=parent_fake_spec,
+        )
+        deflate_file = compressed_stream_io.CompressedStream(
+            deflate_context, deflate_path_spec
+        )
+        setattr(deflate_file, "_MAXIMUM_UNCOMPRESSED_DATA_SIZE", 128)
+        deflate_file.Open()
+        try:
+            self.assertEqual(deflate_file.read(), raw_payload)
+            self.assertEqual(deflate_file.get_size(), len(raw_payload))
+        finally:
+            deflate_file.close()
+            deflate_context.Empty()
+
+        # Concatenated multi-stream BZIP2 and XZ files decompress all streams,
+        # including XZ null padding starting at or split across buffer boundaries.
+        multi_payload = b"first stream|" + b"second stream!"
+        multi_bz2 = bz2.compress(b"first stream|") + bz2.compress(b"second stream!")
+        xz_part_1 = lzma.compress(b"first stream|")
+        multi_xz = xz_part_1 + b"\x00\x00\x00\x00" + lzma.compress(b"second stream!")
+        for method, compressed_bytes, location, buffer_size in (
+            (definitions.COMPRESSION_METHOD_BZIP2, multi_bz2, "/multi.bz2", None),
+            ("BZIP2", multi_bz2, "/multi_upper.bz2", None),
+            (definitions.COMPRESSION_METHOD_XZ, multi_xz, "/multi.xz", None),
+            ("XZ", multi_xz, "/multi_upper.xz", None),
+            (
+                definitions.COMPRESSION_METHOD_XZ,
+                multi_xz,
+                "/multi_boundary.xz",
+                len(xz_part_1),
+            ),
+            (
+                definitions.COMPRESSION_METHOD_XZ,
+                multi_xz,
+                "/multi_split_pad.xz",
+                len(xz_part_1) + 2,
+            ),
+        ):
+            multi_context = context.Context()
+            parent_spec = fake_path_spec.FakePathSpec(location=location)
+            parent_file = fake_file_io.FakeFile(
+                multi_context, parent_spec, compressed_bytes
+            )
+            parent_file.Open()
+            multi_context.CacheFileObject(parent_spec, parent_file)
+            stream_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+                compression_method=method,
+                parent=parent_spec,
+            )
+            multi_stream = compressed_stream_io.CompressedStream(
+                multi_context, stream_spec
+            )
+            if buffer_size is not None:
+                setattr(multi_stream, "_COMPRESSED_DATA_BUFFER_SIZE", buffer_size)
+            multi_stream.Open()
+            try:
+                self.assertEqual(multi_stream.read(), multi_payload)
+                self.assertEqual(multi_stream.get_size(), len(multi_payload))
+            finally:
+                multi_stream.close()
+                multi_context.Empty()
 
 
 if __name__ == "__main__":

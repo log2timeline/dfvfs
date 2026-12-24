@@ -1,7 +1,5 @@
 """The SleuthKit (TSK) partition directory implementation."""
 
-import pytsk3
-
 from dfvfs.lib import tsk_partition
 from dfvfs.path import tsk_partition_path_spec
 from dfvfs.vfs import directory
@@ -18,6 +16,16 @@ class TSKPartitionDirectory(directory.Directory):
 
         Yields:
           TSKPartitionPathSpec: a path specification.
+        """
+        for path_spec, _ in self.GetEntriesWithTSKVsPart():
+            yield path_spec
+
+    def GetEntriesWithTSKVsPart(self):
+        """Retrieves directory entries paired with their TSK volume system parts.
+
+        Yields:
+          tuple[TSKPartitionPathSpec, pytsk3.TSK_VS_PART_INFO]: path specification
+              and TSK volume system part.
         """
         location = getattr(self.path_spec, "location", None)
         part_index = getattr(self.path_spec, "part_index", None)
@@ -37,6 +45,7 @@ class TSKPartitionDirectory(directory.Directory):
             )
             part_index = 0
             partition_index = 0
+            logical_index = 0
 
             # pytsk3 does not handle the Volume_Info iterator correctly therefore
             # the explicit list is needed to prevent the iterator terminating too
@@ -45,20 +54,17 @@ class TSKPartitionDirectory(directory.Directory):
                 kwargs = {}
 
                 if tsk_partition.TSKVsPartIsAllocated(tsk_vs_part):
-                    partition_number = None
-
-                    tsk_vs_info = getattr(tsk_vs_part, "vs", None)
-                    if getattr(tsk_vs_info, "vstype", None) == pytsk3.TSK_VS_TYPE_DOS:
-                        tsk_slot_num = getattr(tsk_vs_part, "slot_num", -1)
-                        tsk_table_num = getattr(tsk_vs_part, "table_num", -1)
-
-                        if tsk_slot_num >= 0 and tsk_table_num >= 0:
-                            partition_number = (tsk_table_num * 4) + tsk_slot_num + 1
-
+                    partition_number = (
+                        tsk_partition.TSKVsPartGetPartitionIndex(
+                            tsk_vs_part,
+                            partition_index,
+                            logical_index=logical_index,
+                        )
+                        + 1
+                    )
                     partition_index += 1
-                    if partition_number is None:
-                        partition_number = partition_index
-
+                    if tsk_partition.TSKVsPartIsDOSLogical(tsk_vs_part):
+                        logical_index += 1
                     kwargs["location"] = f"/p{partition_number:d}"
 
                 kwargs["part_index"] = part_index
@@ -73,4 +79,6 @@ class TSKPartitionDirectory(directory.Directory):
 
                 kwargs["parent"] = self.path_spec.parent
 
-                yield tsk_partition_path_spec.TSKPartitionPathSpec(**kwargs)
+                yield tsk_partition_path_spec.TSKPartitionPathSpec(
+                    **kwargs
+                ), tsk_vs_part

@@ -23,6 +23,11 @@ class DataStream:
     @property
     def size(self):
         """int: size."""
+        if self.IsDefault() and not self._size and self._file_entry is not None:
+            file_entry_size = self._file_entry.size
+            if file_entry_size is not None:
+                return file_entry_size
+
         return self._size
 
     def GetExtents(self):

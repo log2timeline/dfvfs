@@ -2,13 +2,13 @@
 
 import pyvsapm
 
+from dfvfs.lib import apm_helper
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
-from dfvfs.lib import apm_helper
 from dfvfs.path import apm_path_spec
 from dfvfs.resolver import resolver
-from dfvfs.vfs import file_system
 from dfvfs.vfs import apm_file_entry
+from dfvfs.vfs import file_system
 
 
 class APMFileSystem(file_system.FileSystem):
@@ -77,10 +77,38 @@ class APMFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding partition entry index but
         # should have a location.
         if entry_index is None:
+            if getattr(path_spec, "entry_index", None) is not None:
+                return False
             location = getattr(path_spec, "location", None)
             return location is not None and location == self.LOCATION_ROOT
 
         return 0 <= entry_index < self._vsapm_volume.number_of_partitions
+
+    def GetAPMPartitionByPathSpec(self, path_spec):
+        """Retrieves a APM partition for a path specification.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          pyvsapm.partition: a APM partition or None if not available.
+        """
+        entry_index = apm_helper.APMPathSpecGetEntryIndex(path_spec)
+        if (
+            entry_index is None
+            or entry_index < 0
+            or entry_index >= self._vsapm_volume.number_of_partitions
+        ):
+            return None
+        return self._vsapm_volume.get_partition(entry_index)
+
+    def GetAPMVolume(self):
+        """Retrieves the APM volume.
+
+        Returns:
+          pyvsapm.volume: a APM volume.
+        """
+        return self._vsapm_volume
 
     def GetFileEntryByPathSpec(self, path_spec):
         """Retrieves a file entry for a path specification.
@@ -96,6 +124,8 @@ class APMFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding partition entry index but
         # should have a location.
         if entry_index is None:
+            if getattr(path_spec, "entry_index", None) is not None:
+                return None
             location = getattr(path_spec, "location", None)
             if location is None or location != self.LOCATION_ROOT:
                 return None
@@ -108,28 +138,6 @@ class APMFileSystem(file_system.FileSystem):
             return None
 
         return apm_file_entry.APMFileEntry(self._resolver_context, self, path_spec)
-
-    def GetAPMPartitionByPathSpec(self, path_spec):
-        """Retrieves a APM partition for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          pyvsapm.partition: a APM partition or None if not available.
-        """
-        entry_index = apm_helper.APMPathSpecGetEntryIndex(path_spec)
-        if entry_index is None:
-            return None
-        return self._vsapm_volume.get_partition(entry_index)
-
-    def GetAPMVolume(self):
-        """Retrieves the APM volume.
-
-        Returns:
-          pyvsapm.volume: a APM volume.
-        """
-        return self._vsapm_volume
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

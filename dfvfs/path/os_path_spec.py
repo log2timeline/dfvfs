@@ -19,8 +19,8 @@ class OSPathSpec(location_path_spec.LocationPathSpec):
         Note that the operating system path specification cannot have a parent.
 
         Args:
-          location (Optional[str]): operating specific location string e.g.
-              /opt/dfvfs or C:\\Opt\\dfvfs.
+          location (Optional[str]): operating system specific location string,
+              for example /opt/dfvfs or C:\\Opt\\dfvfs.
 
         Raises:
           ValueError: when location is not set or parent is set with an unsupported

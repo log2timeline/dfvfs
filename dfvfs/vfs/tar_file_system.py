@@ -11,28 +11,25 @@ from dfvfs.vfs import file_system
 from dfvfs.vfs import tar_file_entry
 
 
-class TARFileSystem(file_system.FileSystem):
-    """Class that implements a file system using tarfile.
-
-    Attributes:
-      encoding (str): file entry name encoding.
-    """
+class TARFileSystem(file_system.ArchiveFileSystem):
+    """File system that uses tarfile."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_TAR
 
+    _FILE_ENTRY_CLASS = tar_file_entry.TARFileEntry
+    _FILE_ENTRY_MEMBER_ARGUMENT = "tar_info"
+    _PATH_SPEC_CLASS = tar_path_spec.TARPathSpec
+
     def __init__(self, resolver_context, path_spec, encoding="utf-8"):
-        """Initializes a file system.
+        """Initializes a TAR file system.
 
         Args:
           resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
+          path_spec (PathSpec): path specification.
           encoding (Optional[str]): file entry name encoding.
         """
-        super().__init__(resolver_context, path_spec)
-        self._directory_paths = None
-        self._file_object = None
+        super().__init__(resolver_context, path_spec, encoding=encoding)
         self._tar_file = None
-        self.encoding = encoding
 
     def _Close(self):
         """Closes the file system.
@@ -40,10 +37,33 @@ class TARFileSystem(file_system.FileSystem):
         Raises:
           OSError: if the close failed.
         """
+        self._ClearArchiveIndex()
         self._tar_file.close()
         self._tar_file = None
-        self._directory_paths = None
         self._file_object = None
+
+    @classmethod
+    def _IsArchiveMemberDirectory(cls, member):
+        """Determines if a TAR member represents a directory.
+
+        Args:
+          member (tarfile.TarInfo): TAR info member.
+
+        Returns:
+          bool: True if the TAR info represents a directory.
+        """
+        return member.isdir()
+
+    def _GetTARInfoByLocation(self, location):
+        """Retrieves the TAR info for a normalized location.
+
+        Args:
+          location (str): path location starting with '/'.
+
+        Returns:
+          tarfile.TarInfo: TAR info or None if not available.
+        """
+        return self._GetArchiveMemberByLocation(location)
 
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.
@@ -72,166 +92,46 @@ class TARFileSystem(file_system.FileSystem):
         # handled by the file-like object.
         try:
             # pylint: disable=consider-using-with
-            tar_file = tarfile.open(mode="r:", fileobj=file_object)
+            tar_file = tarfile.open(
+                mode="r:", fileobj=file_object, encoding=self.encoding
+            )
         except tarfile.ReadError as exception:
             raise OSError(exception)
 
-        self._file_object = file_object
-        self._tar_file = tar_file
+        children_by_directory = {}
+        directory_paths = set()
+        members_by_path = {}
 
-        self._directory_paths = set()
-        for name in self._tar_file.getnames():
+        try:
+            tar_members = tar_file.getmembers()
+        except (EOFError, tarfile.ReadError) as exception:
+            tar_file.close()
+            raise OSError(exception)
+
+        for tar_info in tar_members:
+            name = tar_info.name
             if not name:
                 continue
 
-            if name[0] == "/":
-                name = name[1:]
-
-            if name[-1] == "/":
-                directory_name = name[:-1]
-            else:
-                directory_name, _, _ = name.rpartition("/")
-
-            if directory_name:
-                path = ""
-                for segment in directory_name.split("/"):
-                    if path:
-                        path = f"{path:s}/{segment:s}"
-                    else:
-                        path = f"/{segment:s}"
-
-                    self._directory_paths.add(path)
-
-    def FileEntryExistsByPathSpec(self, path_spec):
-        """Determines if a file entry for a path specification exists.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          bool: True if the file entry exists.
-        """
-        location = getattr(path_spec, "location", None)
-
-        if location is None or not location.startswith(self.LOCATION_ROOT):
-            return False
-
-        if len(location) == 1:
-            return True
-
-        # A tar file can contain paths with and without leading separator.
-
-        tar_info = None
-        is_virtual = False
-
-        try:
-            tar_info = self._tar_file.getmember(location[1:])
-        except KeyError:
-            pass
-
-        if not tar_info:
-            try:
-                # Directories are stored with a trailing separator.
-                tar_info = self._tar_file.getmember(f"{location[1:]:s}/")
-            except KeyError:
-                pass
-
-        if not tar_info:
-            try:
-                tar_info = self._tar_file.getmember(location)
-            except KeyError:
-                pass
-
-        if not tar_info:
-            try:
-                # Directories are stored with a trailing separator.
-                tar_info = self._tar_file.getmember(f"{location:s}/")
-            except KeyError:
-                pass
-
-        if not tar_info:
-            # Check if location could be a virtual directory.
-            is_virtual = location in self._directory_paths
-
-        return bool(tar_info or is_virtual)
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          TARFileEntry: file entry or None.
-        """
-        if not self.FileEntryExistsByPathSpec(path_spec):
-            return None
-
-        location = getattr(path_spec, "location", None)
-
-        if len(location) == 1:
-            return tar_file_entry.TARFileEntry(
-                self._resolver_context, self, path_spec, is_root=True, is_virtual=True
+            is_directory = tar_info.isdir() or name.endswith("/")
+            self._IndexArchiveMember(
+                children_by_directory,
+                directory_paths,
+                members_by_path,
+                name,
+                tar_info,
+                is_directory,
+                lambda member: member.isdir(),
             )
 
-        # A tar file can contain paths with and without leading separator.
-
-        tar_info = None
-        is_virtual = False
-
-        try:
-            tar_info = self._tar_file.getmember(location[1:])
-        except KeyError:
-            pass
-
-        if not tar_info:
-            try:
-                # Directories are stored with a trailing separator.
-                tar_info = self._tar_file.getmember(f"{location[1:]:s}/")
-            except KeyError:
-                pass
-
-        if not tar_info:
-            try:
-                tar_info = self._tar_file.getmember(location)
-            except KeyError:
-                pass
-
-        if not tar_info:
-            try:
-                # Directories are stored with a trailing separator.
-                tar_info = self._tar_file.getmember(f"{location:s}/")
-            except KeyError:
-                pass
-
-        if not tar_info:
-            # Check if location could be a virtual directory.
-            is_virtual = location in self._directory_paths
-
-        if tar_info or is_virtual:
-            kwargs = {}
-
-            if tar_info:
-                kwargs["tar_info"] = tar_info
-            else:
-                kwargs["is_virtual"] = True
-
-            return tar_file_entry.TARFileEntry(
-                self._resolver_context, self, path_spec, **kwargs
-            )
-
-        return None
-
-    def GetRootFileEntry(self):
-        """Retrieves the root file entry.
-
-        Returns:
-          TARFileEntry: file entry.
-        """
-        path_spec = tar_path_spec.TARPathSpec(
-            location=self.LOCATION_ROOT, parent=self._path_spec.parent
-        )
-        return self.GetFileEntryByPathSpec(path_spec)
+        self._file_object = file_object
+        self._tar_file = tar_file
+        self._children_by_directory = {
+            directory_path: list(children.values())
+            for directory_path, children in children_by_directory.items()
+        }
+        self._directory_paths = directory_paths
+        self._members_by_path = members_by_path
 
     def GetTARFile(self):
         """Retrieves the TAR file.
@@ -260,11 +160,7 @@ class TARFileSystem(file_system.FileSystem):
         if not location.startswith(self.LOCATION_ROOT):
             raise errors.PathSpecError("Invalid location in path specification.")
 
-        tar_file = None
-        if len(location) > 1:
-            try:
-                tar_file = self._tar_file.getmember(location[1:])
-            except KeyError:
-                pass
+        if len(location) == 1:
+            return None
 
-        return tar_file
+        return self._GetTARInfoByLocation(location)

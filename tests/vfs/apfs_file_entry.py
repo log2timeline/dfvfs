@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using pyfsapfs."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver
@@ -452,6 +454,8 @@ class APFSFileEntryTest(shared_test_lib.BaseTestCase):
 class APFSFileEntryTestEncrypted(shared_test_lib.BaseTestCase):
     """Tests the APFS file entry on an encrypted file system."""
 
+    # pylint: disable=protected-access
+
     _APFS_PASSWORD = "apfs-TEST"
 
     _IDENTIFIER_A_DIRECTORY = 18
@@ -817,6 +821,72 @@ class APFSFileEntryTestEncrypted(shared_test_lib.BaseTestCase):
         data_stream_name = ""
         data_stream = file_entry.GetDataStream(data_stream_name)
         self.assertIsNotNone(data_stream)
+
+    def testEdgeCasesAndSyntheticBranches(self):
+        """Tests APFSFileEntry error paths, sparse extents, links, and parent errors."""
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_APFS,
+            location="/missing.txt",
+            parent=self._apfs_container_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            apfs_file_entry.APFSFileEntry(
+                self._resolver_context, self._file_system, missing_path_spec
+            )
+
+        extents_data = [(0, 4096, 0x1)]
+        fake_apfs = types.SimpleNamespace(
+            file_mode=0x81A4,
+            symbolic_link_target=None,
+            parent_identifier=None,
+            get_added_time_as_integer=lambda: None,
+            number_of_extents=1,
+            get_extent=extents_data.__getitem__,
+        )
+        id_only_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_APFS,
+            identifier=self._IDENTIFIER_ANOTHER_FILE,
+            parent=self._apfs_container_path_spec,
+        )
+        entry = apfs_file_entry.APFSFileEntry(
+            self._resolver_context,
+            self._file_system,
+            id_only_path_spec,
+            fsapfs_file_entry=fake_apfs,
+        )
+        self.assertIsNone(entry._GetDirectory())
+        self.assertIsNone(entry.added_time)
+        self.assertIsNone(entry.GetLinkedFileEntry())
+        self.assertIsNone(entry.GetParentFileEntry())
+        self.assertEqual(
+            entry.GetExtents()[0].extent_type, definitions.EXTENT_TYPE_SPARSE
+        )
+
+        # Hard-linked entry at /a_directory/another_file whose inode
+        # parent_identifier is 2 (root) resolves its parent by location
+        # (/a_directory) instead of jumping to the volume root.
+        hardlink_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_APFS,
+            location="/a_directory/another_file",
+            parent=self._apfs_container_path_spec,
+        )
+        fake_hardlink = types.SimpleNamespace(
+            file_mode=0x81A4,
+            name="another_file",
+            parent_identifier=2,
+        )
+        hardlink_entry = apfs_file_entry.APFSFileEntry(
+            self._resolver_context,
+            self._file_system,
+            hardlink_path_spec,
+            fsapfs_file_entry=fake_hardlink,
+        )
+        parent_entry = hardlink_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent_entry)
+        self.assertFalse(parent_entry.IsRoot())
+        self.assertEqual(parent_entry.name, "a_directory")
+        self.assertEqual(parent_entry.path_spec.location, "/a_directory")
+        self.assertIsNone(parent_entry.path_spec.identifier)
 
 
 if __name__ == "__main__":

@@ -12,18 +12,21 @@
 /.eggs
 /.tox
 /__pycache__
-/build
-/dfvfs.egg-info
-/dist
+/build/
+/dist/
 /MANIFEST
-/MANIFEST.test_data
+/dfvfs.egg-info
 
 # Code review files
 /.review
 
-# PyCharm files
+# MacOS files
+.DS_Store
+
+# Pycharm files
 /.idea
 
 # Test coverage files
 .coverage
+coverage.xml
 tests-coverage.txt
