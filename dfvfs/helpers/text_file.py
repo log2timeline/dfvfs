@@ -15,8 +15,8 @@ class TextFile:
     # The maximum allowed size of the read buffer.
     MAXIMUM_READ_BUFFER_SIZE = 16 * 1024 * 1024
 
-    # Deprecated alias of MAXIMUM_READ_BUFFER_SIZE kept for backwards
-    # compatibility.
+    # Deprecated alias of MAXIMUM_READ_BUFFER_SIZE kept for read-only backwards
+    # compatibility, overriding it does not affect readline().
     _MAXIMUM_READ_BUFFER_SIZE = MAXIMUM_READ_BUFFER_SIZE
 
     # The maximum allowed byte length of a single line when size is unbounded.
