@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the Virtual File System (VFS) path specification interface."""
 
+import copy
+import pickle
 import unittest
 
 from dfvfs.path import path_spec
@@ -46,6 +48,29 @@ class TestComparablePathSpec(path_spec.PathSpec):
         return self._GetComparable(sub_comparable_string=f"location: {self.location}")
 
 
+class TestLocationPathSpec(path_spec.PathSpec):
+    """Path specification with a location class attribute for testing."""
+
+    TYPE_INDICATOR = "test_location"
+
+    location = None
+
+    def __init__(self, location=None, parent=None, **kwargs):
+        """Initializes a path specification.
+
+        Args:
+          location (Optional[str]): location.
+          parent (Optional[PathSpec]): parent path specification.
+        """
+        super().__init__(parent=parent, **kwargs)
+        self.location = location
+
+    @property
+    def comparable(self):
+        """str: comparable representation of the path specification."""
+        return self._GetComparable(sub_comparable_string=f"location: {self.location}")
+
+
 class PathSpecTest(test_lib.PathSpecTestCase):
     """Tests for the VFS path specification interface."""
 
@@ -78,11 +103,6 @@ class PathSpecTest(test_lib.PathSpecTestCase):
             "type: test_comparable, location: /a\n"
         )
         self.assertEqual(test_path_spec.comparable, expected)
-        self.assertEqual(test_path_spec.calls, 1)
-        self.assertEqual(parent_path_spec.calls, 1)
-
-        hash(test_path_spec)
-        self.assertEqual(test_path_spec, test_path_spec)
         self.assertEqual(test_path_spec.comparable, expected)
         self.assertEqual(test_path_spec.calls, 1)
         self.assertEqual(parent_path_spec.calls, 1)
@@ -91,6 +111,7 @@ class PathSpecTest(test_lib.PathSpecTestCase):
         test_path_spec.location = "/b"
         self.assertEqual(test_path_spec.comparable.splitlines()[-1].split()[-1], "/b")
         self.assertEqual(test_path_spec.calls, 2)
+        self.assertEqual(parent_path_spec.calls, 2)
 
         # Changing the parent invalidates the cache of the child.
         parent_path_spec.location = "/q"
@@ -113,7 +134,9 @@ class PathSpecTest(test_lib.PathSpecTestCase):
         """Tests the comparable cache for a class without its own property."""
         parent_path_spec = TestPathSpec()
         test_path_spec = TestPathSpec(parent=parent_path_spec)
-        self.assertEqual(test_path_spec.comparable, "type: test\ntype: test\n")
+        comparable = test_path_spec.comparable
+        self.assertEqual(comparable, "type: test\ntype: test\n")
+        self.assertIs(test_path_spec.comparable, comparable)
 
         parent_path_spec.attribute = "other"
         test_path_spec.attribute = "other"
@@ -122,6 +145,106 @@ class PathSpecTest(test_lib.PathSpecTestCase):
             test_path_spec.CopyToDict(),
             {"attribute": "other", "parent": {"attribute": "other"}},
         )
+
+    def testComparableCacheCopy(self):
+        """Tests changing a copy does not invalidate cached comparables."""
+        test_path_spec = TestComparablePathSpec(location="/a")
+        comparable = test_path_spec.comparable
+
+        path_spec_copy = copy.copy(test_path_spec)
+        path_spec_copy.location = "/b"
+
+        self.assertEqual(
+            path_spec_copy.comparable, "type: test_comparable, location: /b\n"
+        )
+        self.assertEqual(test_path_spec.comparable, comparable)
+        self.assertEqual(test_path_spec.calls, 1)
+
+    def testComparableCacheDeleteAttribute(self):
+        """Tests deleting an attribute invalidates cached comparables."""
+        parent_path_spec = TestLocationPathSpec(location="/p")
+        test_path_spec = TestLocationPathSpec(location="/a", parent=parent_path_spec)
+        self.assertEqual(
+            test_path_spec.comparable,
+            "type: test_location, location: /p\ntype: test_location, location: /a\n",
+        )
+
+        del parent_path_spec.location
+        self.assertEqual(
+            test_path_spec.comparable,
+            "type: test_location, location: None\n"
+            "type: test_location, location: /a\n",
+        )
+
+    def testComparableCacheFailedChange(self):
+        """Tests a failed attribute change does not invalidate the cache."""
+        test_path_spec = TestComparablePathSpec(location="/a")
+        comparable = test_path_spec.comparable
+
+        with self.assertRaises(AttributeError):
+            test_path_spec.type_indicator = "other"
+
+        with self.assertRaises(AttributeError):
+            delattr(test_path_spec, "bogus")
+
+        self.assertEqual(test_path_spec.comparable, comparable)
+        self.assertEqual(test_path_spec.calls, 1)
+
+    def testComparableCacheOwnKey(self):
+        """Tests the comparable cache does not mix up the own comparable key."""
+        parent_path_spec = TestComparablePathSpec(location="/p")
+        test_path_spec = TestComparablePathSpec(location="/a", parent=parent_path_spec)
+
+        expected_comparable = (
+            "type: test_comparable, location: /p\n"
+            "type: test_comparable, location: /a\n"
+        )
+        expected_key = ("test_comparable", "type: test_comparable, location: /a\n")
+
+        self.assertEqual(test_path_spec.GetOwnComparableKey(), expected_key)
+        self.assertEqual(test_path_spec.comparable, expected_comparable)
+        self.assertEqual(test_path_spec.GetOwnComparableKey(), expected_key)
+
+    def testComparableCachePickle(self):
+        """Tests cached comparables are not pickled."""
+        parent_path_spec = TestComparablePathSpec(location="/p")
+        test_path_spec = TestComparablePathSpec(location="/a", parent=parent_path_spec)
+        self.assertIsNotNone(test_path_spec.comparable)
+
+        epoch = path_spec._MUTATION_EPOCH[0]
+        parent_path_spec.location = "/q"
+        pickled_data = pickle.dumps(test_path_spec)
+
+        # The mutation epoch is not shared with the process that unpickles.
+        path_spec._MUTATION_EPOCH[0] = epoch
+        try:
+            unpickled_path_spec = pickle.loads(pickled_data)
+            self.assertEqual(
+                unpickled_path_spec.comparable,
+                "type: test_comparable, location: /q\n"
+                "type: test_comparable, location: /a\n",
+            )
+        finally:
+            path_spec._MUTATION_EPOCH[0] = epoch + 1
+
+    def testComparableTupleCache(self):
+        """Tests the comparable tuple is cached and invalidated."""
+        parent_path_spec = TestComparablePathSpec(location="/p")
+        test_path_spec = TestComparablePathSpec(location="/a", parent=parent_path_spec)
+        same_path_spec = TestComparablePathSpec(
+            location="/a", parent=TestComparablePathSpec(location="/p")
+        )
+
+        self.assertEqual(hash(test_path_spec), hash(same_path_spec))
+        self.assertEqual(test_path_spec, same_path_spec)
+        self.assertEqual(test_path_spec.calls, 1)
+        self.assertEqual(parent_path_spec.calls, 1)
+
+        parent_path_spec.location = "/q"
+        self.assertNotEqual(test_path_spec, same_path_spec)
+
+        parent_path_spec.location = "/p"
+        self.assertEqual(test_path_spec, same_path_spec)
 
     def testEqualityAndHashPreventNewlineCollision(self):
         """Tests __eq__ and __hash__ reject newline-injected comparable collisions."""

@@ -7,8 +7,8 @@ from dfvfs.lib import definitions
 
 _COMPARABLE_LOCAL = threading.local()
 
-# Name of the instance attribute that caches the comparable, which is excluded from
-# the path specification attributes.
+# Name of the instance attribute that caches the comparable and comparable tuple,
+# which is excluded from the path specification attributes.
 _COMPARABLE_CACHE_NAME = "_comparable_cache"
 
 # Mutation epoch, incremented every time an attribute of a path specification that
@@ -63,6 +63,11 @@ class PathSpec:
         if not getattr(self, "TYPE_INDICATOR", None):
             raise ValueError("Missing type indicator.")
 
+    def __delattr__(self, name):
+        """Deletes an attribute and invalidates cached comparables if needed."""
+        super().__delattr__(name)
+        self._InvalidateCachedComparables()
+
     def __eq__(self, other):
         """Determines if the path specification is equal to the other."""
         if self is other:
@@ -72,45 +77,51 @@ class PathSpec:
             and self.GetComparableTuple() == other.GetComparableTuple()
         )
 
+    def __getstate__(self):
+        """Retrieves the state for pickling and copying without the cache."""
+        state = self.__dict__.copy()
+        state.pop(_COMPARABLE_CACHE_NAME, None)
+        return state
+
     def __hash__(self):
         """Returns the hash of a path specification."""
         return hash(self.GetComparableTuple())
 
     def __setattr__(self, name, value):
         """Sets an attribute and invalidates cached comparables if needed."""
-        if name != _COMPARABLE_CACHE_NAME and _COMPARABLE_CACHE_NAME in self.__dict__:
-            # Comparables of child path specifications include this one.
-            _MUTATION_EPOCH[0] += 1
-            del self.__dict__[_COMPARABLE_CACHE_NAME]
         super().__setattr__(name, value)
+        self._InvalidateCachedComparables()
 
     @staticmethod
     def _CachedComparable(comparable_function):
-        """Wraps a comparable property getter to cache the result per instance.
+        """Wraps a comparable function to cache the result per instance.
 
         Args:
-          comparable_function (function): comparable property getter.
+          comparable_function (function): function that determines a comparable, such
+              as the comparable property getter.
 
         Returns:
-          function: comparable property getter that caches its result.
+          function: comparable function that caches its result.
         """
+        function_name = comparable_function.__name__
 
         @functools.wraps(comparable_function)
         def GetCachedComparable(path_spec):
-            """Retrieves the cached comparable representation."""
+            """Retrieves the cached comparable."""
             # The comparable of a single path specification level is not cached.
             if getattr(_COMPARABLE_LOCAL, "skip_parent", False):
                 return comparable_function(path_spec)
 
-            cache = path_spec.__dict__.get(_COMPARABLE_CACHE_NAME, None)
-            if cache and cache[0] == _MUTATION_EPOCH[0]:
-                return cache[1]
+            # Set the cache and determine the epoch before the comparable, so that
+            # a change made in the meantime invalidates the result.
+            cache = path_spec.__dict__.setdefault(_COMPARABLE_CACHE_NAME, {})
+            epoch = _MUTATION_EPOCH[0]
 
-            comparable = comparable_function(path_spec)
-            path_spec.__dict__[_COMPARABLE_CACHE_NAME] = (
-                _MUTATION_EPOCH[0],
-                comparable,
-            )
+            cached_epoch, comparable = cache.get(function_name, (None, None))
+            if cached_epoch != epoch:
+                comparable = comparable_function(path_spec)
+                cache[function_name] = (epoch, comparable)
+
             return comparable
 
         GetCachedComparable.is_cached_comparable = True
@@ -139,6 +150,12 @@ class PathSpec:
 
         return "".join(string_parts)
 
+    def _InvalidateCachedComparables(self):
+        """Invalidates cached comparables if needed."""
+        if self.__dict__.pop(_COMPARABLE_CACHE_NAME, None) is not None:
+            # Comparables of child path specifications include this one.
+            _MUTATION_EPOCH[0] += 1
+
     def GetOwnComparableKey(self):
         """Retrieves a collision-resistant key for this path spec level only.
 
@@ -155,6 +172,7 @@ class PathSpec:
 
         return (self.type_indicator, own_comparable)
 
+    @_CachedComparable
     def GetComparableTuple(self):
         """Retrieves a structured, collision-resistant key for the path spec.
 
@@ -165,18 +183,12 @@ class PathSpec:
         Returns:
           tuple: nested tuple representing this path specification.
         """
-        chain = []
-        current = self
-        while current is not None:
-            chain.append(current)
-            current = current.parent
+        parent_tuple = None
+        if self.parent is not None:
+            parent_tuple = self.parent.GetComparableTuple()
 
-        result = None
-        for node in reversed(chain):
-            type_indicator, own_key = node.GetOwnComparableKey()
-            result = (result, type_indicator, own_key)
-
-        return result
+        type_indicator, own_key = self.GetOwnComparableKey()
+        return (parent_tuple, type_indicator, own_key)
 
     @property
     @_CachedComparable
