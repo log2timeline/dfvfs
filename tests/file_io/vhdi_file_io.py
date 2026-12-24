@@ -3,11 +3,43 @@
 
 import unittest
 
+import pyvhdi
+
+from dfvfs.file_io import vhdi_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
+from dfvfs.resolver import context
+from dfvfs.resolver import resolver
+from dfvfs.vfs import fake_file_system
 
 from tests.file_io import test_lib
+
+
+class _FakeVHDIFile:
+    """Fake pyvhdi file."""
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the pyvhdi file interface.
+    # pylint: disable=invalid-name
+
+    def __init__(self):
+        self.parent_filename = None
+        self.parent_identifier = None
+
+    def open_file_object(self, file_object):
+        """Configures parent chain based on content."""
+        data = file_object.read()
+        if data == b"mid":
+            self.parent_identifier = "base-id"
+            self.parent_filename = "base.vhd"
+
+    def set_parent(self, _parent):
+        """No-op."""
+
+    def close(self):
+        """No-op."""
 
 
 class Version1DynamicVHDIFileTest(test_lib.Ext2ImageFileTestCase):
@@ -456,6 +488,8 @@ class WindowsVersion2DynamicVHDIFileTest(test_lib.WindowsNTFSImageFileTestCase):
 class WindowsVersion2FixedVHDIFileTest(test_lib.WindowsNTFSImageFileTestCase):
     """Tests the VHDI file-like object on a fixed VHDX image file."""
 
+    # pylint: disable=protected-access
+
     _MFT_ENTRY_ANOTHER_FILE = 36
     _MFT_ENTRY_PASSWORDS_TXT = 35
 
@@ -493,6 +527,98 @@ class WindowsVersion2FixedVHDIFileTest(test_lib.WindowsNTFSImageFileTestCase):
     def testRead(self):
         """Test the read functionality."""
         self._TestRead(self._partition_path_spec)
+
+    def testVHDIFileErrorsAndParentChain(self):
+        """Tests VHDIFile closed get_size and _OpenParentFile edge cases."""
+        resolver_context = context.Context()
+        closed_file = vhdi_file_io.VHDIFile(resolver_context, self._vhdi_path_spec)
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        root_path_spec = fake_path_spec.FakePathSpec(location="/")
+        test_file_system = fake_file_system.FakeFileSystem(
+            resolver_context, root_path_spec
+        )
+        test_file_system.AddFileEntry("/child.vhd", file_data=b"child")
+        test_file_system.AddFileEntry("/mid.vhd", file_data=b"mid")
+        test_file_system.AddFileEntry("/base.vhd", file_data=b"base")
+
+        # Parent path spec without location raises PathSpecError.
+        with self.assertRaises(errors.PathSpecError):
+            closed_file._OpenParentFile(test_file_system, self._vhdi_path_spec, None)
+
+        # Missing parent file returns cleanly; 2-level parent chain recurses.
+        nested_child = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/child.vhd", parent=root_path_spec
+        )
+        missing_parent_vhdi = _FakeVHDIFile()
+        missing_parent_vhdi.parent_filename = "missing.vhd"
+        closed_file._OpenParentFile(test_file_system, nested_child, missing_parent_vhdi)
+
+        chain_vhdi = _FakeVHDIFile()
+        chain_vhdi.parent_filename = "mid.vhd"
+        original_pyvhdi_file = pyvhdi.file
+        original_open_file_object = resolver.Resolver.OpenFileObject
+        try:
+            pyvhdi.file = _FakeVHDIFile
+            resolver.Resolver.OpenFileObject = classmethod(
+                lambda _cls, path_spec, resolver_context=None: (
+                    test_file_system.GetFileObjectByPathSpec(
+                        fake_path_spec.FakePathSpec(location=path_spec.location)
+                    )
+                )
+            )
+            closed_file._OpenParentFile(
+                test_file_system,
+                fake_path_spec.FakePathSpec(location="/child.vhd"),
+                chain_vhdi,
+            )
+            self.assertEqual(len(closed_file._parent_vhdi_files), 2)
+
+            # Verify 3-level chain closes child -> mid -> base in order.
+            close_order = []
+
+            class _TrackingVHDI:
+                """VHDI handle that records its close order."""
+
+                # pylint: disable=invalid-name
+
+                def __init__(self, label):
+                    self._label = label
+
+                def close(self):
+                    """Records close."""
+                    close_order.append(self._label)
+
+            closed_file._file_object = _TrackingVHDI("child")
+            closed_file._parent_vhdi_files = [
+                _TrackingVHDI("mid"),
+                _TrackingVHDI("base"),
+            ]
+            closed_file._Close()
+            self.assertEqual(close_order, ["child", "mid", "base"])
+
+            # Traversal parent_filename and direct cycle are rejected.
+            traversal_vhdi = _FakeVHDIFile()
+            traversal_vhdi.parent_filename = "a/..\\.."
+            with self.assertRaises(OSError):
+                closed_file._OpenParentFile(
+                    test_file_system,
+                    fake_path_spec.FakePathSpec(location="/child.vhd"),
+                    traversal_vhdi,
+                )
+
+            cycle_vhdi = _FakeVHDIFile()
+            cycle_vhdi.parent_filename = "child.vhd"
+            with self.assertRaises(OSError):
+                closed_file._OpenParentFile(
+                    test_file_system,
+                    fake_path_spec.FakePathSpec(location="/child.vhd"),
+                    cycle_vhdi,
+                )
+        finally:
+            pyvhdi.file = original_pyvhdi_file
+            resolver.Resolver.OpenFileObject = original_open_file_object
 
 
 if __name__ == "__main__":

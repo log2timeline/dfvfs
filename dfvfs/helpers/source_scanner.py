@@ -36,8 +36,8 @@ class SourceScanNode:
 
     Attributes:
       credential (tuple[str, str]): credential used to unlock the source scan node.
-      path_spec (PathSpec): path specification.
       parent_node (SourceScanNode): source scan parent node.
+      path_spec (PathSpec): path specification.
       scanned (bool): True if the source scan node has been fully scanned.
       sub_nodes (list[SourceScanNode]): source scan sub nodes.
     """
@@ -50,8 +50,8 @@ class SourceScanNode:
         """
         super().__init__()
         self.credential = None
-        self.path_spec = path_spec
         self.parent_node = None
+        self.path_spec = path_spec
         self.scanned = False
         self.sub_nodes = []
 
@@ -255,8 +255,8 @@ class SourceScannerContext:
     def HasLockedScanNodes(self):
         """Determines if a locked scan node was detected during the scan.
 
-        A locked scan node is e.g. an encrypted volume for which a credential, e.g.
-        password, to unlock the volume is not available.
+        A locked scan node is, for example, an encrypted volume for which a
+        credential, such as a password, to unlock the volume is not available.
 
         Returns:
           bool: True if a locked scan node was detected during the scan.
@@ -277,8 +277,8 @@ class SourceScannerContext:
     def IsLockedScanNode(self, path_spec):
         """Determines if a scan node is locked.
 
-        A locked scan node is e.g. an encrypted volume for which a credential, e.g.
-        password, to unlock the volume is not available.
+        A locked scan node is, for example, an encrypted volume for which a
+        credential, such as a password, to unlock the volume is not available.
 
         Args:
           path_spec (PathSpec): path specification.
@@ -363,6 +363,8 @@ class SourceScannerContext:
             self._root_path_spec = None
         del self._scan_nodes[path_spec]
 
+        self._locked_scan_nodes.pop(path_spec, None)
+
         if path_spec.IsFileSystem():
             del self._file_system_scan_nodes[path_spec]
 
@@ -406,6 +408,8 @@ class SourceScannerContext:
 class SourceScanner:
     """Searcher to find volumes within a volume system."""
 
+    _MAXIMUM_SCAN_DEPTH = 32
+
     def __init__(self, resolver_context=None, sector_size=None):
         """Initializes a source scanner.
 
@@ -421,7 +425,112 @@ class SourceScanner:
     # TODO: add functions to check if path spec type is a storage media image type, file
     # system type, etc.
 
-    def _ScanNode(self, scan_context, scan_node, auto_recurse=True):
+    def _PartitionTableHasPartitions(self, type_indicator, source_path_spec):
+        """Determines if the partition table at the path specification has partitions.
+
+        Args:
+          type_indicator (str): type indicator of the partition table.
+          source_path_spec (PathSpec): path specification of the source.
+
+        Returns:
+          bool: True if the partition table at the path specification is valid
+              and contains at least one partition, False otherwise.
+        """
+        partition_table_path_spec = path_spec_factory.Factory.NewPathSpec(
+            type_indicator, location="/", parent=source_path_spec
+        )
+
+        try:
+            file_entry = resolver.Resolver.OpenFileEntry(
+                partition_table_path_spec, resolver_context=self._resolver_context
+            )
+        except (KeyError, OSError, errors.BackEndError):
+            # Note that the partition table can be invalid for example a
+            # corrupted or unsupported GPT table.
+            return False
+
+        if not file_entry or not file_entry.IsDirectory():
+            return False
+
+        has_allocated_partition = False
+        for sub_file_entry in file_entry.sub_file_entries:
+            if not sub_file_entry.IsAllocated():
+                continue
+
+            if type_indicator == definitions.TYPE_INDICATOR_GPT:
+                partition = sub_file_entry.GetGPTPartition()
+            elif type_indicator == definitions.TYPE_INDICATOR_APM:
+                partition = sub_file_entry.GetAPMPartition()
+            else:
+                partition = None
+
+            if partition is not None and getattr(partition, "volume_offset", None) == 0:
+                return False
+
+            has_allocated_partition = True
+
+        return has_allocated_partition
+
+    _FILE_SYSTEM_TYPE_PRECEDENCE = (
+        definitions.PREFERRED_EXT_BACK_END,
+        definitions.PREFERRED_HFS_BACK_END,
+        definitions.PREFERRED_NTFS_BACK_END,
+        definitions.TYPE_INDICATOR_XFS,
+        definitions.TYPE_INDICATOR_APFS,
+        definitions.TYPE_INDICATOR_TSK,
+        definitions.TYPE_INDICATOR_FAT,
+    )
+
+    def _ScanEncryptedVolumeNode(self, scan_context, scan_node):
+        """Scans an encrypted volume node for supported formats.
+
+        Args:
+          scan_context (SourceScannerContext): source scanner context.
+          scan_node (SourceScanNode): source scan node.
+
+        Returns:
+          bool: True if the encrypted volume node could be opened, False
+              otherwise.
+        """
+        try:
+            file_entry = resolver.Resolver.OpenFileEntry(
+                scan_node.path_spec, resolver_context=self._resolver_context
+            )
+        except (OSError, errors.BackEndError):
+            file_entry = None
+
+        if not file_entry:
+            return False
+
+        if not file_entry.Unlock():
+            scan_context.LockScanNode(scan_node.path_spec)
+
+            # For BitLocker To Go add a scan node for the unencrypted part of the
+            # volume.
+            if scan_node.type_indicator == definitions.TYPE_INDICATOR_BDE:
+                path_spec = self.ScanForFileSystem(scan_node.path_spec.parent)
+                if path_spec and not scan_context.HasScanNode(path_spec):
+                    scan_context.AddScanNode(path_spec, scan_node.parent_node)
+
+        return True
+
+    def _GetScanNodeDepth(self, scan_node):
+        """Determines the nesting depth of a scan node from its parent chain.
+
+        Args:
+          scan_node (SourceScanNode): source scan node.
+
+        Returns:
+          int: depth of the scan node, capped at _MAXIMUM_SCAN_DEPTH.
+        """
+        depth = 0
+        parent_node = scan_node.parent_node
+        while parent_node is not None and depth < self._MAXIMUM_SCAN_DEPTH:
+            depth += 1
+            parent_node = parent_node.parent_node
+        return depth
+
+    def _ScanNode(self, scan_context, scan_node, auto_recurse=True, depth=None):
         """Scans a node for supported formats.
 
         Args:
@@ -429,6 +538,7 @@ class SourceScanner:
           scan_node (SourceScanNode): source scan node.
           auto_recurse (Optional[bool]): True if the scan should automatically recurse
               as far as possible.
+          depth (Optional[int]): current scan nesting depth.
 
         Raises:
           BackEndError: if the source cannot be scanned.
@@ -439,6 +549,13 @@ class SourceScanner:
 
         if not scan_node:
             raise ValueError("Invalid scan node.")
+
+        if depth is None:
+            depth = self._GetScanNodeDepth(scan_node)
+
+        if depth >= self._MAXIMUM_SCAN_DEPTH:
+            scan_node.scanned = True
+            return
 
         scan_path_spec = scan_node.path_spec
 
@@ -451,6 +568,7 @@ class SourceScanner:
                 raise errors.BackEndError("Unable to open file entry.")
 
             if system_level_file_entry.IsDirectory():
+                scan_node.scanned = True
                 scan_context.SetSourceType(definitions.SOURCE_TYPE_DIRECTORY)
                 return
 
@@ -474,13 +592,15 @@ class SourceScanner:
             # only detected by its content.
 
         source_path_spec = None
-        while True:
+        while depth < self._MAXIMUM_SCAN_DEPTH:
             if scan_node.IsFileSystem():
                 # No need to scan a file systems scan node for volume systems.
                 break
 
             if scan_node.SupportsEncryption():
-                self._ScanEncryptedVolumeNode(scan_context, scan_node)
+                if not self._ScanEncryptedVolumeNode(scan_context, scan_node):
+                    scan_node.scanned = True
+                    return
 
             if scan_context.IsLockedScanNode(scan_node.path_spec):
                 # Scan node is locked, such as an encrypted volume, and we cannot scan
@@ -495,6 +615,7 @@ class SourceScanner:
             if not scan_context.HasScanNode(source_path_spec):
                 scan_node.scanned = True
                 scan_node = scan_context.AddScanNode(source_path_spec, scan_node)
+                depth += 1
 
                 if system_level_file_entry and system_level_file_entry.IsDevice():
                     source_type = definitions.SOURCE_TYPE_STORAGE_MEDIA_DEVICE
@@ -503,29 +624,48 @@ class SourceScanner:
 
                 scan_context.SetSourceType(source_type)
 
+            elif not scan_node.IsVolumeSystemRoot():
+                scan_node.scanned = True
+                return
+
             if scan_node.IsVolumeSystemRoot():
                 self._ScanVolumeSystemRootNode(
-                    scan_context, scan_node, auto_recurse=auto_recurse
+                    scan_context, scan_node, auto_recurse=auto_recurse, depth=depth + 1
                 )
                 # Check for an empty GPT with MBR partitions.
                 if (
-                    scan_node.type_indicator == definitions.TYPE_INDICATOR_GPT
+                    depth + 1 < self._MAXIMUM_SCAN_DEPTH
+                    and scan_node.type_indicator == definitions.TYPE_INDICATOR_GPT
                     and not scan_node.sub_nodes
                 ):
+                    scan_node.scanned = True
+                    mbr_kwargs = {
+                        "location": "/",
+                        "parent": source_path_spec.parent,
+                    }
+                    if (
+                        definitions.PREFERRED_MBR_BACK_END
+                        == definitions.TYPE_INDICATOR_TSK_PARTITION
+                    ):
+                        mbr_kwargs["sector_size"] = self._sector_size
                     source_path_spec = path_spec_factory.Factory.NewPathSpec(
                         definitions.PREFERRED_MBR_BACK_END,
-                        location="/",
-                        parent=source_path_spec.parent,
+                        **mbr_kwargs,
                     )
                     if not scan_context.HasScanNode(source_path_spec):
                         scan_node = scan_context.AddScanNode(
                             source_path_spec, scan_node.parent_node
                         )
                         self._ScanVolumeSystemRootNode(
-                            scan_context, scan_node, auto_recurse=auto_recurse
+                            scan_context,
+                            scan_node,
+                            auto_recurse=auto_recurse,
+                            depth=depth + 1,
                         )
 
-                # We already have already scanned for the file systems.
+                scan_node.scanned = True
+
+                # We already have scanned for the file systems.
                 return
 
             if not auto_recurse and scan_context.updated:
@@ -562,7 +702,10 @@ class SourceScanner:
                 # Since RAW storage media image can only be determined by naming schema
                 # we could have single file that is not a RAW storage media image yet
                 # matches the naming schema.
-                if scan_node.path_spec.type_indicator == definitions.TYPE_INDICATOR_RAW:
+                if (
+                    scan_node.path_spec.type_indicator == definitions.TYPE_INDICATOR_RAW
+                    and not scan_node.sub_nodes
+                ):
                     scan_node = scan_context.RemoveScanNode(scan_node.path_spec)
 
                     # Make sure to override the previously assigned source type.
@@ -582,37 +725,12 @@ class SourceScanner:
                 scan_context.SetSourceType(source_type)
 
         # If all scans failed mark the scan node as scanned so we do not scan it again.
-        if not scan_node.scanned:
+        if scan_node and not scan_node.scanned:
             scan_node.scanned = True
 
-    def _ScanEncryptedVolumeNode(self, scan_context, scan_node):
-        """Scans an encrypted volume node for supported formats.
-
-        Args:
-          scan_context (SourceScannerContext): source scanner context.
-          scan_node (SourceScanNode): source scan node.
-
-        Raises:
-          BackEndError: if the scan node cannot be unlocked.
-          ValueError: if the scan context or scan node is invalid.
-        """
-        file_entry = resolver.Resolver.OpenFileEntry(
-            scan_node.path_spec, resolver_context=self._resolver_context
-        )
-        if not file_entry:
-            raise errors.BackEndError("Unable resolve file entry of scan node.")
-
-        if not file_entry.Unlock():
-            scan_context.LockScanNode(scan_node.path_spec)
-
-            # For BitLocker To Go add a scan node for the unencrypted part of the
-            # volume.
-            if scan_node.type_indicator == definitions.TYPE_INDICATOR_BDE:
-                path_spec = self.ScanForFileSystem(scan_node.path_spec.parent)
-                if path_spec:
-                    scan_context.AddScanNode(path_spec, scan_node.parent_node)
-
-    def _ScanVolumeSystemRootNode(self, scan_context, scan_node, auto_recurse=True):
+    def _ScanVolumeSystemRootNode(
+        self, scan_context, scan_node, auto_recurse=True, depth=0
+    ):
         """Scans a volume system root node for supported formats.
 
         Args:
@@ -620,14 +738,17 @@ class SourceScanner:
           scan_node (SourceScanNode): source scan node.
           auto_recurse (Optional[bool]): True if the scan should automatically recurse
               as far as possible.
+          depth (Optional[int]): current scan nesting depth.
 
         Raises:
           ValueError: if the scan context or scan node is invalid.
         """
+        if depth >= self._MAXIMUM_SCAN_DEPTH:
+            return
         if scan_node.type_indicator == definitions.TYPE_INDICATOR_VSHADOW:
             # For VSS add a scan node for the current volume.
             path_spec = self.ScanForFileSystem(scan_node.path_spec.parent)
-            if path_spec:
+            if path_spec and not scan_context.HasScanNode(path_spec):
                 scan_context.AddScanNode(path_spec, scan_node.parent_node)
 
         # Determine the path specifications of the sub file entries.
@@ -642,9 +763,13 @@ class SourceScanner:
             return
 
         for sub_file_entry in file_entry.sub_file_entries:
-            sub_scan_node = scan_context.AddScanNode(
-                sub_file_entry.path_spec, scan_node
-            )
+            if scan_context.HasScanNode(sub_file_entry.path_spec):
+                sub_scan_node = scan_context.GetScanNode(sub_file_entry.path_spec)
+            else:
+                sub_scan_node = scan_context.AddScanNode(
+                    sub_file_entry.path_spec, scan_node
+                )
+
             if scan_node.type_indicator == definitions.TYPE_INDICATOR_VSHADOW:
                 # Since scanning for file systems in VSS snapshot volumes can
                 # be expensive we only do this when explicitly asked for.
@@ -660,10 +785,16 @@ class SourceScanner:
                 and not sub_file_entry.IsAllocated()
                 and getattr(sub_file_entry.path_spec, "start_offset", None) in (None, 0)
             ):
+                sub_scan_node.scanned = True
                 continue
 
-            if auto_recurse or not scan_context.updated:
-                self._ScanNode(scan_context, sub_scan_node, auto_recurse=auto_recurse)
+            if auto_recurse:
+                self._ScanNode(
+                    scan_context,
+                    sub_scan_node,
+                    auto_recurse=auto_recurse,
+                    depth=depth + 1,
+                )
 
     def GetVolumeIdentifiers(self, volume_system):
         """Retrieves the volume identifiers.
@@ -737,7 +868,7 @@ class SourceScanner:
             type_indicators = analyzer.Analyzer.GetFileSystemTypeIndicators(
                 source_path_spec, resolver_context=self._resolver_context
             )
-        except RuntimeError as exception:
+        except (OSError, RuntimeError) as exception:
             raise errors.BackEndError(
                 f"Unable to process source path specification with error: {exception!s}"
             )
@@ -745,44 +876,44 @@ class SourceScanner:
         if not type_indicators:
             return None
 
-        type_indicator = type_indicators[0]
-        if len(type_indicators) > 1:
-            if definitions.PREFERRED_EXT_BACK_END in type_indicators:
-                type_indicator = definitions.PREFERRED_EXT_BACK_END
+        ordered_type_indicators = []
+        for preferred_type in self._FILE_SYSTEM_TYPE_PRECEDENCE:
+            if (
+                preferred_type in type_indicators
+                and preferred_type not in ordered_type_indicators
+            ):
+                ordered_type_indicators.append(preferred_type)
 
-            elif definitions.PREFERRED_HFS_BACK_END in type_indicators:
-                type_indicator = definitions.PREFERRED_HFS_BACK_END
+        for type_indicator in type_indicators:
+            if type_indicator not in ordered_type_indicators:
+                ordered_type_indicators.append(type_indicator)
 
-            elif definitions.PREFERRED_NTFS_BACK_END in type_indicators:
-                type_indicator = definitions.PREFERRED_NTFS_BACK_END
-
+        # Check if the file system can be opened since signature detection can
+        # match multiple or stale file systems (e.g. hybrid ISO or reformatted
+        # volumes).
+        for type_indicator in ordered_type_indicators:
+            # TODO: determine root location from file system or path specification.
+            if type_indicator in (
+                definitions.TYPE_INDICATOR_FAT,
+                definitions.TYPE_INDICATOR_NTFS,
+            ):
+                root_location = "\\"
             else:
-                raise errors.BackEndError(
-                    "Unsupported source found more than one file system types."
-                )
+                root_location = "/"
 
-        # TODO: determine root location from file system or path specification.
-        if type_indicator in (
-            definitions.TYPE_INDICATOR_FAT,
-            definitions.TYPE_INDICATOR_NTFS,
-        ):
-            root_location = "\\"
-        else:
-            root_location = "/"
-
-        file_system_path_spec = path_spec_factory.Factory.NewPathSpec(
-            type_indicator, location=root_location, parent=source_path_spec
-        )
-        # Check if the file system can be opened since the file system signature
-        # detection can result in false positives.
-        try:
-            resolver.Resolver.OpenFileSystem(
-                file_system_path_spec, resolver_context=self._resolver_context
+            file_system_path_spec = path_spec_factory.Factory.NewPathSpec(
+                type_indicator, location=root_location, parent=source_path_spec
             )
-        except (KeyError, errors.BackEndError):
-            file_system_path_spec = None
+            try:
+                resolver.Resolver.OpenFileSystem(
+                    file_system_path_spec, resolver_context=self._resolver_context
+                )
+            except (KeyError, errors.BackEndError):
+                continue
 
-        return file_system_path_spec
+            return file_system_path_spec
+
+        return None
 
     def ScanForStorageMediaImage(self, source_path_spec):
         """Scans the path specification for a supported storage media image format.
@@ -802,7 +933,7 @@ class SourceScanner:
             type_indicators = analyzer.Analyzer.GetStorageMediaImageTypeIndicators(
                 source_path_spec, resolver_context=self._resolver_context
             )
-        except RuntimeError as exception:
+        except (OSError, RuntimeError) as exception:
             raise errors.BackEndError(
                 f"Unable to process source path specification with error: {exception!s}"
             )
@@ -817,10 +948,11 @@ class SourceScanner:
                 definitions.TYPE_INDICATOR_RAW, parent=source_path_spec
             )
             try:
-                # The RAW glob function will raise a PathSpecError if the path
-                # specification is unsuitable for globbing.
+                # The RAW glob function will raise a PathSpecError (or RuntimeError
+                # when all 26 single-letter alphabetical suffixes exist) if the
+                # path specification is unsuitable for globbing.
                 glob_results = raw_helper.RawGlobPathSpec(file_system, raw_path_spec)
-            except errors.PathSpecError:
+            except (errors.PathSpecError, RuntimeError):
                 glob_results = None
 
             if not glob_results:
@@ -875,16 +1007,37 @@ class SourceScanner:
                 f"Unable to process source path specification with error: {exception!s}"
             )
 
+        valid_candidates = []
+        for candidate_type_indicator in type_indicators:
+            if candidate_type_indicator in definitions.VOLUME_SYSTEM_TYPE_INDICATORS:
+                candidate_path_spec = path_spec_factory.Factory.NewPathSpec(
+                    candidate_type_indicator, location="/", parent=source_path_spec
+                )
+            else:
+                candidate_path_spec = path_spec_factory.Factory.NewPathSpec(
+                    candidate_type_indicator, parent=source_path_spec
+                )
+
+            try:
+                resolver.Resolver.OpenFileSystem(
+                    candidate_path_spec, resolver_context=self._resolver_context
+                )
+            except (KeyError, OSError, errors.BackEndError):
+                continue
+
+            valid_candidates.append((candidate_type_indicator, candidate_path_spec))
+
         scan_for_sector_size = False
-        if not type_indicators:
+        valid_path_spec = None
+        if not valid_candidates:
             scan_for_sector_size = True
         else:
-            if len(type_indicators) > 1:
+            if len(valid_candidates) > 1:
                 raise errors.BackEndError(
                     "Unsupported source found more than one volume system types."
                 )
 
-            type_indicator = type_indicators[0]
+            type_indicator, valid_path_spec = valid_candidates[0]
 
             # A partition table can be stored within a partition of another partition
             # table, for example a BSD disklabel stored within a MBR or GPT partition.
@@ -896,19 +1049,12 @@ class SourceScanner:
             # again and again.
             if (
                 type_indicator in definitions.PARTITION_TABLE_TYPE_INDICATORS
-                and type_indicator != definitions.TYPE_INDICATOR_TSK_PARTITION
                 and source_type_indicator in definitions.PARTITION_TABLE_TYPE_INDICATORS
                 and not self._PartitionTableHasPartitions(
                     type_indicator, source_path_spec
                 )
             ):
                 return None
-
-            # pysigscan found a volume system signature however for the TSK partition
-            # table type we also need the sector size.
-            scan_for_sector_size = (
-                type_indicator == definitions.TYPE_INDICATOR_TSK_PARTITION
-            )
 
         if scan_for_sector_size:
             file_object = resolver.Resolver.OpenFileObject(
@@ -947,50 +1093,10 @@ class SourceScanner:
                 sector_size=self._sector_size,
             )
 
-        if type_indicator in definitions.VOLUME_SYSTEM_TYPE_INDICATORS:
-            return path_spec_factory.Factory.NewPathSpec(
-                type_indicator, location="/", parent=source_path_spec
-            )
-
-        return path_spec_factory.Factory.NewPathSpec(
-            type_indicator, parent=source_path_spec
-        )
-
-    def _PartitionTableHasPartitions(self, type_indicator, source_path_spec):
-        """Determines if the partition table at the path specification has partitions.
-
-        Args:
-          type_indicator (str): type indicator of the partition table.
-          source_path_spec (PathSpec): path specification of the source.
-
-        Returns:
-          bool: True if the partition table at the path specification is valid
-              and contains at least one partition, False otherwise.
-        """
-        partition_table_path_spec = path_spec_factory.Factory.NewPathSpec(
-            type_indicator, location="/", parent=source_path_spec
-        )
-
-        try:
-            file_entry = resolver.Resolver.OpenFileEntry(
-                partition_table_path_spec, resolver_context=self._resolver_context
-            )
-        except (KeyError, OSError, errors.BackEndError):
-            # Note that the partition table can be invalid for example a
-            # corrupted or unsupported GPT table.
-            return False
-
-        if not file_entry or not file_entry.IsDirectory():
-            return False
-
-        for sub_file_entry in file_entry.sub_file_entries:
-            if sub_file_entry.IsAllocated():
-                return True
-
-        return False
+        return valid_path_spec
 
     def Unlock(self, scan_context, path_spec, credential_identifier, credential_data):
-        """Unlocks a locked scan node e.g. the scan node of an encrypted volume.
+        """Unlocks a locked scan node, for example that of an encrypted volume.
 
         Args:
           scan_context (SourceScannerContext): source scanner context.
@@ -1012,31 +1118,75 @@ class SourceScanner:
         if not scan_context.IsLockedScanNode(path_spec):
             raise KeyError("Scan node is not locked.")
 
+        previous_credential = resolver.Resolver.key_chain.GetCredential(
+            path_spec, credential_identifier
+        )
         resolver.Resolver.key_chain.SetCredential(
             path_spec, credential_identifier, credential_data
         )
-        if path_spec.type_indicator == definitions.TYPE_INDICATOR_APFS_CONTAINER:
-            # Currently pyfsapfs does not support reading from a volume as a device.
-            # Also see: https://github.com/log2timeline/dfvfs/issues/332
-            container_file_entry = resolver.Resolver.OpenFileEntry(
-                path_spec, resolver_context=self._resolver_context
-            )
-            fsapfs_volume = container_file_entry.GetAPFSVolume()
-
-            try:
-                is_locked = not apfs_helper.APFSUnlockVolume(
-                    fsapfs_volume, path_spec, resolver.Resolver.key_chain
+        is_auxiliary_credential = (
+            path_spec.type_indicator == definitions.TYPE_INDICATOR_CS
+            and credential_identifier == "encrypted_root_plist"
+        )
+        is_locked = True
+        rollback_credential = True
+        try:
+            if path_spec.type_indicator == definitions.TYPE_INDICATOR_APFS_CONTAINER:
+                # Currently pyfsapfs does not support reading from a volume as a device.
+                # Also see: https://github.com/log2timeline/dfvfs/issues/332
+                container_file_entry = resolver.Resolver.OpenFileEntry(
+                    path_spec, resolver_context=self._resolver_context
                 )
-            except OSError as exception:
-                raise errors.BackEndError(
-                    f"Unable to unlock APFS volume with error: {exception!s}"
-                )
+                if not container_file_entry:
+                    raise errors.BackEndError(
+                        "Unable to open APFS container file entry."
+                    )
 
-        else:
-            file_object = resolver.Resolver.OpenFileObject(
-                path_spec, resolver_context=self._resolver_context
-            )
-            is_locked = not file_object or file_object.is_locked
+                fsapfs_volume = container_file_entry.GetAPFSVolume()
+
+                try:
+                    is_locked = not apfs_helper.APFSUnlockVolume(
+                        fsapfs_volume, path_spec, resolver.Resolver.key_chain
+                    )
+                except OSError as exception:
+                    raise errors.BackEndError(
+                        f"Unable to unlock APFS volume with error: {exception!s}"
+                    )
+
+            else:
+                if is_auxiliary_credential:
+                    # Validate that the auxiliary credential itself (for example
+                    # encrypted_root_plist) can be loaded by the file system
+                    # before keeping it in the key chain.
+                    resolver.Resolver.OpenFileSystem(
+                        path_spec, resolver_context=self._resolver_context
+                    )
+
+                try:
+                    file_object = resolver.Resolver.OpenFileObject(
+                        path_spec, resolver_context=self._resolver_context
+                    )
+                    is_locked = not file_object or file_object.is_locked
+                    if file_object and is_auxiliary_credential:
+                        rollback_credential = False
+                except errors.BackEndError:
+                    if not is_auxiliary_credential:
+                        raise
+                    is_locked = True
+                    rollback_credential = False
+
+            if not is_locked:
+                rollback_credential = False
+        finally:
+            if rollback_credential:
+                if previous_credential is None:
+                    resolver.Resolver.key_chain.DeleteCredential(
+                        path_spec, credential_identifier
+                    )
+                else:
+                    resolver.Resolver.key_chain.SetCredential(
+                        path_spec, credential_identifier, previous_credential
+                    )
 
         if not is_locked:
             scan_context.UnlockScanNode(

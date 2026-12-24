@@ -3,8 +3,8 @@
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import fake_path_spec
-from dfvfs.vfs import file_system
 from dfvfs.vfs import fake_file_entry
+from dfvfs.vfs import file_system
 
 
 class FakeFileSystem(file_system.FileSystem):
@@ -20,6 +20,7 @@ class FakeFileSystem(file_system.FileSystem):
           path_spec (PathSpec): a path specification.
         """
         super().__init__(resolver_context, path_spec)
+        self._children_by_parent = {}
         self._paths = {}
 
         self.AddFileEntry(
@@ -53,16 +54,16 @@ class FakeFileSystem(file_system.FileSystem):
     def AddFileEntry(
         self,
         path,
-        file_entry_type=definitions.FILE_ENTRY_TYPE_FILE,
         file_data=None,
+        file_entry_type=definitions.FILE_ENTRY_TYPE_FILE,
         link_data=None,
     ):
         """Adds a fake file entry.
 
         Args:
           path (str): path of the file entry.
-          file_entry_type (Optional[str]): type of the file entry object.
           file_data (Optional[bytes]): data of the fake file-like object.
+          file_entry_type (Optional[str]): type of the file entry object.
           link_data (Optional[bytes]): link data of the fake file entry object.
 
         Raises:
@@ -87,6 +88,11 @@ class FakeFileSystem(file_system.FileSystem):
             path_data = None
 
         self._paths[path] = (file_entry_type, path_data)
+        if path and path != self.LOCATION_ROOT:
+            parent_path = self.DirnamePath(path)
+            if parent_path is not None:
+                normalized_parent = self.JoinPath([parent_path])
+                self._children_by_parent.setdefault(normalized_parent, []).append(path)
 
     def FileEntryExistsByPath(self, path):
         """Determines if a file entry for a path exists.
@@ -97,7 +103,7 @@ class FakeFileSystem(file_system.FileSystem):
         Returns:
           bool: True if the file entry exists.
         """
-        return path and path in self._paths
+        return bool(path and path in self._paths)
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.
@@ -110,6 +116,20 @@ class FakeFileSystem(file_system.FileSystem):
         """
         location = getattr(path_spec, "location", None)
         return self.FileEntryExistsByPath(location)
+
+    def GetChildPaths(self, path):
+        """Retrieves direct child paths of a directory path.
+
+        Args:
+          path (str): directory path.
+
+        Returns:
+          list[str]: direct child paths.
+        """
+        if not path:
+            return []
+        normalized_path = self.JoinPath([path])
+        return list(self._children_by_parent.get(normalized_path, ()))
 
     def GetDataByPath(self, path):
         """Retrieves the data associated to a path.

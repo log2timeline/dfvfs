@@ -8,6 +8,7 @@ import pysmdev
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import os_path_spec
+from dfvfs.resolver import resolver
 from dfvfs.vfs import file_system
 from dfvfs.vfs import os_file_entry
 
@@ -46,6 +47,26 @@ class OSFileSystem(file_system.FileSystem):
         if self._path_spec.HasParent():
             raise errors.PathSpecError("Unsupported path specification with parent.")
 
+    def ResolvePathSpec(self, path_spec):
+        """Resolves a mounted OS path specification to its target OS path spec.
+
+        Args:
+          path_spec (PathSpec): a path specification.
+
+        Returns:
+          PathSpec: resolved path specification.
+        """
+        if (
+            getattr(path_spec, "HasParent", None)
+            and path_spec.HasParent()
+            and path_spec.parent.type_indicator == definitions.TYPE_INDICATOR_MOUNT
+        ):
+            return resolver.Resolver.ResolveMountPoint(
+                path_spec, resolver_context=self._resolver_context
+            )
+
+        return path_spec
+
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.
 
@@ -55,7 +76,12 @@ class OSFileSystem(file_system.FileSystem):
         Returns:
           bool: True if the file entry exists, false otherwise.
         """
-        location = getattr(path_spec, "location", None)
+        try:
+            resolved_path_spec = self.ResolvePathSpec(path_spec)
+        except (errors.AccessError, errors.MountPointError, errors.PathSpecError):
+            return False
+
+        location = getattr(resolved_path_spec, "location", None)
 
         if location is None:
             return False
@@ -85,9 +111,52 @@ class OSFileSystem(file_system.FileSystem):
         Returns:
           OSFileEntry: a file entry or None if not available.
         """
-        if not self.FileEntryExistsByPathSpec(path_spec):
+        is_mounted = bool(
+            getattr(path_spec, "HasParent", None)
+            and path_spec.HasParent()
+            and path_spec.parent.type_indicator == definitions.TYPE_INDICATOR_MOUNT
+        )
+        resolved_path_spec = self.ResolvePathSpec(path_spec)
+        if not self.FileEntryExistsByPathSpec(resolved_path_spec):
             return None
-        return os_file_entry.OSFileEntry(self._resolver_context, self, path_spec)
+
+        if is_mounted:
+            mount_root_spec = resolver.Resolver.ResolveMountPoint(
+                path_spec.parent, resolver_context=self._resolver_context
+            )
+            resolved_mount_path = resolver.Resolver.ResolveRealPath(
+                mount_root_spec.location
+            )
+            relative_path = os.path.relpath(
+                resolved_path_spec.location, resolved_mount_path
+            )
+            if relative_path == ".":
+                canonical_location = self.PATH_SEPARATOR
+                is_root = True
+            else:
+                canonical_location = self.JoinPath(relative_path.split(os.path.sep))
+                is_root = False
+
+            canonical_path_spec = os_path_spec.OSPathSpec(
+                location=canonical_location, parent=path_spec.parent
+            )
+            return os_file_entry.OSFileEntry(
+                self._resolver_context,
+                self,
+                canonical_path_spec,
+                is_root=is_root,
+                resolved_location=resolved_path_spec.location,
+            )
+
+        location = getattr(resolved_path_spec, "location", None)
+        normalized_location = os.path.normpath(location) if location else ""
+        is_root = bool(
+            normalized_location
+            and os.path.dirname(normalized_location) == normalized_location
+        )
+        return os_file_entry.OSFileEntry(
+            self._resolver_context, self, resolved_path_spec, is_root=is_root
+        )
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.
@@ -108,7 +177,9 @@ class OSFileSystem(file_system.FileSystem):
             return None
 
         path_spec = os_path_spec.OSPathSpec(location=location)
-        return self.GetFileEntryByPathSpec(path_spec)
+        return os_file_entry.OSFileEntry(
+            self._resolver_context, self, path_spec, is_root=True
+        )
 
     def JoinPath(self, path_segments):
         """Joins the path segments into a path.
@@ -119,6 +190,9 @@ class OSFileSystem(file_system.FileSystem):
         Returns:
           str: joined path segments prefixed with the path separator.
         """
+        # Make a copy so we do not mutate the caller's list on Windows.
+        path_segments = list(path_segments)
+
         # For paths on Windows we need to make sure to handle the first path
         # segment correctly.
         first_path_segment = None
@@ -136,7 +210,7 @@ class OSFileSystem(file_system.FileSystem):
                 and first_path_segment[5:7] == ":\\"
             ):
                 first_path_segment_prefix = first_path_segment[4:6]
-                first_path_segment = first_path_segment[7:]
+                first_path_segment = first_path_segment[6:]
 
             # In case the path start with: \\.\ or \\?\
             elif first_path_segment_length >= 4 and first_path_segment[:4] in [
@@ -198,8 +272,11 @@ class OSFileSystem(file_system.FileSystem):
         else:
             path = first_path_segment
             if path_segments:
+                separator = (
+                    "" if path.endswith(self.PATH_SEPARATOR) else self.PATH_SEPARATOR
+                )
                 path = "".join(
-                    [path, self.PATH_SEPARATOR, self.PATH_SEPARATOR.join(path_segments)]
+                    [path, separator, self.PATH_SEPARATOR.join(path_segments)]
                 )
 
         return path

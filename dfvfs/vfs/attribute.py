@@ -1,6 +1,10 @@
 """The Virtual File System (VFS) attribute interface."""
 
+import os
+
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
+from dfvfs.vfs import extent
 
 
 class Attribute:
@@ -20,11 +24,112 @@ class Attribute:
         return []
 
 
+class LibyalExtendedAttribute(Attribute):
+    """Base extended attribute implementation for libyal extended attributes."""
+
+    _BACKEND_NAME = "libyal"
+
+    def __init__(self, extended_attribute):
+        """Initializes an extended attribute.
+
+        Args:
+          extended_attribute (object): libyal extended attribute object.
+
+        Raises:
+          BackEndError: if the extended attribute is missing.
+        """
+        if not extended_attribute:
+            raise errors.BackEndError(
+                f"Missing {self._BACKEND_NAME:s} extended attribute."
+            )
+
+        super().__init__()
+        self._extended_attribute = extended_attribute
+
+    @property
+    def name(self):
+        """str: name."""
+        return self._extended_attribute.name
+
+    def GetExtents(self):
+        """Retrieves the extents.
+
+        Returns:
+          list[Extent]: the extents of the attribute data.
+        """
+        return extent.GetExtentsFromLibyalObject(self._extended_attribute)
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the file-like object interface.
+    # pylint: disable=invalid-name
+
+    def read(self, size=None):
+        """Reads a byte string from the file input/output (IO) object.
+
+        The function will read a byte string of the specified size or
+        all of the remaining data if no size was specified.
+
+        Args:
+          size (Optional[int]): number of bytes to read, where None is all
+              remaining data.
+
+        Returns:
+          bytes: data read.
+
+        Raises:
+          OSError: if the read failed.
+        """
+        return self._extended_attribute.read_buffer(size)
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        """Seeks to an offset within the file input/output (IO) object.
+
+        Args:
+          offset (int): offset to seek.
+          whence (Optional[int]): value that indicates whether offset is an
+              absolute or relative position within the file.
+
+        Raises:
+          OSError: if the seek failed.
+        """
+        self._extended_attribute.seek_offset(offset, whence)
+
+    # get_offset() is preferred above tell() by the libbfio layer used in libyal.
+    def get_offset(self):
+        """Retrieves the current offset into the file input/output (IO) object.
+
+        Returns:
+          int: current offset into the file input/output (IO) object.
+        """
+        return self._extended_attribute.get_offset()
+
+    # Pythonesque alias for get_offset().
+    def tell(self):
+        """Retrieves the current offset into the file input/output (IO) object."""
+        return self.get_offset()
+
+    def get_size(self):
+        """Retrieves the size of the file input/output (IO) object.
+
+        Returns:
+          int: size of the file input/output (IO) object.
+        """
+        return self._extended_attribute.get_size()
+
+    def seekable(self):
+        """Determines if a file input/output (IO) object is seekable.
+
+        Returns:
+          bool: True since a file IO object provides a seek method.
+        """
+        return True
+
+
 class StatAttribute:
     """Attribute that represents a POSIX stat.
 
     Attributes:
-      device_number (Tuple[int, int]): major and minor device number (if block or
+      device_number (tuple[int, int]): major and minor device number (if block or
           character device file), derived from st_rdev.
       group_identifier (int): group identifier (GID), equivalent to st_gid.
       inode_number (int): number of the corresponding inode, equivalent to st_ino.

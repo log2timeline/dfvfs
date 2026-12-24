@@ -66,6 +66,15 @@ members:
   element_data_type: wchar16
   number_of_elements: ntfs_file_name.name_size
 ---
+name: ntfs_object_identifier
+type: structure
+description: NTFS $OBJECT_ID attribute data
+attributes:
+  byte_order: little-endian
+members:
+- name: droid_file_identifier
+  type: uuid
+---
 name: ntfs_standard_information_v1
 type: structure
 description: NTFS $STANDARD_INFORMATION attribute data version 1

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """The Keramics file entry implementation."""
 
 from dfdatetime import definitions as dfdatetime_definitions
@@ -81,9 +80,8 @@ class KeramicsFileEntry(file_entry.FileEntry):
             is_virtual=is_virtual,
         )
         self._keramics_file_entry = pykeramics_file_entry
-
-        self.entry_type = self._ENTRY_TYPES.get(pykeramics_file_entry.file_type, None)
         self._name = file_entry_name
+        self.entry_type = self._ENTRY_TYPES.get(pykeramics_file_entry.file_type, None)
 
     def _GetAttributes(self):
         """Retrieves the attributes.
@@ -166,9 +164,10 @@ class KeramicsFileEntry(file_entry.FileEntry):
             )
 
         if isinstance(pykeramics_datetime_value, pykeramics_datetime.PosixTime64Ns):
-            return dfdatetime_posix_time.PosixTimeInNanoseconds(
-                timestamp=pykeramics_datetime_value.timestamp
+            timestamp = (pykeramics_datetime_value.timestamp * 1000000000) + getattr(
+                pykeramics_datetime_value, "fraction", 0
             )
+            return dfdatetime_posix_time.PosixTimeInNanoseconds(timestamp=timestamp)
 
         raise errors.BackEndError("Unsupported Keramics date time value.")
 
@@ -223,16 +222,16 @@ class KeramicsFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
-                pykeramics_file_entry = (
-                    self._file_system.GetKeramicsFileEntryByPathSpec(path_spec)
-                )
+            for (
+                path_spec,
+                pykeramics_file_entry,
+            ) in self._directory.GetEntriesWithFileEntries():
                 if not pykeramics_file_entry:
                     raise errors.BackEndError("Missing sub file entry.")
 
                 yield KeramicsFileEntry(
                     self._resolver_context,
-                    self,
+                    self._file_system,
                     path_spec,
                     pykeramics_file_entry=pykeramics_file_entry,
                 )
@@ -255,7 +254,14 @@ class KeramicsFileEntry(file_entry.FileEntry):
     @property
     def deletion_time(self):
         """dfdatetime.DateTimeValues: deletion time or None if not available."""
-        return self._GetDateTimeValue(self._keramics_file_entry.deletion_time)
+        return self._GetDateTimeValue(
+            getattr(self._keramics_file_entry, "deletion_time", None)
+        )
+
+    @property
+    def modification_time(self):
+        """dfdatetime.DateTimeValues: modification time or None if not available."""
+        return self._GetDateTimeValue(self._keramics_file_entry.modification_time)
 
     @property
     def name(self):
@@ -263,9 +269,26 @@ class KeramicsFileEntry(file_entry.FileEntry):
         return self._name
 
     @property
-    def modification_time(self):
-        """dfdatetime.DateTimeValues: modification time or None if not available."""
-        return self._GetDateTimeValue(self._keramics_file_entry.modification_time)
+    def number_of_sub_file_entries(self):
+        """int: number of sub file entries.
+
+        Raises:
+          BackEndError: if the number of sub file entries cannot be retrieved.
+        """
+        if self.entry_type != definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            return 0
+
+        get_number = getattr(
+            self._keramics_file_entry, "get_number_of_sub_file_entries", None
+        )
+        if callable(get_number):
+            try:
+                # pylint: disable=not-callable
+                return get_number()
+            except RuntimeError as exception:
+                raise errors.BackEndError(exception)
+
+        return super().number_of_sub_file_entries
 
     @property
     def size(self):
@@ -298,8 +321,24 @@ class KeramicsFileEntry(file_entry.FileEntry):
 
         return self._keramics_file_entry.get_data_stream()
 
+    def _GetLink(self):
+        """Retrieves the link.
+
+        Returns:
+          str: full path of the linked file entry.
+        """
+        if self._link is None:
+            self._link = ""
+            link_target = getattr(
+                self._keramics_file_entry, "symbolic_link_target", None
+            )
+            if link_target is not None:
+                self._link = f"{link_target!s}"
+
+        return self._link
+
     def GetLinkedFileEntry(self):
-        """Retrieves the linked file entry, e.g. for a symbolic link.
+        """Retrieves the linked file entry, for example for a symbolic link.
 
         Returns:
           KeramicsFileEntry: linked file entry or None if not available.
@@ -310,13 +349,19 @@ class KeramicsFileEntry(file_entry.FileEntry):
             return None
 
         pykeramics_location = getattr(self.path_spec, "location", None)
+        if pykeramics_location is None:
+            return None
 
-        if link_target.is_relative():
-            parent_path = pykeramics_location.path.new_with_parent_directory()
-            link_path = parent_path.new_with_join(link_target)
+        try:
+            if link_target.is_relative():
+                parent_path = pykeramics_location.path.new_with_parent_directory()
+                link_path = parent_path.new_with_join(link_target)
+            else:
+                link_path = link_target
+
             link_location = pykeramics_location.new_with_parent(link_path)
-        else:
-            link_location = pykeramics_location.new_with_parent(link_target)
+        except RuntimeError:
+            return None
 
         path_spec = keramics_path_spec.KeramicsPathSpec(location=link_location)
 
@@ -326,11 +371,11 @@ class KeramicsFileEntry(file_entry.FileEntry):
         if not pykeramics_file_entry:
             return None
 
-        is_root = link_target.is_root()
+        is_root = link_path.is_root()
 
         return KeramicsFileEntry(
             self._resolver_context,
-            self,
+            self._file_system,
             path_spec,
             is_root=is_root,
             pykeramics_file_entry=pykeramics_file_entry,
@@ -342,10 +387,18 @@ class KeramicsFileEntry(file_entry.FileEntry):
         Returns:
           KeramicsFileEntry: parent file entry or None if not available.
         """
-        pykeramics_location = getattr(self.path_spec, "location", None)
+        if self._is_root:
+            return None
 
-        parent_path = pykeramics_location.path.new_with_parent_directory()
-        parent_location = pykeramics_location.new_with_parent(parent_path)
+        pykeramics_location = getattr(self.path_spec, "location", None)
+        if pykeramics_location is None or pykeramics_location.path.is_root():
+            return None
+
+        try:
+            parent_path = pykeramics_location.path.new_with_parent_directory()
+            parent_location = pykeramics_location.new_with_parent(parent_path)
+        except RuntimeError:
+            return None
 
         path_spec = keramics_path_spec.KeramicsPathSpec(location=parent_location)
 
@@ -359,7 +412,7 @@ class KeramicsFileEntry(file_entry.FileEntry):
 
         return KeramicsFileEntry(
             self._resolver_context,
-            self,
+            self._file_system,
             path_spec,
             is_root=is_root,
             pykeramics_file_entry=pykeramics_file_entry,

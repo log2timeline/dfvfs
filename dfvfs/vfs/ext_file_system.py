@@ -6,8 +6,8 @@ from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import ext_path_spec
 from dfvfs.resolver import resolver
-from dfvfs.vfs import file_system
 from dfvfs.vfs import ext_file_entry
+from dfvfs.vfs import file_system
 
 
 class EXTFileSystem(file_system.FileSystem):
@@ -90,49 +90,6 @@ class EXTFileSystem(file_system.FileSystem):
 
         return fsext_file_entry is not None
 
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          EXTFileEntry: file entry or None if not available.
-
-        Raises:
-          BackEndError: if the file entry cannot be opened.
-        """
-        # Opening a file by inode is faster than opening a file by location.
-        fsext_file_entry = None
-        location = getattr(path_spec, "location", None)
-        inode = getattr(path_spec, "inode", None)
-
-        if location == self.LOCATION_ROOT or inode == self.ROOT_DIRECTORY_INODE_NUMBER:
-            fsext_file_entry = self._fsext_volume.get_root_directory()
-            return ext_file_entry.EXTFileEntry(
-                self._resolver_context,
-                self,
-                path_spec,
-                fsext_file_entry=fsext_file_entry,
-                is_root=True,
-            )
-
-        try:
-            if inode is not None:
-                fsext_file_entry = self._fsext_volume.get_file_entry_by_inode(inode)
-            elif location is not None:
-                fsext_file_entry = self._fsext_volume.get_file_entry_by_path(location)
-
-        except OSError as exception:
-            raise errors.BackEndError(exception)
-
-        if fsext_file_entry is None:
-            return None
-
-        return ext_file_entry.EXTFileEntry(
-            self._resolver_context, self, path_spec, fsext_file_entry=fsext_file_entry
-        )
-
     def GetEXTFileEntryByPathSpec(self, path_spec):
         """Retrieves the EXT file entry for a path specification.
 
@@ -158,6 +115,61 @@ class EXTFileSystem(file_system.FileSystem):
             raise errors.PathSpecError("Path specification missing location and inode.")
 
         return fsext_file_entry
+
+    def GetFileEntryByPathSpec(self, path_spec):
+        """Retrieves a file entry for a path specification.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          EXTFileEntry: file entry or None if not available.
+
+        Raises:
+          BackEndError: if the file entry cannot be opened.
+        """
+        # Opening a file by inode is faster than opening a file by location.
+        fsext_file_entry = None
+        location = getattr(path_spec, "location", None)
+        inode = getattr(path_spec, "inode", None)
+
+        if inode is not None:
+            is_root = inode == self.ROOT_DIRECTORY_INODE_NUMBER
+        else:
+            is_root = location == self.LOCATION_ROOT
+
+        if is_root:
+            try:
+                fsext_file_entry = self._fsext_volume.get_root_directory()
+            except OSError as exception:
+                raise errors.BackEndError(exception)
+
+            if fsext_file_entry is None:
+                return None
+
+            return ext_file_entry.EXTFileEntry(
+                self._resolver_context,
+                self,
+                path_spec,
+                fsext_file_entry=fsext_file_entry,
+                is_root=True,
+            )
+
+        try:
+            if inode is not None:
+                fsext_file_entry = self._fsext_volume.get_file_entry_by_inode(inode)
+            elif location is not None:
+                fsext_file_entry = self._fsext_volume.get_file_entry_by_path(location)
+
+        except OSError as exception:
+            raise errors.BackEndError(exception)
+
+        if fsext_file_entry is None:
+            return None
+
+        return ext_file_entry.EXTFileEntry(
+            self._resolver_context, self, path_spec, fsext_file_entry=fsext_file_entry
+        )
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

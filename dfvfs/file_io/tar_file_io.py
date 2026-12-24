@@ -4,6 +4,7 @@
 # beyond the file size, hence it is wrapped in an instance of file_io.FileIO.
 
 import os
+import tarfile
 
 from dfvfs.file_io import file_io
 from dfvfs.resolver import resolver
@@ -91,9 +92,11 @@ class TARFile(file_io.FileIO):
         if size is None or self._current_offset + size > self._size:
             size = self._size - self._current_offset
 
-        self._tar_ext_file.seek(self._current_offset, os.SEEK_SET)
-
-        data = self._tar_ext_file.read(size)
+        try:
+            self._tar_ext_file.seek(self._current_offset, os.SEEK_SET)
+            data = self._tar_ext_file.read(size)
+        except (EOFError, tarfile.ReadError) as exception:
+            raise OSError(f"Unable to read TAR file with error: {exception!s}")
 
         # It is possible the that returned data size is not the same as the
         # requested data size. At this layer we don't care and this discrepancy

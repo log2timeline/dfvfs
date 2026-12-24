@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the file system implementation using pyfsfat."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import fat_file_system
@@ -13,6 +15,8 @@ from tests import test_lib as shared_test_lib
 
 class FATFileSystemTest(shared_test_lib.BaseTestCase):
     """Tests the FAT file entry."""
+
+    # pylint: disable=protected-access
 
     _IDENTIFIER_PASSWORDS_TXT = 0x1A80
 
@@ -110,6 +114,16 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetFileEntryByPathSpec(path_spec)
         self.assertIsNone(file_entry)
 
+        # Missing location paired with root identifier returns None.
+        missing_with_root_id = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAT,
+            identifier=file_system._root_directory_identifier,
+            location="\\bogus.txt",
+            parent=self._raw_path_spec,
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(missing_with_root_id))
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(missing_with_root_id))
+
     # TODO: add tests for GetFATFileEntryByPathSpec function.
 
     def testGetRootFileEntry(self):
@@ -124,6 +138,46 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetRootFileEntry()
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
+
+    def testEdgeCasesAndErrors(self):
+        """Tests FATFileSystem error handling and GetFATFileEntryByPathSpec."""
+        file_system = fat_file_system.FATFileSystem(
+            self._resolver_context, self._fat_path_spec
+        )
+        file_system.Open()
+
+        identifier_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAT,
+            identifier=self._IDENTIFIER_PASSWORDS_TXT,
+            parent=self._raw_path_spec,
+        )
+        self.assertTrue(file_system.FileEntryExistsByPathSpec(identifier_path_spec))
+        self.assertIsNotNone(
+            file_system.GetFATFileEntryByPathSpec(identifier_path_spec)
+        )
+
+        location_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAT,
+            location="\\passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        self.assertIsNotNone(file_system.GetFATFileEntryByPathSpec(location_path_spec))
+
+        with self.assertRaises(errors.PathSpecError):
+            file_system.GetFATFileEntryByPathSpec(types.SimpleNamespace())
+
+        def _FailVolume(*_args):
+            """Raises OSError."""
+            raise OSError("fat io error")
+
+        file_system._fsfat_volume = types.SimpleNamespace(
+            get_file_entry_by_path=_FailVolume,
+            get_file_entry_by_identifier=_FailVolume,
+        )
+        with self.assertRaises(errors.BackEndError):
+            file_system.FileEntryExistsByPathSpec(location_path_spec)
+        with self.assertRaises(errors.BackEndError):
+            file_system.GetFileEntryByPathSpec(location_path_spec)
 
 
 if __name__ == "__main__":
