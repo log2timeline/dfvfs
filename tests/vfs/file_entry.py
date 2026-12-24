@@ -432,7 +432,9 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
         )
 
         # Relative symbolic link target requires a parent location.
-        no_location_spec = fake_path_spec.FakePathSpec(location="/")
+        no_location_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
         no_location_spec.location = None
         no_location_entry = _RichFileEntry(
             self._resolver_context, self._file_system, no_location_spec
@@ -445,7 +447,9 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
         located_entry = _RichFileEntry(
             self._resolver_context,
             self._file_system,
-            fake_path_spec.FakePathSpec(location="/sub/link"),
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAKE, location="/sub/link"
+            ),
         )
         self.assertEqual(
             located_entry._ResolveSymbolicLinkTarget("target.txt"), "/sub/target.txt"

@@ -357,15 +357,16 @@ class FakeFileEntryTest(shared_test_lib.BaseTestCase):
     def testEdgeCasesAndErrors(self):
         """Tests FakeFileEntry error paths, missing location, and GetParentFileEntry."""
         # _GetDirectory on non-dir returns None; GetFileObject on dir raises OSError.
-        file_path_spec = fake_path_spec.FakePathSpec(
-            location="/test_data/testdir_fake/file1.txt"
+        file_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE,
+            location="/test_data/testdir_fake/file1.txt",
         )
         file_entry = self._file_system.GetFileEntryByPathSpec(file_path_spec)
         self.assertIsNone(file_entry._GetDirectory())
         self.assertIsNone(file_entry.GetFileObject(data_stream_name="ads"))
 
-        directory_path_spec = fake_path_spec.FakePathSpec(
-            location="/test_data/testdir_fake"
+        directory_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/test_data/testdir_fake"
         )
         directory_entry = self._file_system.GetFileEntryByPathSpec(directory_path_spec)
         with self.assertRaises(OSError):
@@ -387,7 +388,9 @@ class FakeFileEntryTest(shared_test_lib.BaseTestCase):
         child_of_root = fake_file_entry.FakeFileEntry(
             self._resolver_context,
             self._file_system,
-            fake_path_spec.FakePathSpec(location="/test_data"),
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAKE, location="/test_data"
+            ),
         )
         parent = child_of_root.GetParentFileEntry()
         self.assertIsNotNone(parent)
