@@ -66,8 +66,14 @@ class FATFileSystem(file_system.FileSystem):
             return None, {}
 
         sub_file_entry_indexes = {}
-        for index, sub_file_entry in enumerate(fsfat_file_entry.sub_file_entries):
-            sub_file_entry_indexes.setdefault(sub_file_entry.name, index)
+        for index in range(fsfat_file_entry.number_of_sub_file_entries):
+            try:
+                sub_file_entry = fsfat_file_entry.get_sub_file_entry(index)
+                sub_file_entry_indexes.setdefault(sub_file_entry.name, index)
+            except OSError:
+                # A file entry that cannot be read must not prevent access to the
+                # other file entries in the directory.
+                continue
 
         if len(self._directories_cache) >= self._MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES:
             self._directories_cache.popitem(last=False)
@@ -89,10 +95,18 @@ class FATFileSystem(file_system.FileSystem):
           pyfsfat.file_entry: FAT file entry or None if not available.
         """
         parent_location, _, name = location.rpartition(self.PATH_SEPARATOR)
-        if name and location.startswith(self.PATH_SEPARATOR):
+        # Note that a location with an empty path segment is not supported.
+        if (
+            name
+            and location.startswith(self.PATH_SEPARATOR)
+            and not parent_location.endswith(self.PATH_SEPARATOR)
+        ):
             fsfat_file_entry, sub_file_entry_indexes = self._GetDirectoryByLocation(
                 parent_location or self.LOCATION_ROOT
             )
+            if fsfat_file_entry is None:
+                return None
+
             sub_file_entry_index = sub_file_entry_indexes.get(name)
             if sub_file_entry_index is not None:
                 return fsfat_file_entry.get_sub_file_entry(sub_file_entry_index)

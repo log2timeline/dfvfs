@@ -4,7 +4,6 @@
 import os
 import types
 import unittest
-import unittest.mock
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
@@ -42,6 +41,41 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         """Cleans up the needed objects used throughout the test."""
         self._resolver_context.Empty()
 
+    def testInternalGetDirectoryByLocation(self):
+        """Tests the _GetDirectoryByLocation function."""
+        file_system = fat_file_system.FATFileSystem(
+            self._resolver_context, self._fat_path_spec
+        )
+        file_system.Open()
+
+        fsfat_file_entry, sub_file_entry_indexes = file_system._GetDirectoryByLocation(
+            "\\a_directory"
+        )
+        self.assertEqual(fsfat_file_entry.name, "a_directory")
+        self.assertIn("another_file", sub_file_entry_indexes)
+
+        fsfat_file_entry, sub_file_entry_indexes = file_system._GetDirectoryByLocation(
+            "\\bogus"
+        )
+        self.assertIsNone(fsfat_file_entry)
+        self.assertEqual(sub_file_entry_indexes, {})
+
+        # Test with a file entry that cannot be read.
+        def _GetSubFileEntry(index):
+            if index == 0:
+                raise OSError("Unable to retrieve sub file entry")
+            return types.SimpleNamespace(name=f"file{index:d}")
+
+        directory = types.SimpleNamespace(
+            get_sub_file_entry=_GetSubFileEntry, number_of_sub_file_entries=3
+        )
+        file_system._directories_cache.clear()
+        file_system._fsfat_volume = types.SimpleNamespace(
+            get_file_entry_by_path=lambda location: directory
+        )
+        _, sub_file_entry_indexes = file_system._GetDirectoryByLocation("\\")
+        self.assertEqual(sub_file_entry_indexes, {"file1": 1, "file2": 2})
+
     def testInternalGetFATFileEntryByLocation(self):
         """Tests the _GetFATFileEntryByLocation function."""
         file_system = fat_file_system.FATFileSystem(
@@ -74,18 +108,20 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
             "\\a_directory\\bogus",
             "\\bogus\\another_file",
             "\\passwords.txt\\bogus",
+            "\\\\passwords.txt",
+            "\\a_directory\\\\another_file",
         ):
             self.assertIsNone(file_system._GetFATFileEntryByLocation(location))
 
-        with unittest.mock.patch.object(
-            file_system, "_MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES", 1
-        ):
-            file_system._directories_cache.clear()
-            fsfat_file_entry = file_system._GetFATFileEntryByLocation(
-                "\\a_directory\\another_file"
-            )
-            self.assertEqual(fsfat_file_entry.name, "another_file")
-            self.assertEqual(list(file_system._directories_cache), ["\\a_directory"])
+        # Test with a cache of a single directory.
+        setattr(file_system, "_MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES", 1)
+        file_system._directories_cache.clear()
+
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(
+            "\\a_directory\\another_file"
+        )
+        self.assertEqual(fsfat_file_entry.name, "another_file")
+        self.assertEqual(list(file_system._directories_cache), ["\\a_directory"])
 
         file_system._Close()
         self.assertEqual(len(file_system._directories_cache), 0)
