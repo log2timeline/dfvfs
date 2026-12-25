@@ -199,7 +199,8 @@ class FileSystem:
         """Joins the path segments into a path.
 
         Args:
-          path_segments (list[str]): path segments.
+          path_segments (list[str]): path segments, where None and empty path
+              segments are ignored.
 
         Returns:
           str: joined path segments prefixed with the path separator.
@@ -223,9 +224,10 @@ class FileSystem:
         # This is an optimized way to combine the path segments into a single path
         # and combine multiple successive path separators to one.
 
-        # Split all the path segments based on the path (segment) separator.
+        # Split all the path segments based on the path (segment) separator and
+        # ignore None and empty path segments.
         path_segments = [
-            segment.split(self.PATH_SEPARATOR) for segment in path_segments
+            segment.split(self.PATH_SEPARATOR) for segment in path_segments if segment
         ]
 
         # Flatten the sublists into one list.

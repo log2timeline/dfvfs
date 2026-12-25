@@ -185,13 +185,15 @@ class OSFileSystem(file_system.FileSystem):
         """Joins the path segments into a path.
 
         Args:
-          path_segments (list[str]): path segments.
+          path_segments (list[str]): path segments, where None and empty path
+              segments are ignored.
 
         Returns:
           str: joined path segments prefixed with the path separator.
         """
-        # Make a copy so we do not mutate the caller's list on Windows.
-        path_segments = list(path_segments)
+        # Remove None and empty path segments. This also makes a copy so we do not
+        # mutate the caller's list on Windows.
+        path_segments = [segment for segment in path_segments if segment]
 
         # For paths on Windows we need to make sure to handle the first path
         # segment correctly.

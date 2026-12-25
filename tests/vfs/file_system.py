@@ -63,6 +63,36 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
         path = test_file_system.JoinPath(["/test1///test2", "test3"])
         self.assertEqual(path, expected_path)
 
+    def testJoinPathWithSpecialPathSegments(self):
+        """Test the join path functionality with special path segments."""
+        path_spec = fake_path_spec.FakePathSpec(location="/")
+
+        test_file_system = TestFileSystem(self._resolver_context, path_spec)
+
+        # None and empty path segments are ignored.
+        path = test_file_system.JoinPath([None, "test1", None, "test2", None])
+        self.assertEqual(path, "/test1/test2")
+
+        path = test_file_system.JoinPath(["", "test1", "", "test2", ""])
+        self.assertEqual(path, "/test1/test2")
+
+        path = test_file_system.JoinPath([None])
+        self.assertEqual(path, "/")
+
+        path = test_file_system.JoinPath([""])
+        self.assertEqual(path, "/")
+
+        path = test_file_system.JoinPath([])
+        self.assertEqual(path, "/")
+
+        # "." and ".." path segments are preserved since storage media and
+        # archive formats can contain them as literal names.
+        path = test_file_system.JoinPath([".", "test1", ".", "test2", "."])
+        self.assertEqual(path, "/./test1/./test2/.")
+
+        path = test_file_system.JoinPath(["..", "test1", "..", "test2", ".."])
+        self.assertEqual(path, "/../test1/../test2/..")
+
     def testJoinPathFastPath(self):
         """Test the join path fast path against the generic implementation."""
         path_spec = fake_path_spec.FakePathSpec(location="/")
@@ -72,7 +102,9 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
         def _ReferenceJoinPath(path_segments):
             """Joins path segments without the fast path."""
             separator = test_file_system.PATH_SEPARATOR
-            path_segments = [segment.split(separator) for segment in path_segments]
+            path_segments = [
+                segment.split(separator) for segment in path_segments if segment
+            ]
             path_segments = [
                 element for sublist in path_segments for element in sublist
             ]
@@ -80,6 +112,7 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
             return "".join([separator, separator.join(path_segments)])
 
         values = [
+            None,
             "",
             "/",
             "//",
