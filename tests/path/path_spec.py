@@ -33,6 +33,18 @@ class PathSpecTest(test_lib.PathSpecTestCase):
         with self.assertRaises(ValueError):
             path_spec.PathSpec()
 
+    def testEqualAndHash(self):
+        """Tests the __eq__ and __hash__ functions."""
+        test_path_spec = TestPathSpec(parent=TestPathSpec())
+        same_path_spec = TestPathSpec(parent=TestPathSpec())
+        other_path_spec = TestPathSpec()
+
+        self.assertEqual(test_path_spec, test_path_spec)
+        self.assertEqual(test_path_spec, same_path_spec)
+        self.assertEqual(hash(test_path_spec), hash(same_path_spec))
+        self.assertNotEqual(test_path_spec, other_path_spec)
+        self.assertNotEqual(test_path_spec, test_path_spec.comparable)
+
     def testEqualityAndHashPreventNewlineCollision(self):
         """Tests __eq__ and __hash__ reject newline-injected comparable collisions."""
         parent = TestPathSpec()

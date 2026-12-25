@@ -45,6 +45,9 @@ class PathSpec:
 
     def __eq__(self, other):
         """Determines if the path specification is equal to the other."""
+        if self is other:
+            return True
+
         return (
             isinstance(other, PathSpec)
             and self.GetComparableTuple() == other.GetComparableTuple()
