@@ -58,6 +58,38 @@ class TextFileTest(shared_test_lib.BaseTestCase):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
 
+    def testMaximumReadBufferSize(self):
+        """Test the maximum read buffer size class constant."""
+        self.assertEqual(text_file.TextFile.MAXIMUM_READ_BUFFER_SIZE, 16 * 1024 * 1024)
+
+        # The private name is kept for backwards compatibility.
+        # pylint: disable=protected-access
+        self.assertEqual(
+            text_file.TextFile._MAXIMUM_READ_BUFFER_SIZE,
+            text_file.TextFile.MAXIMUM_READ_BUFFER_SIZE,
+        )
+
+        test_path = self._GetTestFilePath(["another_file"])
+        self._SkipIfPathNotExists(test_path)
+
+        test_os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        file_object = resolver.Resolver.OpenFileObject(
+            test_os_path_spec, resolver_context=self._resolver_context
+        )
+
+        try:
+            text_file_object = text_file.TextFile(file_object)
+
+            with self.assertRaises(ValueError):
+                text_file_object.readline(
+                    size=text_file.TextFile.MAXIMUM_READ_BUFFER_SIZE + 1
+                )
+
+        finally:
+            file_object.close()
+
     def testReadline(self):
         """Test the readline() function."""
         test_path = self._GetTestFilePath(["another_file"])
@@ -279,7 +311,7 @@ class TextFileTest(shared_test_lib.BaseTestCase):
         data = "".join(expected_lines).encode("utf-8")
 
         text_file_object = text_file.TextFile(TestFileObject(data))
-        text_file_object._MAXIMUM_READ_BUFFER_SIZE = 4099
+        text_file_object.MAXIMUM_READ_BUFFER_SIZE = 4099
 
         self.assertEqual(list(text_file_object), expected_lines)
         self.assertEqual(text_file_object.get_offset(), len(data))
@@ -291,7 +323,7 @@ class TextFileTest(shared_test_lib.BaseTestCase):
 
         # Unbounded readline() raises OSError if a line exceeds _MAXIMUM_LINE_SIZE.
         capped_text_file = text_file.TextFile(TestFileObject(b"A" * 128))
-        capped_text_file._MAXIMUM_READ_BUFFER_SIZE = 16
+        capped_text_file.MAXIMUM_READ_BUFFER_SIZE = 16
         capped_text_file._MAXIMUM_LINE_SIZE = 32
         with self.assertRaises(OSError):
             capped_text_file.readline()
@@ -329,7 +361,7 @@ class TextFileTest(shared_test_lib.BaseTestCase):
                 context_text_file.readline(size=-1)
             with self.assertRaises(ValueError):
                 context_text_file.readline(
-                    size=text_file.TextFile._MAXIMUM_READ_BUFFER_SIZE + 1
+                    size=text_file.TextFile.MAXIMUM_READ_BUFFER_SIZE + 1
                 )
 
     def testShortReadsSplitCRLFUTF16AndEmptyDecode(self):
@@ -348,7 +380,7 @@ class TextFileTest(shared_test_lib.BaseTestCase):
         # CRLF straddling a read buffer boundary is split properly.
         crlf_data = b"abcd\r\nefgh\r\n"
         crlf_text = text_file.TextFile(TestFileObject(crlf_data), end_of_line="\r\n")
-        crlf_text._MAXIMUM_READ_BUFFER_SIZE = 5
+        crlf_text.MAXIMUM_READ_BUFFER_SIZE = 5
         self.assertEqual(crlf_text.readlines(), ["abcd\r\n", "efgh\r\n"])
 
         # UTF-16-LE characters whose bytes contain 0x0a 0x00 at an odd offset
@@ -376,7 +408,7 @@ class TextFileTest(shared_test_lib.BaseTestCase):
 
         # readline(size) respects size even when _lines_buffer already holds bytes.
         buffered_text = text_file.TextFile(TestFileObject(b"line1\nabcdefghij\n"))
-        buffered_text._MAXIMUM_READ_BUFFER_SIZE = 10
+        buffered_text.MAXIMUM_READ_BUFFER_SIZE = 10
         self.assertEqual(buffered_text.readline(), "line1\n")
         self.assertEqual(buffered_text.readline(size=2), "ab")
         self.assertEqual(buffered_text.readline(size=2), "cd")
@@ -411,7 +443,7 @@ class TextFileTest(shared_test_lib.BaseTestCase):
         # Multi-chunk single line without EOL reads completely without corruption.
         long_line = b"x" * 25000
         long_text = text_file.TextFile(TestFileObject(long_line))
-        long_text._MAXIMUM_READ_BUFFER_SIZE = 1024
+        long_text.MAXIMUM_READ_BUFFER_SIZE = 1024
         self.assertEqual(long_text.readline(), "x" * 25000)
 
         # UTF-8-SIG encoding strips the leading BOM and splits lines cleanly.
@@ -443,7 +475,7 @@ class TextFileTest(shared_test_lib.BaseTestCase):
         utf16_straddle = text_file.TextFile(
             TestFileObject("ab\ncd\n".encode("utf-16-le")), encoding="utf-16-le"
         )
-        utf16_straddle._MAXIMUM_READ_BUFFER_SIZE = 5
+        utf16_straddle.MAXIMUM_READ_BUFFER_SIZE = 5
         self.assertEqual(utf16_straddle.readlines(), ["ab\n", "cd\n"])
 
 
