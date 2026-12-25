@@ -140,7 +140,9 @@ class FakeFileSystemTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNone(file_system.GetFileEntryByPath(None))
         for bad_location in (b"/norm_dir", 123):
-            bad_spec = fake_path_spec.FakePathSpec(location=bad_location)
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAKE, location=bad_location
+            )
             self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
             self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
             self.assertEqual(file_system.GetChildPaths(bad_location), [])
