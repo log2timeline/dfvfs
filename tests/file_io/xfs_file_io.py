@@ -168,13 +168,13 @@ class XFSFileTest(shared_test_lib.BaseTestCase):
             xfs_file_io.XFSFile(self._resolver_context, missing_path_spec).Open()
 
         # Opening a directory raises OSError.
-        dir_path_spec = path_spec_factory.Factory.NewPathSpec(
+        directory_path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_XFS,
             location="/a_directory",
             parent=self._raw_path_spec,
         )
         with self.assertRaises(OSError):
-            xfs_file_io.XFSFile(self._resolver_context, dir_path_spec).Open()
+            xfs_file_io.XFSFile(self._resolver_context, directory_path_spec).Open()
 
         original_open_file_system = resolver.Resolver.OpenFileSystem
         resolver.Resolver.OpenFileSystem = classmethod(

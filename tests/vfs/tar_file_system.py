@@ -421,17 +421,17 @@ class TARFileSystemTest(shared_test_lib.BaseTestCase):
                 self.assertIsNotNone(file_entry)
                 self.assertTrue(file_entry.IsFile())
 
-                dir_entry = zip_fs.GetFileEntryByPathSpec(
+                directory_entry = zip_fs.GetFileEntryByPathSpec(
                     path_spec_factory.Factory.NewPathSpec(
                         definitions.TYPE_INDICATOR_ZIP,
                         location="/both/",
                         parent=zip_parent,
                     )
                 )
-                self.assertIsNotNone(dir_entry)
-                self.assertTrue(dir_entry.IsDirectory())
+                self.assertIsNotNone(directory_entry)
+                self.assertTrue(directory_entry.IsDirectory())
                 self.assertEqual(
-                    [entry.name for entry in dir_entry.sub_file_entries],
+                    [entry.name for entry in directory_entry.sub_file_entries],
                     ["nested.txt"],
                 )
                 self.assertTrue(

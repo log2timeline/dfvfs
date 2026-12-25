@@ -10,16 +10,6 @@ class QCOWFile(file_object_io.DifferentialImageFileObjectIO):
 
     _PARENT_FILENAME_ERROR = "Unsupported backing filename."
 
-    @property
-    def _parent_qcow_files(self):
-        """list[pyqcow.file]: opened parent QCOW file objects."""
-        return self._parent_files
-
-    @_parent_qcow_files.setter
-    def _parent_qcow_files(self, value):
-        """Sets the list of opened parent QCOW file objects."""
-        self._parent_files = value
-
     def _GetRawParentFilename(self, native_file):
         """Retrieves the raw backing filename from a QCOW file object.
 

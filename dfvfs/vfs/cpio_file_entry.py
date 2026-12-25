@@ -271,13 +271,17 @@ class CPIOFileEntry(file_entry.FileEntry):
             and not parent_entry.IsDirectory()
             and parent_location != self._file_system.PATH_SEPARATOR
         ):
-            dir_location = f"{parent_location:s}{self._file_system.PATH_SEPARATOR:s}"
-            dir_path_spec = cpio_path_spec.CPIOPathSpec(
-                location=dir_location, parent=parent_path_spec
+            directory_location = (
+                f"{parent_location:s}{self._file_system.PATH_SEPARATOR:s}"
             )
-            dir_entry = self._file_system.GetFileEntryByPathSpec(dir_path_spec)
-            if dir_entry is not None:
-                return dir_entry
+            directory_path_spec = cpio_path_spec.CPIOPathSpec(
+                location=directory_location, parent=parent_path_spec
+            )
+            directory_entry = self._file_system.GetFileEntryByPathSpec(
+                directory_path_spec
+            )
+            if directory_entry is not None:
+                return directory_entry
 
         return parent_entry
 

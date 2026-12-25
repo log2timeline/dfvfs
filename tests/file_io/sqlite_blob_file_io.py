@@ -353,14 +353,14 @@ class SQLiteBlobFileWithIndexTest(test_lib.SyslogTestCase):
                     "INSERT INTO texts (body) VALUES (?)", ("abcde\u00e9\u00e9",)
                 )
                 utf16_connection.execute(
-                    "CREATE TABLE user_rowid (_rowid_ TEXT, body BLOB)"
+                    "CREATE TABLE user_row_identifier (_rowid_ TEXT, body BLOB)"
                 )
                 utf16_connection.execute(
-                    "INSERT INTO user_rowid (_rowid_, body) VALUES (?, ?)",
+                    "INSERT INTO user_row_identifier (_rowid_, body) VALUES (?, ?)",
                     ("dup", b"first"),
                 )
                 utf16_connection.execute(
-                    "INSERT INTO user_rowid (_rowid_, body) VALUES (?, ?)",
+                    "INSERT INTO user_row_identifier (_rowid_, body) VALUES (?, ?)",
                     ("dup", b"second"),
                 )
                 utf16_connection.commit()
@@ -460,14 +460,14 @@ class SQLiteBlobFileWithIndexTest(test_lib.SyslogTestCase):
                 # by row_index uses WHERE _rowid_ = ? instead of OFFSET.
                 list(utf16_fs.GetRootFileEntry().sub_file_entries)
                 executed_queries.clear()
-                valid_rowid = sqlite_blob_file_io.SQLiteBlobFile(
+                valid_row_identifier = sqlite_blob_file_io.SQLiteBlobFile(
                     resolver_context, ascii_spec
                 )
-                valid_rowid.Open()
+                valid_row_identifier.Open()
                 try:
-                    self.assertEqual(valid_rowid.read(), b"abcdefghij")
+                    self.assertEqual(valid_row_identifier.read(), b"abcdefghij")
                 finally:
-                    valid_rowid.close()
+                    valid_row_identifier.close()
                 self.assertEqual(len(executed_queries), 1)
                 self.assertIn("WHERE _rowid_ = ?", executed_queries[0])
 
@@ -484,21 +484,21 @@ class SQLiteBlobFileWithIndexTest(test_lib.SyslogTestCase):
 
             # Table with a user-defined _rowid_ column containing duplicates
             # falls back to OFFSET instead of misusing WHERE _rowid_ = ?.
-            user_rowid_spec = path_spec_factory.Factory.NewPathSpec(
+            user_row_identifier_spec = path_spec_factory.Factory.NewPathSpec(
                 definitions.TYPE_INDICATOR_SQLITE_BLOB,
                 column_name="body",
                 parent=utf16_os_spec,
                 row_index=1,
-                table_name="user_rowid",
+                table_name="user_row_identifier",
             )
-            user_rowid_blob = sqlite_blob_file_io.SQLiteBlobFile(
-                resolver_context, user_rowid_spec
+            user_row_identifier_blob = sqlite_blob_file_io.SQLiteBlobFile(
+                resolver_context, user_row_identifier_spec
             )
-            user_rowid_blob.Open()
+            user_row_identifier_blob.Open()
             try:
-                self.assertEqual(user_rowid_blob.read(), b"second")
+                self.assertEqual(user_row_identifier_blob.read(), b"second")
             finally:
-                user_rowid_blob.close()
+                user_row_identifier_blob.close()
 
             resolver_context.Empty()
 

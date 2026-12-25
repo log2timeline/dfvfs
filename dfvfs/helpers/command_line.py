@@ -420,17 +420,7 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
         Raises:
           ScannerError: if a volume cannot be resolved from its identifier.
         """
-
-        def _VolumeSortKey(volume_identifier):
-            """Returns a numeric sort key safe for Unicode and oversized digits."""
-            digits = "".join(
-                character
-                for character in volume_identifier
-                if character.isascii() and character.isdigit()
-            ).lstrip("0")
-            return (len(digits), digits)
-
-        for volume_identifier in sorted(volume_identifiers, key=_VolumeSortKey):
+        for volume_identifier in sorted(volume_identifiers, key=self._VolumeSortKey):
             volume = volume_system.GetVolumeByIdentifier(volume_identifier)
             if not volume:
                 raise errors.ScannerError(
@@ -758,6 +748,23 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
             for character in text
             if ord(character) >= 0x20 and not 0x7F <= ord(character) <= 0x9F
         )
+
+    def _VolumeSortKey(self, volume_identifier):
+        """Determines a numeric sort key for a volume identifier.
+
+        Args:
+          volume_identifier (str): volume identifier.
+
+        Returns:
+          tuple[int, str]: numeric sort key safe for Unicode and oversized
+              digits.
+        """
+        digits = "".join(
+            character
+            for character in volume_identifier
+            if character.isascii() and character.isdigit()
+        ).lstrip("0")
+        return (len(digits), digits)
 
     def GetAPFSVolumeIdentifiers(self, volume_system, volume_identifiers):
         """Retrieves APFS volume identifiers.

@@ -421,7 +421,7 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                 symlink_mount_root = os.path.join(temp_directory, "symlink_mount_root")
                 os.symlink(mount_root, symlink_mount_root)
 
-                # Set up <dir_symlink>/../<escape_link> confinement test.
+                # Set up <directory_symlink>/../<escape_link> confinement test.
                 sub_dir = os.path.join(mount_root, "sub")
                 safe_dir = os.path.join(mount_root, "safe")
                 inner_dir = os.path.join(safe_dir, "inner")
@@ -478,7 +478,7 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                             symlink_spec, resolver_context=mount_context
                         )
 
-                    # <dir_symlink>/../<escape_link> resolves via real parent
+                    # <directory_symlink>/../<escape_link> resolves via real parent
                     # to /safe/benign.txt, never lexically to /sub/escape_link.
                     tricky_spec = os_path_spec.OSPathSpec(
                         location=(

@@ -141,7 +141,7 @@ class QCOWFileTest(test_lib.Ext2ImageFileTestCase):
                 qcow_file.Open()
                 self.assertEqual(qcow_file.get_size(), 1024)
                 # Two parent files opened: middle.qcow2 and base.qcow2.
-                self.assertEqual(len(qcow_file._parent_qcow_files), 2)
+                self.assertEqual(len(qcow_file._parent_files), 2)
                 qcow_file._Close()
                 qcow_file._is_open = False
                 # Main + 2 parents closed.
@@ -150,7 +150,7 @@ class QCOWFileTest(test_lib.Ext2ImageFileTestCase):
                 # Missing backing file returns silently without error.
                 orphan_file = qcow_file_io.QCOWFile(resolver_context, orphan_path_spec)
                 orphan_file.Open()
-                self.assertEqual(len(orphan_file._parent_qcow_files), 0)
+                self.assertEqual(len(orphan_file._parent_files), 0)
                 orphan_file._Close()
                 orphan_file._is_open = False
 
@@ -224,7 +224,7 @@ class QCOWFileTest(test_lib.Ext2ImageFileTestCase):
                 )
                 traversal_file = qcow_file_io.QCOWFile(resolver_context, traversal_spec)
                 traversal_file.Open()
-                self.assertEqual(len(traversal_file._parent_qcow_files), 0)
+                self.assertEqual(len(traversal_file._parent_files), 0)
                 traversal_file._Close()
                 traversal_file._is_open = False
 
@@ -249,7 +249,7 @@ class QCOWFileTest(test_lib.Ext2ImageFileTestCase):
                     self.assertEqual(
                         len(_FakeQCOWFile.closed_instances), expected_closes
                     )
-                    self.assertEqual(len(bad_file._parent_qcow_files), 0)
+                    self.assertEqual(len(bad_file._parent_files), 0)
             finally:
                 pyqcow.file = original_pyqcow_file
                 _FakeQCOWFile.backing_by_data = {}

@@ -18,7 +18,7 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
     MAXIMUM_BLOB_SIZE = 256 * 1024 * 1024
 
     # Maximum number of row_index -> _rowid_ entries cached per table.
-    _MAXIMUM_CACHED_ROWIDS_PER_TABLE = 100000
+    _MAXIMUM_CACHED_ROW_IDENTIFIERS_PER_TABLE = 100000
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file system.
@@ -31,8 +31,8 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
         self._database_object = None
         self._file_object = None
         self._is_utf16_encoding = None
-        self._rowids_by_table = {}
-        self._table_has_rowid = {}
+        self._row_identifiers_by_table = {}
+        self._table_has_row_identifier = {}
 
     def _Close(self):
         """Closes a file system.
@@ -46,8 +46,8 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
 
         self._file_object = None
         self._is_utf16_encoding = None
-        self._rowids_by_table = {}
-        self._table_has_rowid = {}
+        self._row_identifiers_by_table = {}
+        self._table_has_row_identifier = {}
 
     def _HasRowIdentifier(self, table_name):
         """Determines if a table exposes SQLite's internal _rowid_ column.
@@ -59,12 +59,12 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
           bool: True if the table supports _rowid_ lookups.
         """
         table_key = table_name.lower()
-        has_rowid = self._table_has_rowid.get(table_key)
-        if has_rowid is None:
-            has_rowid = False
+        has_row_identifier = self._table_has_row_identifier.get(table_key)
+        if has_row_identifier is None:
+            has_row_identifier = False
             if self._database_object and self._database_object.HasTable(table_name):
                 quoted_table_name = self._database_object.QuoteIdentifier(table_name)
-                has_user_rowid_column = False
+                has_user_row_identifier_column = False
                 try:
                     table_columns = self._database_object.Query(
                         f"PRAGMA table_xinfo({quoted_table_name:s})"
@@ -79,24 +79,24 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
                             isinstance(column_name, str)
                             and column_name.lower() == "_rowid_"
                         ):
-                            has_user_rowid_column = True
+                            has_user_row_identifier_column = True
                             break
                 except OSError:
-                    has_user_rowid_column = self._database_object.HasColumn(
+                    has_user_row_identifier_column = self._database_object.HasColumn(
                         table_name, "_rowid_"
                     )
 
-                if not has_user_rowid_column:
+                if not has_user_row_identifier_column:
                     try:
                         self._database_object.Query(
                             f"SELECT _rowid_ FROM {quoted_table_name:s} LIMIT 0"
                         )
-                        has_rowid = True
+                        has_row_identifier = True
                     except OSError:
-                        has_rowid = False
-            self._table_has_rowid[table_key] = has_rowid
+                        has_row_identifier = False
+            self._table_has_row_identifier[table_key] = has_row_identifier
 
-        return has_rowid
+        return has_row_identifier
 
     def _IsUTF16Encoding(self):
         """Determines if the SQLite database uses UTF-16 text encoding.
@@ -235,15 +235,17 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
                 and isinstance(row_index, int)
                 and row_index >= 0
             ):
-                rowid = self.GetRowIdentifier(table_name, row_index)
-                if rowid is not None:
+                row_identifier = self.GetRowIdentifier(table_name, row_index)
+                if row_identifier is not None:
                     query = (
                         f"SELECT typeof({quoted_column_name:s}), "
                         f"LENGTH(CAST({quoted_column_name:s} AS BLOB)) "
                         f"FROM {quoted_table_name:s} "
                         f"WHERE _rowid_ = ?"
                     )
-                    rows = self._database_object.Query(query, parameters=(rowid,))
+                    rows = self._database_object.Query(
+                        query, parameters=(row_identifier,)
+                    )
                 else:
                     query = (
                         f"SELECT typeof({quoted_column_name:s}), "
@@ -295,15 +297,15 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
                             text_query, parameters=(row_condition[2],)
                         )
                     else:
-                        rowid = self.GetRowIdentifier(table_name, row_index)
-                        if rowid is not None:
+                        row_identifier = self.GetRowIdentifier(table_name, row_index)
+                        if row_identifier is not None:
                             text_query = (
                                 f"SELECT {quoted_column_name:s} "
                                 f"FROM {quoted_table_name:s} "
                                 f"WHERE _rowid_ = ?"
                             )
                             text_rows = self._database_object.Query(
-                                text_query, parameters=(rowid,)
+                                text_query, parameters=(row_identifier,)
                             )
                         else:
                             text_query = (
@@ -433,49 +435,53 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
         quoted_column_name = self._database_object.QuoteIdentifier(column_name)
         quoted_table_name = self._database_object.QuoteIdentifier(table_name)
         is_utf16 = self._IsUTF16Encoding()
-        has_rowid = self._HasRowIdentifier(table_name)
-        if has_rowid:
+        has_row_identifier = self._HasRowIdentifier(table_name)
+        if has_row_identifier:
             query = (
                 f"SELECT _rowid_, typeof({quoted_column_name:s}), "
                 f"LENGTH(CAST({quoted_column_name:s} AS BLOB)) "
                 f"FROM {quoted_table_name:s}"
             )
-            rowid_map = self._rowids_by_table.setdefault(table_name.lower(), {})
+            row_identifier_map = self._row_identifiers_by_table.setdefault(
+                table_name.lower(), {}
+            )
         else:
             query = (
                 f"SELECT typeof({quoted_column_name:s}), "
                 f"LENGTH(CAST({quoted_column_name:s} AS BLOB)) "
                 f"FROM {quoted_table_name:s}"
             )
-            rowid_map = None
+            row_identifier_map = None
 
         try:
             for row_index, row in enumerate(self._database_object.IterQuery(query)):
-                if has_rowid:
+                if has_row_identifier:
                     if len(row) != 3:
                         continue
-                    rowid, value_type, value = row
+                    row_identifier, value_type, value = row
                 else:
                     if len(row) != 2:
                         continue
-                    rowid = None
+                    row_identifier = None
                     value_type, value = row
 
                 if value_type in (b"blob", "blob") and isinstance(value, int):
                     if (
-                        rowid_map is not None
-                        and rowid is not None
-                        and len(rowid_map) < self._MAXIMUM_CACHED_ROWIDS_PER_TABLE
+                        row_identifier_map is not None
+                        and row_identifier is not None
+                        and len(row_identifier_map)
+                        < self._MAXIMUM_CACHED_ROW_IDENTIFIERS_PER_TABLE
                     ):
-                        rowid_map[row_index] = rowid
+                        row_identifier_map[row_index] = row_identifier
                     yield row_index, value
                 elif value_type in (b"text", "text") and isinstance(value, int):
                     if (
-                        rowid_map is not None
-                        and rowid is not None
-                        and len(rowid_map) < self._MAXIMUM_CACHED_ROWIDS_PER_TABLE
+                        row_identifier_map is not None
+                        and row_identifier is not None
+                        and len(row_identifier_map)
+                        < self._MAXIMUM_CACHED_ROW_IDENTIFIERS_PER_TABLE
                     ):
-                        rowid_map[row_index] = rowid
+                        row_identifier_map[row_index] = row_identifier
                     if is_utf16:
                         yield row_index, 0 if value == 0 else None
                     else:
@@ -495,10 +501,10 @@ class SQLiteBlobFileSystem(file_system.FileSystem):
         """
         if not table_name:
             return None
-        rowids = self._rowids_by_table.get(table_name.lower())
-        if not rowids:
+        row_identifiers = self._row_identifiers_by_table.get(table_name.lower())
+        if not row_identifiers:
             return None
-        return rowids.get(row_index)
+        return row_identifiers.get(row_index)
 
     def HasColumn(self, table_name, column_name):
         """Determines if a specific column exists in the specified table.

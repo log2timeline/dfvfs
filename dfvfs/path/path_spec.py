@@ -74,10 +74,10 @@ class PathSpec:
             visited = {id(self)}
             current = self.parent
             while current is not None:
-                node_id = id(current)
-                if node_id in visited:
+                node_identifier = id(current)
+                if node_identifier in visited:
                     raise ValueError("Circular path specification parent reference.")
-                visited.add(node_id)
+                visited.add(node_identifier)
                 ancestors.append(current)
                 current = getattr(current, "parent", None)
 
@@ -111,10 +111,10 @@ class PathSpec:
         visited = set()
         current = self
         while current is not None:
-            node_id = id(current)
-            if node_id in visited:
+            node_identifier = id(current)
+            if node_identifier in visited:
                 raise ValueError("Circular path specification parent reference.")
-            visited.add(node_id)
+            visited.add(node_identifier)
             chain.append(current)
             current = current.parent
 
@@ -157,10 +157,10 @@ class PathSpec:
         visited = set()
         current = self
         while current is not None:
-            node_id = id(current)
-            if node_id in visited:
+            node_identifier = id(current)
+            if node_identifier in visited:
                 raise ValueError("Circular path specification parent reference.")
-            visited.add(node_id)
+            visited.add(node_identifier)
             chain.append(current)
             current = getattr(current, "parent", None)
 

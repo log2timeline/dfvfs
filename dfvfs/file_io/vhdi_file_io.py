@@ -8,16 +8,6 @@ from dfvfs.file_io import file_object_io
 class VHDIFile(file_object_io.DifferentialImageFileObjectIO):
     """File input/output (IO) object using pyvhdi."""
 
-    @property
-    def _parent_vhdi_files(self):
-        """list[pyvhdi.file]: opened parent VHDI file objects."""
-        return self._parent_files
-
-    @_parent_vhdi_files.setter
-    def _parent_vhdi_files(self, value):
-        """Sets the list of opened parent VHDI file objects."""
-        self._parent_files = value
-
     def _GetRawParentFilename(self, native_file):
         """Retrieves the raw parent filename from a VHDI file object.
 

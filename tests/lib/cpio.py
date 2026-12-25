@@ -503,7 +503,7 @@ class CPIOArchiveFileTest(shared_test_lib.BaseTestCase):
         # Colliding regular file 'foo' followed by directory 'foo' keeps the
         # regular file accessible via GetFileEntryByPath while GetFileEntries
         # yields every entry in archive order.
-        dir_foo_header = (
+        directory_foo_header = (
             b"070701"
             + b"00000002"  # inode
             + b"000041ed"  # S_IFDIR | 0o755
@@ -523,7 +523,7 @@ class CPIOArchiveFileTest(shared_test_lib.BaseTestCase):
         )
         colliding_archive = cpio.CPIOArchiveFile()
         colliding_archive.Open(
-            _BytesFile(file_foo + dir_foo_header + child_bar + trailer)
+            _BytesFile(file_foo + directory_foo_header + child_bar + trailer)
         )
         self.assertEqual(len(list(colliding_archive.GetFileEntries())), 3)
         foo_entry = colliding_archive.GetFileEntryByPath("foo")

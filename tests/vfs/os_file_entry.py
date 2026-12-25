@@ -312,7 +312,7 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
             self.assertIsNotNone(linked_file_entry)
             self.assertEqual(linked_file_entry.path_spec.location, target_path)
 
-            # Symlink traversing <dir_symlink>/.. resolves intermediate
+            # Symlink traversing <directory_symlink>/.. resolves intermediate
             # directory symlinks instead of collapsing lexically.
             safe_dir = os.path.join(temp_path, "safe")
             safe_inner = os.path.join(safe_dir, "inner")
@@ -387,7 +387,7 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
                 resolver.Resolver._OS_IS_WINDOWS = original_os_is_windows
                 os.path.realpath = original_realpath
 
-            # Mounted symlink traversing <outside_dir_symlink>/.. cannot hide a
+            # Mounted symlink traversing <outside_directory_symlink>/.. cannot hide a
             # mount escape behind lexical '..' collapse.
             mount_root = os.path.join(temp_path, "mount_root")
             outside_dir = os.path.join(temp_path, "outside")

@@ -37,6 +37,29 @@ class Context:
         self._file_system_cache = weakref.WeakValueDictionary()
         self._mount_points = {}
 
+    def _ContainsMount(self, root_value, mount_comparable):
+        """Determines if a cached key references a mount point.
+
+        Args:
+          root_value (object): cached key value.
+          mount_comparable (str): comparable representation of the mount point.
+
+        Returns:
+          bool: True if the cached key references the mount point.
+        """
+        stack = [root_value]
+        while stack:
+            value = stack.pop()
+            if isinstance(value, tuple):
+                if (
+                    len(value) in (2, 3)
+                    and value[0] == definitions.TYPE_INDICATOR_MOUNT
+                    and value[1] == mount_comparable
+                ):
+                    return True
+                stack.extend(value)
+        return False
+
     def _GetCredentialAttributeNames(self, path_spec):
         """Retrieves sorted credential attribute names for a path specification.
 
@@ -114,10 +137,10 @@ class Context:
                         current = mounted_path_spec
                         continue
 
-            node_id = id(current)
-            if node_id in visited_nodes:
+            node_identifier = id(current)
+            if node_identifier in visited_nodes:
                 raise ValueError("Circular path specification parent reference.")
-            visited_nodes.add(node_id)
+            visited_nodes.add(node_identifier)
 
             get_own_comparable_key = getattr(current, "GetOwnComparableKey", None)
             if get_own_comparable_key is not None:
@@ -205,22 +228,12 @@ class Context:
             f"identifier: {mount_point:s}\n"
         )
 
-        def _ContainsMount(root_value):
-            stack = [root_value]
-            while stack:
-                value = stack.pop()
-                if isinstance(value, tuple):
-                    if (
-                        len(value) in (2, 3)
-                        and value[0] == definitions.TYPE_INDICATOR_MOUNT
-                        and value[1] == mount_comparable
-                    ):
-                        return True
-                    stack.extend(value)
-            return False
-
         for cache in (self._file_object_cache, self._file_system_cache):
-            stale_keys = [key for key in list(cache.keys()) if _ContainsMount(key)]
+            stale_keys = [
+                key
+                for key in list(cache.keys())
+                if self._ContainsMount(key, mount_comparable)
+            ]
             for key in stale_keys:
                 cache.pop(key, None)
 

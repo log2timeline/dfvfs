@@ -127,7 +127,7 @@ class FakeFileSystemTest(shared_test_lib.BaseTestCase):
             file_system.AddFileEntry("/")
         with self.assertRaises(ValueError):
             file_system.AddFileEntry(
-                "/dir_with_data",
+                "/directory_with_data",
                 file_entry_type=definitions.FILE_ENTRY_TYPE_DIRECTORY,
                 file_data=b"data",
             )

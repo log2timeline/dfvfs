@@ -53,10 +53,8 @@ class SQLiteBlobPathSpec(path_spec.PathSpec):
         if row_condition is not None:
             if not isinstance(row_condition, tuple) or len(row_condition) != 3:
                 raise ValueError(
-                    (
-                        "Unsupported row_condition not a tuple in the form: "
-                        "(column_name, operator, value)."
-                    )
+                    "Unsupported row_condition not a tuple in the form: "
+                    "(column_name, operator, value)."
                 )
             try:
                 hash(row_condition)

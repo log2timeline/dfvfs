@@ -61,7 +61,9 @@ class DirectoryTest(shared_test_lib.BaseTestCase):
         parent_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_FAKE, location="/disk.raw"
         )
-        dir_spec = ext_path_spec.EXTPathSpec(inode=2, location="/", parent=parent_spec)
+        directory_spec = ext_path_spec.EXTPathSpec(
+            inode=2, location="/", parent=parent_spec
+        )
         native_dir = types.SimpleNamespace(
             sub_file_entries=[
                 types.SimpleNamespace(name=None, identifier=3),
@@ -69,7 +71,7 @@ class DirectoryTest(shared_test_lib.BaseTestCase):
                 types.SimpleNamespace(name="valid.txt", identifier=5),
             ]
         )
-        sub_directory = _TestSubDirectory(self._file_system, dir_spec, native_dir)
+        sub_directory = _TestSubDirectory(self._file_system, directory_spec, native_dir)
         entries = list(sub_directory.entries)
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0].location, "/valid.txt")

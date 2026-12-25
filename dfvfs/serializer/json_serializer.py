@@ -289,10 +289,10 @@ class _PathSpecJsonEncoder(json.JSONEncoder):
             visited = set()
             current = value
             while current is not None:
-                node_id = id(current)
-                if node_id in visited:
+                node_identifier = id(current)
+                if node_identifier in visited:
                     raise ValueError("Circular Keramics VFS location parent reference.")
-                visited.add(node_id)
+                visited.add(node_identifier)
                 if len(chain) >= _MAXIMUM_PARENT_DEPTH:
                     raise ValueError(
                         "Maximum Keramics VFS location layer depth exceeded."
@@ -355,10 +355,10 @@ class _PathSpecJsonEncoder(json.JSONEncoder):
         while current is not None:
             if not isinstance(current, path_spec.PathSpec):
                 raise TypeError
-            node_id = id(current)
-            if node_id in visited:
+            node_identifier = id(current)
+            if node_identifier in visited:
                 raise ValueError("Circular path specification parent reference.")
-            visited.add(node_id)
+            visited.add(node_identifier)
             chain.append(current)
             current = current.parent if current.HasParent() else None
 
@@ -405,10 +405,10 @@ class JsonPathSpecSerializer(serializer.PathSpecSerializer):
         visited = set()
         current = path_spec_object
         while current is not None:
-            node_id = id(current)
-            if node_id in visited:
+            node_identifier = id(current)
+            if node_identifier in visited:
                 raise ValueError("Circular path specification parent reference.")
-            visited.add(node_id)
+            visited.add(node_identifier)
             depth += 1
             if depth > cls._MAXIMUM_PARENT_DEPTH:
                 raise ValueError("Maximum path specification nesting depth exceeded.")

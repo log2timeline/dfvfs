@@ -99,9 +99,9 @@ class ResolverTest(shared_test_lib.BaseTestCase):
             ) as temp_directory:
                 real_dir = os.path.join(temp_directory, "real_dir")
                 os.mkdir(real_dir)
-                dir_link = os.path.join(temp_directory, "dir_link")
+                directory_link = os.path.join(temp_directory, "directory_link")
                 try:
-                    os.symlink(real_dir, dir_link)
+                    os.symlink(real_dir, directory_link)
                     has_symlink = True
                 except (AttributeError, NotImplementedError, OSError):
                     has_symlink = False
@@ -120,7 +120,7 @@ class ResolverTest(shared_test_lib.BaseTestCase):
                         no_slash_entry = resolver.Resolver.OpenFileEntry(
                             path_spec_factory.Factory.NewPathSpec(
                                 definitions.TYPE_INDICATOR_OS,
-                                location=f"{os.path.sep:s}dir_link",
+                                location=f"{os.path.sep:s}directory_link",
                                 parent=mount_spec,
                             ),
                             resolver_context=self._resolver_context,
@@ -130,7 +130,7 @@ class ResolverTest(shared_test_lib.BaseTestCase):
                         slash_entry = resolver.Resolver.OpenFileEntry(
                             path_spec_factory.Factory.NewPathSpec(
                                 definitions.TYPE_INDICATOR_OS,
-                                location=f"{os.path.sep:s}dir_link{os.path.sep:s}",
+                                location=f"{os.path.sep:s}directory_link{os.path.sep:s}",
                                 parent=mount_spec,
                             ),
                             resolver_context=self._resolver_context,

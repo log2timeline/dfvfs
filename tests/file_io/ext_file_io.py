@@ -168,13 +168,13 @@ class EXTFileTest(shared_test_lib.BaseTestCase):
             ext_file_io.EXTFile(self._resolver_context, missing_path_spec).Open()
 
         # Opening a directory raises OSError.
-        dir_path_spec = path_spec_factory.Factory.NewPathSpec(
+        directory_path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_EXT,
             location="/a_directory",
             parent=self._raw_path_spec,
         )
         with self.assertRaises(OSError):
-            ext_file_io.EXTFile(self._resolver_context, dir_path_spec).Open()
+            ext_file_io.EXTFile(self._resolver_context, directory_path_spec).Open()
 
         original_open_file_system = resolver.Resolver.OpenFileSystem
         resolver.Resolver.OpenFileSystem = classmethod(

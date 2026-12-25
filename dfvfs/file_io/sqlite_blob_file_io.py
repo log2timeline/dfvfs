@@ -124,37 +124,37 @@ class SQLiteBlobFile(file_io.FileIO):
             quoted_column_name = database_object.QuoteIdentifier(column_name)
             quoted_table_name = database_object.QuoteIdentifier(table_name)
             if is_utf16:
-                case_expr = (
+                case_expression = (
                     f"CASE WHEN (typeof({quoted_column_name:s}) = 'text' AND "
                     f"LENGTH(CAST({quoted_column_name:s} AS BLOB)) <= ?) OR "
                     f"(typeof({quoted_column_name:s}) = 'blob' AND "
                     f"LENGTH(CAST({quoted_column_name:s} AS BLOB)) <= ?) "
                     f"THEN {quoted_column_name:s} ELSE NULL END"
                 )
-                size_params = (self._MAXIMUM_BLOB_SIZE * 2, self._MAXIMUM_BLOB_SIZE)
+                size_parameters = (self._MAXIMUM_BLOB_SIZE * 2, self._MAXIMUM_BLOB_SIZE)
             else:
-                case_expr = (
+                case_expression = (
                     f"CASE WHEN LENGTH(CAST({quoted_column_name:s} AS BLOB)) <= ? "
                     f"THEN {quoted_column_name:s} ELSE NULL END"
                 )
-                size_params = (self._MAXIMUM_BLOB_SIZE,)
+                size_parameters = (self._MAXIMUM_BLOB_SIZE,)
 
             select_clause = (
                 f"SELECT typeof({quoted_column_name:s}), "
                 f"LENGTH(CAST({quoted_column_name:s} AS BLOB)), "
-                f"{case_expr:s} "
+                f"{case_expression:s} "
                 f"FROM {quoted_table_name:s} "
             )
             if not row_condition:
-                rowid = file_system.GetRowIdentifier(table_name, row_index)
-                if rowid is not None:
+                row_identifier = file_system.GetRowIdentifier(table_name, row_index)
+                if row_identifier is not None:
                     query = f"{select_clause:s}WHERE _rowid_ = ?"
                     rows = database_object.Query(
-                        query, parameters=size_params + (rowid,)
+                        query, parameters=size_parameters + (row_identifier,)
                     )
                 else:
                     query = f"{select_clause:s}LIMIT 1 OFFSET {row_index:d}"
-                    rows = database_object.Query(query, parameters=size_params)
+                    rows = database_object.Query(query, parameters=size_parameters)
             else:
                 quoted_condition_column = database_object.QuoteIdentifier(
                     row_condition[0]
@@ -166,7 +166,7 @@ class SQLiteBlobFile(file_io.FileIO):
                     f"LIMIT 2"
                 )
                 rows = database_object.Query(
-                    query, parameters=size_params + (row_condition[2],)
+                    query, parameters=size_parameters + (row_condition[2],)
                 )
 
         # Make sure the query returns a single row, using cursor.rowcount

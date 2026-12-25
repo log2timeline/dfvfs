@@ -1832,14 +1832,14 @@ class SourceScannerTest(shared_test_lib.BaseTestCase):
         # Iterative Scan(auto_recurse=False) on an OS directory terminates.
         test_directory = self._GetTestFilePath(["testdir_os"])
         self._SkipIfPathNotExists(test_directory)
-        dir_context = source_scanner.SourceScannerContext()
-        dir_context.OpenSourcePath(test_directory)
+        directory_context = source_scanner.SourceScannerContext()
+        directory_context.OpenSourcePath(test_directory)
         steps = 0
-        while dir_context.GetUnscannedScanNode() is not None and steps < 5:
-            self._source_scanner.Scan(dir_context, auto_recurse=False)
+        while directory_context.GetUnscannedScanNode() is not None and steps < 5:
+            self._source_scanner.Scan(directory_context, auto_recurse=False)
             steps += 1
         self.assertEqual(steps, 1)
-        self.assertIsNone(dir_context.GetUnscannedScanNode())
+        self.assertIsNone(directory_context.GetUnscannedScanNode())
 
 
 if __name__ == "__main__":

@@ -295,7 +295,7 @@ class CLIVolumeScannerMediatorTest(shared_test_lib.BaseTestCase):
         self.assertEqual(selected, ["p1", "p2"])
 
         # _GetSortedVolumes handles Unicode superscript digits and >4300-digit IDs.
-        long_id = "p" + ("1" * 4301)
+        long_identifier = "p" + ("1" * 4301)
         weird_volume_system = types.SimpleNamespace(
             GetVolumeByIdentifier=lambda identifier: types.SimpleNamespace(
                 identifier=identifier
@@ -303,12 +303,12 @@ class CLIVolumeScannerMediatorTest(shared_test_lib.BaseTestCase):
         )
         sorted_volumes = list(
             subset_mediator._GetSortedVolumes(
-                weird_volume_system, [long_id, "p10", "p2", "p²"]
+                weird_volume_system, [long_identifier, "p10", "p2", "p²"]
             )
         )
         self.assertEqual(
             [volume.identifier for volume in sorted_volumes],
-            ["p²", "p2", "p10", long_id],
+            ["p²", "p2", "p10", long_identifier],
         )
 
     def testPrintAPFSVolumeIdentifiersOverview(self):

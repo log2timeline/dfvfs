@@ -89,18 +89,14 @@ class OSDirectory(directory.Directory):
             # Note that PermissionError needs to be defined before OSError.
             except PermissionError as exception:
                 raise errors.AccessError(
-                    (
-                        f"Access to directory: {scan_location:s} denied with error: "
-                        f"{exception!s}"
-                    )
+                    f"Access to directory: {scan_location:s} denied with error: "
+                    f"{exception!s}"
                 )
 
             except OSError as exception:
                 raise errors.BackEndError(
-                    (
-                        f"Unable to list directory: {scan_location:s} with error: "
-                        f"{exception!s}"
-                    )
+                    f"Unable to list directory: {scan_location:s} with error: "
+                    f"{exception!s}"
                 )
 
     def GetEntryWithLocationByName(self, name, case_sensitive=True):
@@ -160,17 +156,13 @@ class OSDirectory(directory.Directory):
                         matching_name = directory_entry.name
         except PermissionError as exception:
             raise errors.AccessError(
-                (
-                    f"Access to directory: {scan_location:s} denied with error: "
-                    f"{exception!s}"
-                )
+                f"Access to directory: {scan_location:s} denied with error: "
+                f"{exception!s}"
             )
         except OSError as exception:
             raise errors.BackEndError(
-                (
-                    f"Unable to list directory: {scan_location:s} with error: "
-                    f"{exception!s}"
-                )
+                f"Unable to list directory: {scan_location:s} with error: "
+                f"{exception!s}"
             )
 
         if matching_name is None:
