@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the file system implementation using pyfsfat."""
 
+import os
 import types
 import unittest
+import unittest.mock
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
@@ -39,6 +41,54 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
     def tearDown(self):
         """Cleans up the needed objects used throughout the test."""
         self._resolver_context.Empty()
+
+    def testInternalGetFATFileEntryByLocation(self):
+        """Tests the _GetFATFileEntryByLocation function."""
+        file_system = fat_file_system.FATFileSystem(
+            self._resolver_context, self._fat_path_spec
+        )
+        file_system.Open()
+
+        location = "\\a_directory\\another_file"
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(location)
+        self.assertEqual(fsfat_file_entry.name, "another_file")
+        self.assertEqual(
+            fsfat_file_entry.identifier,
+            file_system.GetFATVolume().get_file_entry_by_path(location).identifier,
+        )
+        self.assertEqual(list(file_system._directories_cache), ["\\", "\\a_directory"])
+
+        # File entries are not shared, since these have a current offset.
+        other_fsfat_file_entry = file_system._GetFATFileEntryByLocation(location)
+        self.assertIsNot(fsfat_file_entry, other_fsfat_file_entry)
+        fsfat_file_entry.seek_offset(4, os.SEEK_SET)
+        self.assertEqual(other_fsfat_file_entry.get_offset(), 0)
+
+        # A location that differs in case is not in the cache.
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(
+            "\\A_DIRECTORY\\ANOTHER_FILE"
+        )
+        self.assertEqual(fsfat_file_entry.identifier, other_fsfat_file_entry.identifier)
+
+        for location in (
+            "\\a_directory\\bogus",
+            "\\bogus\\another_file",
+            "\\passwords.txt\\bogus",
+        ):
+            self.assertIsNone(file_system._GetFATFileEntryByLocation(location))
+
+        with unittest.mock.patch.object(
+            file_system, "_MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES", 1
+        ):
+            file_system._directories_cache.clear()
+            fsfat_file_entry = file_system._GetFATFileEntryByLocation(
+                "\\a_directory\\another_file"
+            )
+            self.assertEqual(fsfat_file_entry.name, "another_file")
+            self.assertEqual(list(file_system._directories_cache), ["\\a_directory"])
+
+        file_system._Close()
+        self.assertEqual(len(file_system._directories_cache), 0)
 
     def testOpenAndClose(self):
         """Test the open and close functionality."""
@@ -174,6 +224,8 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
             get_file_entry_by_path=_FailVolume,
             get_file_entry_by_identifier=_FailVolume,
         )
+        file_system._directories_cache.clear()
+
         with self.assertRaises(errors.BackEndError):
             file_system.FileEntryExistsByPathSpec(location_path_spec)
         with self.assertRaises(errors.BackEndError):

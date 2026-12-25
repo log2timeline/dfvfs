@@ -1,5 +1,7 @@
 """The FAT file system implementation."""
 
+import collections
+
 import pyfsfat
 
 from dfvfs.lib import definitions
@@ -18,6 +20,9 @@ class FATFileSystem(file_system.FileSystem):
     LOCATION_ROOT = "\\"
     PATH_SEPARATOR = "\\"
 
+    # Maximum number of directories of which the names are cached.
+    _MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES = 16
+
     def __init__(self, resolver_context, path_spec):
         """Initializes an FAT file system.
 
@@ -26,6 +31,7 @@ class FATFileSystem(file_system.FileSystem):
           path_spec (PathSpec): a path specification.
         """
         super().__init__(resolver_context, path_spec)
+        self._directories_cache = collections.OrderedDict()
         self._file_object = None
         self._fsfat_volume = None
         self._root_directory_identifier = None
@@ -36,8 +42,63 @@ class FATFileSystem(file_system.FileSystem):
         Raises:
           OSError: if the close failed.
         """
+        self._directories_cache = collections.OrderedDict()
         self._fsfat_volume = None
         self._file_object = None
+
+    def _GetDirectoryByLocation(self, location):
+        """Retrieves a directory and the indexes of its sub file entries.
+
+        Args:
+          location (str): location of the directory.
+
+        Returns:
+          tuple[pyfsfat.file_entry, dict[str, int]]: FAT file entry of the directory,
+              or None if not available, and indexes of the sub file entries per name.
+        """
+        directory = self._directories_cache.get(location)
+        if directory:
+            self._directories_cache.move_to_end(location)
+            return directory
+
+        fsfat_file_entry = self._GetFATFileEntryByLocation(location)
+        if fsfat_file_entry is None:
+            return None, {}
+
+        sub_file_entry_indexes = {}
+        for index, sub_file_entry in enumerate(fsfat_file_entry.sub_file_entries):
+            sub_file_entry_indexes.setdefault(sub_file_entry.name, index)
+
+        if len(self._directories_cache) >= self._MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES:
+            self._directories_cache.popitem(last=False)
+
+        directory = (fsfat_file_entry, sub_file_entry_indexes)
+        self._directories_cache[location] = directory
+        return directory
+
+    def _GetFATFileEntryByLocation(self, location):
+        """Retrieves the FAT file entry for a location.
+
+        Note that pyfsfat reads all of the directories in the path every time
+        a file entry is opened by path, hence the directories are cached.
+
+        Args:
+          location (str): location.
+
+        Returns:
+          pyfsfat.file_entry: FAT file entry or None if not available.
+        """
+        parent_location, _, name = location.rpartition(self.PATH_SEPARATOR)
+        if name and location.startswith(self.PATH_SEPARATOR):
+            fsfat_file_entry, sub_file_entry_indexes = self._GetDirectoryByLocation(
+                parent_location or self.LOCATION_ROOT
+            )
+            sub_file_entry_index = sub_file_entry_indexes.get(name)
+            if sub_file_entry_index is not None:
+                return fsfat_file_entry.get_sub_file_entry(sub_file_entry_index)
+
+        # The location can differ in case or contain a short file name.
+        return self._fsfat_volume.get_file_entry_by_path(location)
 
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.
@@ -87,7 +148,7 @@ class FATFileSystem(file_system.FileSystem):
 
         try:
             if location is not None:
-                fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
+                fsfat_file_entry = self._GetFATFileEntryByLocation(location)
             elif identifier is not None:
                 fsfat_file_entry = self._fsfat_volume.get_file_entry_by_identifier(
                     identifier
@@ -117,7 +178,7 @@ class FATFileSystem(file_system.FileSystem):
         identifier = getattr(path_spec, "identifier", None)
 
         if location is not None:
-            fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
+            fsfat_file_entry = self._GetFATFileEntryByLocation(location)
         elif identifier is not None:
             fsfat_file_entry = self._fsfat_volume.get_file_entry_by_identifier(
                 identifier
@@ -181,7 +242,7 @@ class FATFileSystem(file_system.FileSystem):
 
         try:
             if location is not None:
-                fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
+                fsfat_file_entry = self._GetFATFileEntryByLocation(location)
             elif identifier is not None:
                 fsfat_file_entry = self._fsfat_volume.get_file_entry_by_identifier(
                     identifier
