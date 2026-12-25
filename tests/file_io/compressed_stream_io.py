@@ -115,7 +115,7 @@ class BZIP2CompressedStreamTest(test_lib.SyslogTestCase):
 class BZIP2MultiStreamCompressedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a BZIP2 compressed stream with multiple streams."""
 
-    # pylint: disable=invalid-name,protected-access
+    # pylint: disable=protected-access
 
     def _OpenCompressedStream(self, buffer_size):
         """Opens the compressed stream.
@@ -129,7 +129,7 @@ class BZIP2MultiStreamCompressedStreamTest(test_lib.SyslogTestCase):
         file_object = compressed_stream_io.CompressedStream(
             self._resolver_context, self._compressed_stream_path_spec
         )
-        file_object._COMPRESSED_DATA_BUFFER_SIZE = buffer_size
+        setattr(file_object, "_COMPRESSED_DATA_BUFFER_SIZE", buffer_size)
         file_object.Open()
 
         return file_object
