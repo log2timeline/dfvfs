@@ -313,6 +313,19 @@ class NTFSFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "passwords.txt")
 
+    def testNameAliases(self):
+        """Test the name_aliases property."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            mft_attribute=1,
+            mft_entry=self._MFT_ENTRY_PASSWORDS_TXT,
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(file_entry.name_aliases, [])
+
     def testSize(self):
         """Test the size property."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -1074,6 +1087,207 @@ class NTFSFileEntryTest(shared_test_lib.BaseTestCase):
             self.assertIsNone(attr.creation_time)
             self.assertIsNone(attr.entry_modification_time)
             self.assertIsNone(attr.modification_time)
+
+
+class TestFileNameAttribute:
+    """NTFS $FILE_NAME attribute for testing."""
+
+    def __init__(self, name, name_space, parent_file_reference):
+        """Initializes a $FILE_NAME attribute."""
+        super().__init__()
+        self.attribute_type = 0x00000030
+        self.name = name
+        self.name_space = name_space
+        self.parent_file_reference = parent_file_reference
+
+
+class TestFsNTFSFileEntry:
+    """File entry of pyfsntfs for testing."""
+
+    def __init__(self, attributes):
+        """Initializes a file entry."""
+        super().__init__()
+        self.attributes = attributes
+
+    def get_attribute(self, attribute_index):  # pylint: disable=invalid-name
+        """Retrieves a specific attribute."""
+        return self.attributes[attribute_index]
+
+
+class NTFSFileEntryWithShortNamesTest(shared_test_lib.BaseTestCase):
+    """Tests the NTFS file entry with short (8.3) names."""
+
+    # pylint: disable=protected-access
+
+    _MFT_ENTRY_PASSWORDS_TXT = 66
+
+    def setUp(self):
+        """Sets up the needed objects used throughout the test."""
+        self._resolver_context = context.Context()
+        test_path = self._GetTestFilePath(["ntfs-short_names.raw"])
+        self._SkipIfPathNotExists(test_path)
+
+        test_os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        self._raw_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_RAW, parent=test_os_path_spec
+        )
+        self._ntfs_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS, location="\\", parent=self._raw_path_spec
+        )
+
+        self._file_system = ntfs_file_system.NTFSFileSystem(
+            self._resolver_context, self._ntfs_path_spec
+        )
+        self._file_system.Open()
+
+    def tearDown(self):
+        """Cleans up the needed objects used throughout the test."""
+        self._resolver_context.Empty()
+
+    def _GetFileEntryByLocation(self, location):
+        """Retrieves a file entry by location.
+
+        Args:
+          location (str): location of the file entry.
+
+        Returns:
+          NTFSFileEntry: file entry.
+        """
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            location=location,
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+
+        return file_entry
+
+    def testName(self):
+        """Test the name property."""
+        file_entry = self._GetFileEntryByLocation("\\a_directory")
+        self.assertEqual(file_entry.name, "a_directory")
+
+        file_entry = self._GetFileEntryByLocation("\\A_DIRE~1")
+        self.assertEqual(file_entry.name, "A_DIRE~1")
+
+    def testNameAliases(self):
+        """Test the name_aliases property."""
+        file_entry = self._GetFileEntryByLocation("\\")
+        self.assertEqual(file_entry.name_aliases, [])
+
+        # A directory with a long name, where the long name is stored in the
+        # $FILE_NAME attribute after the short name.
+        file_entry = self._GetFileEntryByLocation("\\a_directory")
+        self.assertEqual(file_entry.name_aliases, ["A_DIRE~1"])
+
+        file_entry = self._GetFileEntryByLocation("\\A_DIRE~1")
+        self.assertEqual(file_entry.name_aliases, ["a_directory"])
+
+        # typos:ignore
+        file_entry = self._GetFileEntryByLocation("\\A_DIRE~1\\ANOTHE~1")
+        self.assertEqual(file_entry.name_aliases, ["another_file"])
+
+        # A file with a name that has no short name.
+        file_entry = self._GetFileEntryByLocation("\\a_directory\\a_file")
+        self.assertEqual(file_entry.name_aliases, [])
+
+        # A file with a long name and a hard link in the same directory, where
+        # the name of the hard link is in the POSIX name space.
+        file_entry = self._GetFileEntryByLocation("\\passwords.txt")
+        self.assertEqual(file_entry.name_aliases, ["PASSWO~1.TXT"])
+
+        file_entry = self._GetFileEntryByLocation("\\a_hard_link")
+        self.assertEqual(file_entry.name_aliases, [])
+
+        # Test a path specification without a location.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            mft_attribute=3,
+            mft_entry=self._MFT_ENTRY_PASSWORDS_TXT,
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(file_entry.name, "passwords.txt")
+        self.assertEqual(file_entry.name_aliases, ["PASSWO~1.TXT"])
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            mft_attribute=1,
+            mft_entry=self._MFT_ENTRY_PASSWORDS_TXT,
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(file_entry.name, "PASSWO~1.TXT")
+        self.assertEqual(file_entry.name_aliases, ["passwords.txt"])
+
+    def testNameAliasesWithHardLinks(self):
+        """Test the name_aliases property with hard links created by Windows."""
+        file_entry = self._GetFileEntryByLocation("\\passwords.txt")
+
+        # The attributes are: long and short name in directory 5, hard link with
+        # a long name in directory 5, long and short name in directory 64.
+        for number_of_attributes, expected_name_aliases in (
+            (2, [["PASSWO~1.TXT"], ["passwords.txt"]]),
+            (3, [[], [], []]),
+            (5, [[], [], [], ["COPY~1.TXT"], ["copy of passwords.txt"]]),
+        ):
+            attributes = [
+                TestFileNameAttribute("passwords.txt", 1, 5),
+                TestFileNameAttribute("PASSWO~1.TXT", 2, 5),
+                TestFileNameAttribute("a_hard_link", 1, 5),
+                TestFileNameAttribute("copy of passwords.txt", 1, 64),
+                TestFileNameAttribute("COPY~1.TXT", 2, 64),
+            ][:number_of_attributes]
+
+            name_aliases = []
+            for attribute_index in range(number_of_attributes):
+                file_entry._fsntfs_file_entry = TestFsNTFSFileEntry(attributes)
+                file_entry.path_spec.mft_attribute = attribute_index
+                name_aliases.append(file_entry.name_aliases)
+
+            self.assertEqual(name_aliases, expected_name_aliases)
+
+    def testSubFileEntries(self):
+        """Test the sub file entries properties."""
+        file_entry = self._GetFileEntryByLocation("\\")
+
+        # Note that the short names are not considered separate sub file entries.
+        expected_sub_file_entry_names = [
+            "$AttrDef",
+            "$BadClus",
+            "$Bitmap",
+            "$Boot",
+            "$Extend",
+            "$LogFile",
+            "$MFT",
+            "$MFTMirr",
+            "$Secure",
+            "$UpCase",
+            "$Volume",
+            "a_directory",
+            "a_hard_link",
+            "a_link",
+            "passwords.txt",
+        ]
+
+        sub_file_entry_names = [
+            sub_file_entry.name for sub_file_entry in file_entry.sub_file_entries
+        ]
+        self.assertEqual(
+            sorted(sub_file_entry_names), sorted(expected_sub_file_entry_names)
+        )
+
+        file_entry = self._GetFileEntryByLocation("\\a_directory")
+
+        sub_file_entry_names = [
+            sub_file_entry.name for sub_file_entry in file_entry.sub_file_entries
+        ]
+        self.assertEqual(sorted(sub_file_entry_names), ["a_file", "another_file"])
 
 
 if __name__ == "__main__":
