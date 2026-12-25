@@ -112,6 +112,128 @@ class BZIP2CompressedStreamTest(test_lib.SyslogTestCase):
         lazy_stream.close()
 
 
+class BZIP2MultiStreamCompressedStreamTest(test_lib.SyslogTestCase):
+    """The unit test for a BZIP2 compressed stream with multiple streams."""
+
+    # pylint: disable=protected-access
+
+    def _OpenCompressedStream(self, buffer_size):
+        """Opens the compressed stream.
+
+        Args:
+          buffer_size (int): size of the compressed data buffer.
+
+        Returns:
+          CompressedStream: compressed stream file-like object.
+        """
+        file_object = compressed_stream_io.CompressedStream(
+            self._resolver_context, self._compressed_stream_path_spec
+        )
+        setattr(file_object, "_COMPRESSED_DATA_BUFFER_SIZE", buffer_size)
+        file_object.Open()
+
+        return file_object
+
+    def setUp(self):
+        """Sets up the needed objects used throughout the test."""
+        self._resolver_context = context.Context()
+        test_path = self._GetTestFilePath(["syslog"])
+        self._SkipIfPathNotExists(test_path)
+
+        with open(test_path, "rb") as file_object:
+            self._uncompressed_data = file_object.read()
+
+        # Compress the data as multiple streams, similar to pbzip2.
+        compressed_data = b"".join(
+            [
+                bz2.compress(self._uncompressed_data[:600]),
+                bz2.compress(self._uncompressed_data[600:]),
+            ]
+        )
+
+        test_fake_path_spec = fake_path_spec.FakePathSpec(location="/syslog.bz2")
+        self._fake_file_object = fake_file_io.FakeFile(
+            self._resolver_context, test_fake_path_spec, compressed_data
+        )
+        self._fake_file_object.Open()
+        self._resolver_context.CacheFileObject(
+            test_fake_path_spec, self._fake_file_object
+        )
+
+        self._compressed_stream_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            compression_method=definitions.COMPRESSION_METHOD_BZIP2,
+            parent=test_fake_path_spec,
+        )
+
+    def tearDown(self):
+        """Cleans up the needed objects used throughout the test."""
+        self._fake_file_object.close()
+        self._resolver_context.Empty()
+
+    def testRead(self):
+        """Test the read functionality."""
+        # The smaller sizes split the signature of the second stream.
+        for buffer_size in (1, 2, 64, 64 * 1024):
+            file_object = self._OpenCompressedStream(buffer_size)
+
+            try:
+                self._TestGetSizeFileObject(file_object)
+                self._TestReadFileObject(file_object)
+
+                file_object.seek(0, os.SEEK_SET)
+                self.assertEqual(file_object.read(), self._uncompressed_data)
+
+            finally:
+                file_object.close()
+
+    def testReadCorruptStream(self):
+        """Test the read functionality with a corrupt second stream."""
+        test_fake_path_spec = fake_path_spec.FakePathSpec(location="/corrupt.bz2")
+        fake_file_object = fake_file_io.FakeFile(
+            self._resolver_context,
+            test_fake_path_spec,
+            b"".join([bz2.compress(b"This is a test."), b"BZh9corrupt"]),
+        )
+        fake_file_object.Open()
+        self._resolver_context.CacheFileObject(test_fake_path_spec, fake_file_object)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            compression_method=definitions.COMPRESSION_METHOD_BZIP2,
+            parent=test_fake_path_spec,
+        )
+        file_object = compressed_stream_io.CompressedStream(
+            self._resolver_context, path_spec
+        )
+        file_object.Open()
+
+        try:
+            with self.assertRaises(errors.BackEndError):
+                file_object.read()
+
+        finally:
+            file_object.close()
+            fake_file_object.close()
+
+    def testSeek(self):
+        """Test the seek functionality."""
+        file_object = self._OpenCompressedStream(64)
+
+        try:
+            self._TestSeekFileObject(file_object)
+
+            # Seek to before, at and after the start of the second stream.
+            for offset in (610, 595, 600):
+                file_object.seek(offset, os.SEEK_SET)
+                self.assertEqual(
+                    file_object.read(10), self._uncompressed_data[offset : offset + 10]
+                )
+
+        finally:
+            file_object.close()
+
+
 class DeflateCompressedStreamTest(test_lib.SyslogTestCase):
     """The unit test for a DEFLATE compressed stream file-like object."""
 
