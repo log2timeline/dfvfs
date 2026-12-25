@@ -4,8 +4,9 @@
 import types
 import unittest
 
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
-from dfvfs.path import fake_path_spec
+from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import directory
 from dfvfs.vfs import fake_file_system
@@ -66,7 +67,9 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
-        self._path_spec = fake_path_spec.FakePathSpec(location="/")
+        self._path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
 
         self._file_system = fake_file_system.FakeFileSystem(
             self._resolver_context, self._path_spec
@@ -429,7 +432,9 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
         )
 
         # Relative symbolic link target requires a parent location.
-        no_location_spec = fake_path_spec.FakePathSpec(location="/")
+        no_location_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
         no_location_spec.location = None
         no_location_entry = _RichFileEntry(
             self._resolver_context, self._file_system, no_location_spec
@@ -442,7 +447,9 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
         located_entry = _RichFileEntry(
             self._resolver_context,
             self._file_system,
-            fake_path_spec.FakePathSpec(location="/sub/link"),
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAKE, location="/sub/link"
+            ),
         )
         self.assertEqual(
             located_entry._ResolveSymbolicLinkTarget("target.txt"), "/sub/target.txt"
