@@ -46,6 +46,7 @@ TYPE_INDICATOR_NTFS | The Windows NT file system (NTFS) type
 TYPE_INDICATOR_OS | The operating system type
 TYPE_INDICATOR_QCOW | The QCOW storage media image type
 TYPE_INDICATOR_RAW | The RAW storage media image type
+TYPE_INDICATOR_SGZIP | The SGZIP storage media image type
 TYPE_INDICATOR_SQLITE_BLOB | The SQLite binary large objects (BLOB) type
 TYPE_INDICATOR_TAR | The tar archive file type
 TYPE_INDICATOR_TSK | The SleuthKit file system type
@@ -283,6 +284,18 @@ parent | The parent path specification
 
 The RAW storage media image type (TYPE_INDICATOR_RAW) is a type that addresses
 storage media images stored within the [RAW image format](https://forensics.wiki/raw_image_format).
+
+**Attribute name** | **Description**
+--- | ---
+parent | The parent path specification
+
+**Note that at the moment this type is not addressable as a file system.**
+
+### The SGZIP storage media image type
+
+The SGZIP type (TYPE_INDICATOR_SGZIP) is a type that addresses storage media
+images stored within the [Seekable GZIP (SGZIP) image format](https://forensics.wiki/sgzip),
+as used by PyFlag.
 
 **Attribute name** | **Description**
 --- | ---
