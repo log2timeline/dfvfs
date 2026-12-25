@@ -1,6 +1,7 @@
 """Copy in and out (CPIO) archive file."""
 
 import os
+import stat
 
 from dtfabric.runtime import fabric as dtfabric_fabric
 
@@ -122,6 +123,7 @@ class CPIOArchiveFile(data_format.DataFormat):
         super().__init__()
         self._encoding = encoding
         self._file_entries = None
+        self._file_entries_list = None
         self._file_object = None
         self._file_size = 0
 
@@ -142,6 +144,7 @@ class CPIOArchiveFile(data_format.DataFormat):
           file_object (FileIO): file-like object.
         """
         self._file_entries = {}
+        self._file_entries_list = []
 
         file_offset = 0
         number_of_file_entries = 0
@@ -163,11 +166,15 @@ class CPIOArchiveFile(data_format.DataFormat):
                     )
                 )
 
-            if file_entry.path in self._file_entries:
-                # TODO: alert on file entries with duplicate paths?
-                continue
-
-            self._file_entries[file_entry.path] = file_entry
+            self._file_entries_list.append(file_entry)
+            existing_entry = self._file_entries.get(file_entry.path)
+            is_directory = stat.S_ISDIR(getattr(file_entry, "mode", 0))
+            if (
+                existing_entry is None
+                or not is_directory
+                or stat.S_ISDIR(getattr(existing_entry, "mode", 0))
+            ):
+                self._file_entries[file_entry.path] = file_entry
 
     def _ReadFileEntry(self, file_object, file_offset):
         """Reads a file entry.
@@ -326,6 +333,7 @@ class CPIOArchiveFile(data_format.DataFormat):
     def Close(self):
         """Closes the CPIO archive file."""
         self._file_entries = None
+        self._file_entries_list = None
         self._file_object = None
         self._file_size = None
 
@@ -349,9 +357,9 @@ class CPIOArchiveFile(data_format.DataFormat):
         Yields:
           CPIOArchiveFileEntry: a CPIO archive file entry.
         """
-        if self._file_entries:
-            for path, file_entry in self._file_entries.items():
-                if path.startswith(path_prefix):
+        if self._file_entries_list:
+            for file_entry in self._file_entries_list:
+                if file_entry.path.startswith(path_prefix):
                     yield file_entry
 
     def GetFileEntryByPath(self, path):
@@ -400,6 +408,7 @@ class CPIOArchiveFile(data_format.DataFormat):
             self._ReadFileEntries(self._file_object)
         except (OSError, errors.FileFormatError):
             self._file_entries = {}
+            self._file_entries_list = []
             self._file_object = None
             self._file_size = 0
             self.file_format = None

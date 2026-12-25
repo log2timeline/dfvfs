@@ -69,16 +69,3 @@ class ResolverHelperTestCase(shared_test_lib.BaseTestCase):
         """
         with self.assertRaises(errors.NotSupported):
             resolver_helper_object.NewFileSystem(self._resolver_context, path_spec)
-
-    def _TestOpenFileObject(self, resolver_helper_object, path_spec):
-        """Tests the OpenFileObject function.
-
-        Args:
-          resolver_helper_object (ResolverHelper): resolver helper.
-          path_spec (PathSpec): path specification.
-        """
-        file_object = resolver_helper_object.OpenFileObject(
-            path_spec, self._resolver_context
-        )
-
-        self.assertIsNotNone(file_object)

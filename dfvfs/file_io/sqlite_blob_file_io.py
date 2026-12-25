@@ -89,19 +89,10 @@ class SQLiteBlobFile(file_io.FileIO):
             self._path_spec, resolver_context=self._resolver_context
         )
         database_object = file_system.GetDatabaseFile()
+        is_utf16 = file_system.IsUTF16Encoding()
 
-        blob_size = file_system.GetBlobSizeByPathSpec(
-            self._path_spec,
-            exact_utf16_size=False,
-            maximum_size=self._MAXIMUM_BLOB_SIZE,
-        )
-        if blob_size is not None and blob_size > self._MAXIMUM_BLOB_SIZE:
-            raise OSError(
-                f"SQLite blob size exceeds maximum supported size: "
-                f"{self._MAXIMUM_BLOB_SIZE:d}."
-            )
-
-        # Sanity check the table and column names.
+        # Sanity check the table and column names and fetch metadata + blob
+        # in a single query (using _rowid_ when cached to avoid O(N) OFFSET).
         rows = []
         error_string = ""
         if not database_object.HasTable(table_name):
@@ -110,17 +101,9 @@ class SQLiteBlobFile(file_io.FileIO):
         elif not database_object.HasColumn(table_name, column_name):
             error_string = f"Missing column: {column_name:s} in table: {table_name:s}"
 
-        elif not row_condition:
-            quoted_column_name = database_object.QuoteIdentifier(column_name)
-            quoted_table_name = database_object.QuoteIdentifier(table_name)
-            query = (
-                f"SELECT {quoted_column_name:s} FROM {quoted_table_name:s} LIMIT 1 "
-                f"OFFSET {row_index:d}"
-            )
-            rows = database_object.Query(query)
-
-        elif not isinstance(row_condition[0], str) or not database_object.HasColumn(
-            table_name, row_condition[0]
+        elif row_condition and (
+            not isinstance(row_condition[0], str)
+            or not database_object.HasColumn(table_name, row_condition[0])
         ):
             condition_column_name = row_condition[0]
             error_string = (
@@ -128,8 +111,9 @@ class SQLiteBlobFile(file_io.FileIO):
                 f"{table_name:s}"
             )
 
-        elif not isinstance(row_condition[1], str) or (
-            row_condition[1] not in self._OPERATORS
+        elif row_condition and (
+            not isinstance(row_condition[1], str)
+            or row_condition[1] not in self._OPERATORS
         ):
             condition_operator = row_condition[1]
             error_string = (
@@ -139,17 +123,55 @@ class SQLiteBlobFile(file_io.FileIO):
         else:
             quoted_column_name = database_object.QuoteIdentifier(column_name)
             quoted_table_name = database_object.QuoteIdentifier(table_name)
-            quoted_condition_column = database_object.QuoteIdentifier(row_condition[0])
-            condition_operator = row_condition[1]
-            query = (
-                f"SELECT {quoted_column_name:s} FROM {quoted_table_name:s} "
-                f"WHERE {quoted_condition_column:s} {condition_operator:s} ? LIMIT 2"
+            if is_utf16:
+                case_expression = (
+                    f"CASE WHEN (typeof({quoted_column_name:s}) = 'text' AND "
+                    f"LENGTH(CAST({quoted_column_name:s} AS BLOB)) <= ?) OR "
+                    f"(typeof({quoted_column_name:s}) = 'blob' AND "
+                    f"LENGTH(CAST({quoted_column_name:s} AS BLOB)) <= ?) "
+                    f"THEN {quoted_column_name:s} ELSE NULL END"
+                )
+                size_parameters = (self._MAXIMUM_BLOB_SIZE * 2, self._MAXIMUM_BLOB_SIZE)
+            else:
+                case_expression = (
+                    f"CASE WHEN LENGTH(CAST({quoted_column_name:s} AS BLOB)) <= ? "
+                    f"THEN {quoted_column_name:s} ELSE NULL END"
+                )
+                size_parameters = (self._MAXIMUM_BLOB_SIZE,)
+
+            select_clause = (
+                f"SELECT typeof({quoted_column_name:s}), "
+                f"LENGTH(CAST({quoted_column_name:s} AS BLOB)), "
+                f"{case_expression:s} "
+                f"FROM {quoted_table_name:s} "
             )
-            rows = database_object.Query(query, parameters=(row_condition[2],))
+            if not row_condition:
+                row_identifier = file_system.GetRowIdentifier(table_name, row_index)
+                if row_identifier is not None:
+                    query = f"{select_clause:s}WHERE _rowid_ = ?"
+                    rows = database_object.Query(
+                        query, parameters=size_parameters + (row_identifier,)
+                    )
+                else:
+                    query = f"{select_clause:s}LIMIT 1 OFFSET {row_index:d}"
+                    rows = database_object.Query(query, parameters=size_parameters)
+            else:
+                quoted_condition_column = database_object.QuoteIdentifier(
+                    row_condition[0]
+                )
+                condition_operator = row_condition[1]
+                query = (
+                    f"{select_clause:s}"
+                    f"WHERE {quoted_condition_column:s} {condition_operator:s} ? "
+                    f"LIMIT 2"
+                )
+                rows = database_object.Query(
+                    query, parameters=size_parameters + (row_condition[2],)
+                )
 
         # Make sure the query returns a single row, using cursor.rowcount
         # is not reliable for this purpose.
-        if not error_string and (len(rows) != 1 or len(rows[0]) != 1):
+        if not error_string and (len(rows) != 1 or len(rows[0]) != 3):
             if not row_condition:
                 error_string = (
                     f"Unable to open blob in table: {table_name:s} and column: "
@@ -168,7 +190,21 @@ class SQLiteBlobFile(file_io.FileIO):
         if error_string:
             raise OSError(error_string)
 
-        blob = rows[0][0]
+        value_type, raw_size, blob = rows[0]
+        if isinstance(raw_size, int):
+            if value_type in (b"blob", "blob") and raw_size > self._MAXIMUM_BLOB_SIZE:
+                raise OSError(
+                    f"SQLite blob size exceeds maximum supported size: "
+                    f"{self._MAXIMUM_BLOB_SIZE:d}."
+                )
+            if value_type in (b"text", "text"):
+                minimum_utf8_size = raw_size // 2 if is_utf16 else raw_size
+                if minimum_utf8_size > self._MAXIMUM_BLOB_SIZE:
+                    raise OSError(
+                        f"SQLite blob size exceeds maximum supported size: "
+                        f"{self._MAXIMUM_BLOB_SIZE:d}."
+                    )
+
         if not isinstance(blob, (bytes, bytearray)):
             raise OSError(
                 f"Unsupported non-binary blob value in table: {table_name:s} "

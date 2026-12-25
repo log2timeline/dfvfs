@@ -12,6 +12,8 @@ from dfvfs.resolver import resolver
 class PHDIFile(file_object_io.FileObjectIO):
     """File input/output (IO) object using pyphdi."""
 
+    _SIZE_METHOD_NAME = "get_media_size"
+
     def _OpenFileObject(self, path_spec):
         """Opens the file-like object defined by path specification.
 
@@ -57,6 +59,7 @@ class PHDIFile(file_object_io.FileObjectIO):
         phdi_handle = pyphdi.handle()
         phdi_handle.open_file_object(file_object)
 
+        succeeded = False
         try:
             number_of_image_descriptors = 0
             extent_data_files = []
@@ -90,28 +93,9 @@ class PHDIFile(file_object_io.FileObjectIO):
                 file_objects.append(file_object)
 
             phdi_handle.open_extent_data_files_as_file_objects(file_objects)
-        except (
-            errors.AccessError,
-            errors.BackEndError,
-            errors.PathSpecError,
-            OSError,
-            ValueError,
-        ):
-            phdi_handle.close()
-            raise
+            succeeded = True
+        finally:
+            if not succeeded:
+                phdi_handle.close()
 
         return phdi_handle
-
-    def get_size(self):
-        """Retrieves the size of the file-like object.
-
-        Returns:
-          int: size of the file-like object data.
-
-        Raises:
-          OSError: if the file-like object has not been opened.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        return self._file_object.get_media_size()

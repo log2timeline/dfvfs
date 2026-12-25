@@ -141,6 +141,29 @@ class TSKExtendedAttributeTest(shared_test_lib.BaseTestCase):
         test_attribute.seek(0, os.SEEK_SET)
         self.assertEqual(test_attribute.read(-1), data)
 
+        # Chunked read succeeds across multiple chunks and preserves offset on error.
+        test_attribute._MAXIMUM_READ_CHUNK_SIZE = 4
+        test_attribute.seek(0, os.SEEK_SET)
+        self.assertEqual(test_attribute.read(), data)
+
+        test_attribute.seek(2, os.SEEK_SET)
+        original_tsk_file = test_attribute._tsk_file
+        read_calls = [0]
+
+        def _FailSecondChunk(offset, size, *args):
+            read_calls[0] += 1
+            if read_calls[0] == 2:
+                raise OSError("chunk read failure")
+            return original_tsk_file.read_random(offset, size, *args)
+
+        test_attribute._tsk_file = types.SimpleNamespace(read_random=_FailSecondChunk)
+        try:
+            with self.assertRaises(OSError):
+                test_attribute.read(10)
+            self.assertEqual(test_attribute.get_offset(), 2)
+        finally:
+            test_attribute._tsk_file = original_tsk_file
+
 
 class TSKNTFSAttributeTestCase(shared_test_lib.BaseTestCase):
     """Shared functionality for testing TSK NTFS attributes."""

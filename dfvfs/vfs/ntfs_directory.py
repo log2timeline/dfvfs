@@ -69,3 +69,16 @@ class NTFSDirectory(directory.Directory):
                 parent=self.path_spec.parent,
             )
             yield path_spec, fsntfs_sub_file_entry
+
+    def GetNumberOfEntries(self):
+        """Retrieves the number of directory entries without building path specs.
+
+        Returns:
+          int: number of directory entries.
+        """
+        return sum(
+            1
+            for fsntfs_sub_file_entry in self._fsntfs_file_entry.sub_file_entries
+            if fsntfs_sub_file_entry.name
+            and fsntfs_sub_file_entry.name not in (".", "..")
+        )

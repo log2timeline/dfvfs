@@ -103,6 +103,22 @@ class FileEntry:
 
         return self._link
 
+    def _GetStatAttribute(self):
+        """Retrieves a stat attribute.
+
+        Returns:
+          StatAttribute: a stat attribute or None if not available.
+        """
+        return None
+
+    @abc.abstractmethod
+    def _GetSubFileEntries(self):
+        """Retrieves sub file entries.
+
+        Yields:
+          FileEntry: a sub file entry.
+        """
+
     def _ResolveSymbolicLinkTarget(self, link_target):
         """Resolves a symbolic link target relative to this file entry.
 
@@ -142,22 +158,6 @@ class FileEntry:
                 path_segments.append(segment)
 
         return self._file_system.JoinPath(path_segments)
-
-    def _GetStatAttribute(self):
-        """Retrieves a stat attribute.
-
-        Returns:
-          StatAttribute: a stat attribute or None if not available.
-        """
-        return None
-
-    @abc.abstractmethod
-    def _GetSubFileEntries(self):
-        """Retrieves sub file entries.
-
-        Yields:
-          FileEntry: a sub file entry.
-        """
 
     @property
     def access_time(self):

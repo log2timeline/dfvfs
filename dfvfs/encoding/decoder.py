@@ -37,6 +37,29 @@ class BlockDecoder(Decoder):
         super().__init__()
         self._seen_padding = False
 
+    def _DecodeBlock(self, data_to_decode):
+        """Decodes block-aligned bytes.
+
+        Args:
+          data_to_decode (bytes): block-aligned encoded data.
+
+        Returns:
+          bytes: decoded data.
+        """
+        # pylint: disable=not-callable
+        return self._DECODE_FUNCTION(data_to_decode, casefold=False)
+
+    def _PreprocessData(self, encoded_data):
+        """Preprocesses raw encoded input before block splitting.
+
+        Args:
+          encoded_data (bytes): encoded data.
+
+        Returns:
+          bytes: cleaned encoded data.
+        """
+        return encoded_data
+
     def Decode(self, encoded_data, finalize=False):
         """Decodes the encoded data.
 
@@ -50,6 +73,14 @@ class BlockDecoder(Decoder):
         Raises:
           BackEndError: if the encoded stream cannot be decoded.
         """
+        if not isinstance(encoded_data, (bytes, bytearray)):
+            raise errors.BackEndError(
+                f"Unable to decode {self.ENCODING_METHOD:s} stream with error: "
+                f"Unsupported encoded data type."
+            )
+
+        encoded_data = self._PreprocessData(encoded_data)
+
         if self._seen_padding and encoded_data:
             raise errors.BackEndError(
                 f"Unable to decode {self.ENCODING_METHOD:s} stream with error: "
@@ -68,8 +99,7 @@ class BlockDecoder(Decoder):
             return b"", remaining_data
 
         try:
-            # pylint: disable=not-callable
-            decoded_data = self._DECODE_FUNCTION(data_to_decode, casefold=False)
+            decoded_data = self._DecodeBlock(data_to_decode)
         except (TypeError, binascii.Error) as exception:
             raise errors.BackEndError(
                 f"Unable to decode {self.ENCODING_METHOD:s} stream with error: "

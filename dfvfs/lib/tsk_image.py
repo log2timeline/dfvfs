@@ -16,10 +16,18 @@ class TSKFileSystemImage(pytsk3.Img_Info):
           sector_size (Optional[int]): number of bytes per sector.
 
         Raises:
-          ValueError: if the file-like object is invalid.
+          ValueError: if the file-like object or sector size is invalid.
         """
         if not file_object:
             raise ValueError("Missing file-like object.")
+
+        if sector_size is not None and (
+            isinstance(sector_size, bool)
+            or not isinstance(sector_size, int)
+            or sector_size <= 0
+            or sector_size > 0xFFFFFFFF
+        ):
+            raise ValueError(f"Unsupported sector size value: {sector_size!r}.")
 
         # pytsk3.Img_Info does not let you set attributes after initialization.
         self._file_object = file_object

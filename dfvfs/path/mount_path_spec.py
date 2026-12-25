@@ -29,7 +29,7 @@ class MountPathSpec(path_spec.PathSpec):
         if not identifier:
             raise ValueError("Missing identifier value.")
 
-        if parent:
+        if parent is not None:
             raise ValueError("Parent value set.")
 
         super().__init__(parent=None, **kwargs)

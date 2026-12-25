@@ -73,6 +73,20 @@ class XFSFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
+        for bad_inode in (
+            -1,
+            True,
+            (1 << 64) + self._INODE_PASSWORD_TXT,
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_XFS,
+                inode=bad_inode,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetXFSFileEntryByPathSpec(bad_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = xfs_file_system.XFSFileSystem(

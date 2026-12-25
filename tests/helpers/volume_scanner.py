@@ -413,6 +413,36 @@ class VolumeScannerTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(volume_identifiers, ["p1", "p5"])
 
+        # Duplicate identifiers across string/int forms are deduplicated.
+        volume_identifiers = test_scanner._NormalizedVolumeIdentifiers(
+            test_volume_system, ["p1", "1", 1, "p5", "5"], prefix="p"
+        )
+        self.assertEqual(volume_identifiers, ["p1", "p5"])
+
+        # _ScanEncryptedVolume converts post-unlock BackEndError to ScannerError.
+        enc_scanner = volume_scanner.VolumeScanner()
+        bde_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE, parent=test_raw_path_spec
+        )
+        fake_scan_node = source_scanner.SourceScanNode(bde_spec)
+        enc_options = volume_scanner.VolumeScannerOptions()
+        enc_options.credentials = [("password", "pw")]
+
+        def _UnlockOk(*_args, **_kwargs):
+            """Simulates successful unlock."""
+            return True
+
+        def _ScanFail(*_args, **_kwargs):
+            """Simulates BackEndError during post-unlock scan."""
+            raise errors.BackEndError("corrupt inner volume")
+
+        setattr(enc_scanner._source_scanner, "Unlock", _UnlockOk)
+        setattr(enc_scanner._source_scanner, "Scan", _ScanFail)
+        with self.assertRaises(errors.ScannerError):
+            enc_scanner._ScanEncryptedVolume(
+                source_scanner.SourceScannerContext(), fake_scan_node, enc_options
+            )
+
         # Test error conditions.
         with self.assertRaises(errors.ScannerError):
             test_scanner._NormalizedVolumeIdentifiers(

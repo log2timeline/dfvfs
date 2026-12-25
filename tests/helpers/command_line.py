@@ -270,6 +270,47 @@ class CLIVolumeScannerMediatorTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(ValueError):
             test_mediator._ParseVolumeIdentifiersString("1..bogus")
 
+        # Multiple comma-separated ranges cannot bypass _MAXIMUM_RANGE_SIZE.
+        with self.assertRaises(ValueError):
+            test_mediator._ParseVolumeIdentifiersString("1..6000,6001..12000")
+
+        # Entering "all" in _PromptForVolumeIdentifiers selects only the
+        # allowed volume_identifiers subset instead of failing validation.
+        input_reader = command_line.FileObjectInputReader(io.BytesIO(b"all\n"))
+        output_writer = command_line.FileObjectOutputWriter(io.BytesIO())
+        subset_mediator = command_line.CLIVolumeScannerMediator(
+            input_reader=input_reader, output_writer=output_writer
+        )
+        fake_volume_system = types.SimpleNamespace(
+            volume_identifiers=["p1", "p2", "p3"]
+        )
+        selected = subset_mediator._PromptForVolumeIdentifiers(
+            fake_volume_system,
+            ["p1", "p2"],
+            "Select partitions:",
+            "Partitions",
+            "partition",
+            prefix="p",
+        )
+        self.assertEqual(selected, ["p1", "p2"])
+
+        # _GetSortedVolumes handles Unicode superscript digits and >4300-digit IDs.
+        long_identifier = "p" + ("1" * 4301)
+        weird_volume_system = types.SimpleNamespace(
+            GetVolumeByIdentifier=lambda identifier: types.SimpleNamespace(
+                identifier=identifier
+            )
+        )
+        sorted_volumes = list(
+            subset_mediator._GetSortedVolumes(
+                weird_volume_system, [long_identifier, "p10", "p2", "p²"]
+            )
+        )
+        self.assertEqual(
+            [volume.identifier for volume in sorted_volumes],
+            ["p²", "p2", "p10", long_identifier],
+        )
+
     def testPrintAPFSVolumeIdentifiersOverview(self):
         """Tests the _PrintAPFSVolumeIdentifiersOverview function."""
         test_path = self._GetTestFilePath(["apfs.raw"])

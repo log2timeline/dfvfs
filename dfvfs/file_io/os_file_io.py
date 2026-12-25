@@ -2,6 +2,7 @@
 
 import os
 import stat
+import sys
 
 import pysmdev
 
@@ -13,6 +14,9 @@ from dfvfs.resolver import resolver
 
 class OSFile(file_io.FileIO):
     """File input/output (IO) object that uses the operating system."""
+
+    # Maximum bytes passed per read() call to pysmdev (32-bit C int limit).
+    _MAXIMUM_READ_CHUNK_SIZE = 16 * 1024 * 1024
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
@@ -45,6 +49,9 @@ class OSFile(file_io.FileIO):
         location = getattr(self._path_spec, "location", None)
         if location is None:
             raise errors.PathSpecError("Path specification missing location.")
+
+        if not isinstance(location, str) or "\x00" in location:
+            raise errors.PathSpecError("Invalid path specification location.")
 
         if self._path_spec.HasParent():
             parent_path_spec = self._path_spec.parent
@@ -91,9 +98,16 @@ class OSFile(file_io.FileIO):
         if is_device:
             smdev_handle = pysmdev.handle()
             smdev_handle.open(location, mode="r")
+            succeeded = False
+            try:
+                media_size = smdev_handle.media_size
+                succeeded = True
+            finally:
+                if not succeeded:
+                    smdev_handle.close()
 
             self._file_object = smdev_handle
-            self._size = smdev_handle.media_size
+            self._size = media_size
 
         else:
             # pylint: disable=consider-using-with
@@ -126,11 +140,29 @@ class OSFile(file_io.FileIO):
         if not self._is_open:
             raise OSError("Not opened.")
 
+        if size == 0:
+            return b""
+
         if size is None or size < 0:
             if self._is_device:
                 size = max(0, self._size - self._file_object.tell())
             else:
                 return self._file_object.read()
+
+        if self._is_device and size > self._MAXIMUM_READ_CHUNK_SIZE:
+            data_chunks = []
+            remaining = size
+            while remaining > 0:
+                chunk_size = min(remaining, self._MAXIMUM_READ_CHUNK_SIZE)
+                chunk = self._file_object.read(chunk_size)
+                if not chunk:
+                    break
+                data_chunks.append(chunk)
+                remaining -= len(chunk)
+            return b"".join(data_chunks)
+
+        if not self._is_device and size > sys.maxsize:
+            return self._file_object.read()
 
         return self._file_object.read(size)
 
@@ -154,7 +186,10 @@ class OSFile(file_io.FileIO):
         if whence not in (os.SEEK_CUR, os.SEEK_END, os.SEEK_SET):
             raise OSError("Unsupported whence.")
 
-        self._file_object.seek(offset, whence)
+        try:
+            self._file_object.seek(offset, whence)
+        except (OverflowError, ValueError) as exception:
+            raise OSError(exception)
 
     def get_offset(self):
         """Retrieves the current offset into the file-like object.

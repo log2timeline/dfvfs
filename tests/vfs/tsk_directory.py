@@ -92,6 +92,30 @@ class TSKDirectoryTest(shared_test_lib.BaseTestCase):
                 ).entries
             )
 
+        # Invalid inode types/values and NUL locations raise BackEndError.
+        for bad_inode in (True, -1, "2", 1 << 64):
+            bad_inode_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK,
+                inode=bad_inode,
+                parent=self._raw_path_spec,
+            )
+            with self.assertRaises(errors.BackEndError):
+                list(
+                    tsk_directory.TSKDirectory(
+                        self._file_system, bad_inode_spec
+                    ).entries
+                )
+
+        nul_location_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/bad\x00dir",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            list(
+                tsk_directory.TSKDirectory(self._file_system, nul_location_spec).entries
+            )
+
         # Synthetic directory entries exercising skip guards (missing attrs,
         # inode 0 on non-NTFS, unallocated name, non-UTF8 name).
         synthetic_entries = [

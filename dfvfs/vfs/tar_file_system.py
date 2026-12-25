@@ -42,6 +42,17 @@ class TARFileSystem(file_system.ArchiveFileSystem):
         self._tar_file = None
         self._file_object = None
 
+    def _GetTARInfoByLocation(self, location):
+        """Retrieves the TAR info for a normalized location.
+
+        Args:
+          location (str): path location starting with '/'.
+
+        Returns:
+          tarfile.TarInfo: TAR info or None if not available.
+        """
+        return self._GetArchiveMemberByLocation(location)
+
     @classmethod
     def _IsArchiveMemberDirectory(cls, member):
         """Determines if a TAR member represents a directory.
@@ -53,17 +64,6 @@ class TARFileSystem(file_system.ArchiveFileSystem):
           bool: True if the TAR info represents a directory.
         """
         return member.isdir()
-
-    def _GetTARInfoByLocation(self, location):
-        """Retrieves the TAR info for a normalized location.
-
-        Args:
-          location (str): path location starting with '/'.
-
-        Returns:
-          tarfile.TarInfo: TAR info or None if not available.
-        """
-        return self._GetArchiveMemberByLocation(location)
 
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.
@@ -113,7 +113,7 @@ class TARFileSystem(file_system.ArchiveFileSystem):
             if not name:
                 continue
 
-            is_directory = tar_info.isdir() or name.endswith("/")
+            is_directory = tar_info.isdir()
             self._IndexArchiveMember(
                 children_by_directory,
                 directory_paths,
@@ -121,17 +121,14 @@ class TARFileSystem(file_system.ArchiveFileSystem):
                 name,
                 tar_info,
                 is_directory,
-                lambda member: member.isdir(),
+                self._IsArchiveMemberDirectory,
             )
 
         self._file_object = file_object
         self._tar_file = tar_file
-        self._children_by_directory = {
-            directory_path: list(children.values())
-            for directory_path, children in children_by_directory.items()
-        }
-        self._directory_paths = directory_paths
-        self._members_by_path = members_by_path
+        self._FinalizeArchiveIndex(
+            children_by_directory, directory_paths, members_by_path
+        )
 
     def GetTARFile(self):
         """Retrieves the TAR file.
@@ -157,7 +154,7 @@ class TARFileSystem(file_system.ArchiveFileSystem):
         if location is None:
             raise errors.PathSpecError("Path specification missing location.")
 
-        if not location.startswith(self.LOCATION_ROOT):
+        if not isinstance(location, str) or not location.startswith(self.LOCATION_ROOT):
             raise errors.PathSpecError("Invalid location in path specification.")
 
         if len(location) == 1:

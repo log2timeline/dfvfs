@@ -403,6 +403,32 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
 
         return f"{size_string_1024:s} / {size_string_1000:s} ({size:d} B)"
 
+    def _GetSortedVolumes(
+        self, volume_system, volume_identifiers, missing_label="Volume"
+    ):
+        """Retrieves volumes sorted by numeric identifier.
+
+        Args:
+          volume_system (VolumeSystem): volume system.
+          volume_identifiers (list[str]): allowed volume identifiers.
+          missing_label (Optional[str]): label used in error messages if a
+              volume is missing.
+
+        Yields:
+          Volume: volume objects in alphanumeric identifier order.
+
+        Raises:
+          ScannerError: if a volume cannot be resolved from its identifier.
+        """
+        for volume_identifier in sorted(volume_identifiers, key=self._VolumeSortKey):
+            volume = volume_system.GetVolumeByIdentifier(volume_identifier)
+            if not volume:
+                raise errors.ScannerError(
+                    f"{missing_label:s} missing for identifier: {volume_identifier:s}."
+                )
+
+            yield volume
+
     def _ParseVolumeIdentifiersString(self, volume_identifiers_string, prefix="v"):
         """Parses a user specified volume identifiers string.
 
@@ -458,6 +484,9 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
                 if (
                     first_identifier > last_identifier
                     or (last_identifier - first_identifier) > self._MAXIMUM_RANGE_SIZE
+                    or len(volume_identifiers)
+                    + (last_identifier - first_identifier + 1)
+                    > self._MAXIMUM_RANGE_SIZE
                 ):
                     raise ValueError(
                         f"Invalid volume identifiers range: {identifiers_range:s}."
@@ -477,6 +506,14 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
                         f"Invalid volume identifier range: {identifiers_range:s}."
                     )
 
+                if (
+                    volume_identifier not in volume_identifiers
+                    and len(volume_identifiers) >= self._MAXIMUM_RANGE_SIZE
+                ):
+                    raise ValueError(
+                        f"Invalid volume identifier range: {identifiers_range:s}."
+                    )
+
                 volume_identifiers.add(volume_identifier)
 
         sorted_identifiers = sorted(volume_identifiers)
@@ -487,57 +524,6 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
             ]
 
         return sorted_identifiers
-
-    def _GetSortedVolumes(
-        self, volume_system, volume_identifiers, missing_label="Volume"
-    ):
-        """Retrieves volumes sorted by numeric identifier.
-
-        Args:
-          volume_system (VolumeSystem): volume system.
-          volume_identifiers (list[str]): allowed volume identifiers.
-          missing_label (Optional[str]): label used in error messages if a
-              volume is missing.
-
-        Yields:
-          Volume: volume objects in alphanumeric identifier order.
-
-        Raises:
-          ScannerError: if a volume cannot be resolved from its identifier.
-        """
-        for volume_identifier in sorted(
-            volume_identifiers,
-            key=lambda string: int(
-                "".join([character for character in string if character.isdigit()])
-                or "0"
-            ),
-        ):
-            volume = volume_system.GetVolumeByIdentifier(volume_identifier)
-            if not volume:
-                raise errors.ScannerError(
-                    f"{missing_label:s} missing for identifier: {volume_identifier:s}."
-                )
-
-            yield volume
-
-    @classmethod
-    def _SanitizeTerminalString(cls, value):
-        """Removes ASCII and C1 control characters from an untrusted string.
-
-        Args:
-          value (object): untrusted value to sanitize for terminal display.
-
-        Returns:
-          str: sanitized string safe for terminal output.
-        """
-        if not value:
-            return ""
-        text = value if isinstance(value, str) else f"{value!s}"
-        return "".join(
-            character
-            for character in text
-            if ord(character) >= 0x20 and not 0x7F <= ord(character) <= 0x9F
-        )
 
     def _PrintAPFSVolumeIdentifiersOverview(self, volume_system, volume_identifiers):
         """Prints an overview of APFS volume identifiers.
@@ -690,7 +676,9 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
 
             try:
                 selected_volumes = self._ReadSelectedVolumes(
-                    volume_system, prefix=prefix
+                    volume_system,
+                    prefix=prefix,
+                    allowed_identifiers=volume_identifiers,
                 )
                 if not selected_volumes or not set(selected_volumes).difference(
                     volume_identifiers
@@ -709,11 +697,13 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
 
         return selected_volumes
 
-    def _ReadSelectedVolumes(self, volume_system, prefix="v"):
+    def _ReadSelectedVolumes(self, volume_system, allowed_identifiers=None, prefix="v"):
         """Reads the selected volumes provided by the user.
 
         Args:
           volume_system (VolumeSystem): volume system.
+          allowed_identifiers (Optional[list[str]]): selectable volume
+              identifiers, defaulting to all volumes in volume_system.
           prefix (Optional[str]): volume identifier prefix.
 
         Returns:
@@ -734,9 +724,47 @@ class CLIVolumeScannerMediator(volume_scanner.VolumeScannerMediator):
         )
 
         if selected_volumes == ["all"]:
+            if allowed_identifiers is not None:
+                return list(allowed_identifiers)
             return volume_system.volume_identifiers
 
         return selected_volumes
+
+    @classmethod
+    def _SanitizeTerminalString(cls, value):
+        """Removes ASCII and C1 control characters from an untrusted string.
+
+        Args:
+          value (object): untrusted value to sanitize for terminal display.
+
+        Returns:
+          str: sanitized string safe for terminal output.
+        """
+        if not value:
+            return ""
+        text = value if isinstance(value, str) else f"{value!s}"
+        return "".join(
+            character
+            for character in text
+            if ord(character) >= 0x20 and not 0x7F <= ord(character) <= 0x9F
+        )
+
+    def _VolumeSortKey(self, volume_identifier):
+        """Determines a numeric sort key for a volume identifier.
+
+        Args:
+          volume_identifier (str): volume identifier.
+
+        Returns:
+          tuple[int, str]: numeric sort key safe for Unicode and oversized
+              digits.
+        """
+        digits = "".join(
+            character
+            for character in volume_identifier
+            if character.isascii() and character.isdigit()
+        ).lstrip("0")
+        return (len(digits), digits)
 
     def GetAPFSVolumeIdentifiers(self, volume_system, volume_identifiers):
         """Retrieves APFS volume identifiers.

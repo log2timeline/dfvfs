@@ -1,5 +1,7 @@
 """The ZIP file entry implementation."""
 
+import stat
+
 from dfdatetime import time_elements as dfdatetime_time_elements
 
 from dfvfs.lib import definitions
@@ -87,7 +89,7 @@ class ZipFileEntry(file_entry.FileEntry):
             # Ownership and permissions stat information.
             if self._external_attributes != 0:
                 if self._creator_system == self._CREATOR_SYSTEM_UNIX:
-                    stat_attribute.mode = self._external_attributes >> 16
+                    stat_attribute.mode = stat.S_IMODE(self._external_attributes >> 16)
 
         return stat_attribute
 
@@ -173,13 +175,18 @@ class ZipFileEntry(file_entry.FileEntry):
             return None
 
         location = getattr(self.path_spec, "location", None)
+        if location is not None and not isinstance(location, str):
+            try:
+                location = location.decode(self._file_system.encoding)
+            except UnicodeDecodeError:
+                location = None
+
         if location is None:
             return None
 
-        if isinstance(location, str):
-            normalized_location = self._file_system.NormalizeLocation(location)
-            if normalized_location is not None:
-                location = normalized_location
+        normalized_location = self._file_system.NormalizeLocation(location)
+        if normalized_location is not None:
+            location = normalized_location
 
         parent_location = self._file_system.DirnamePath(location)
         if parent_location is None:
@@ -193,7 +200,42 @@ class ZipFileEntry(file_entry.FileEntry):
         path_spec = zip_path_spec.ZipPathSpec(
             location=parent_location, parent=parent_path_spec
         )
-        return self._file_system.GetFileEntryByPathSpec(path_spec)
+        parent_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        if (
+            parent_entry is not None
+            and not parent_entry.IsDirectory()
+            and parent_location != self._file_system.PATH_SEPARATOR
+        ):
+            directory_location = (
+                f"{parent_location:s}{self._file_system.PATH_SEPARATOR:s}"
+            )
+            directory_path_spec = zip_path_spec.ZipPathSpec(
+                location=directory_location, parent=parent_path_spec
+            )
+            directory_entry = self._file_system.GetFileEntryByPathSpec(
+                directory_path_spec
+            )
+            if directory_entry is not None:
+                return directory_entry
+
+        return parent_entry
+
+    def GetSubFileEntryByName(self, name, case_sensitive=True):
+        """Retrieves a sub file entry by name.
+
+        Args:
+          name (str): name of the file entry.
+          case_sensitive (Optional[bool]): True if the name is case sensitive.
+
+        Returns:
+          ZipFileEntry: a file entry or None if not available.
+        """
+        if self.entry_type != definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            return None
+
+        return self._file_system.GetSubFileEntryByName(
+            self.path_spec, name, case_sensitive=case_sensitive
+        )
 
     def GetZipInfo(self):
         """Retrieves the ZIP info object.

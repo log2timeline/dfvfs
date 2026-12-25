@@ -73,7 +73,12 @@ class OSFileEntry(file_entry.FileEntry):
         # Windows does not support running os.stat on device files so we use
         # libsmdev to do an initial check.
         is_windows_device = False
-        if self._OS_IS_WINDOWS and location:
+        if (
+            self._OS_IS_WINDOWS
+            and location
+            and isinstance(location, str)
+            and "\x00" not in location
+        ):
             try:
                 # pylint: disable=no-member
                 is_windows_device = pysmdev.check_device(location)
@@ -81,13 +86,39 @@ class OSFileEntry(file_entry.FileEntry):
                 pass
 
         lookup_location = location
-        if not self._OS_IS_WINDOWS and location:
-            stripped_location = location.rstrip(file_system.PATH_SEPARATOR)
-            if stripped_location:
-                lookup_location = stripped_location
+        if isinstance(location, str) and location:
+            if self._OS_IS_WINDOWS:
+                stripped_location = location.rstrip("\\/")
+                is_volume_root = (
+                    os.path.dirname(location) == location
+                    or (len(stripped_location) == 2 and stripped_location[1] == ":")
+                    or (
+                        len(stripped_location) == 6
+                        and stripped_location[:4] in ("\\\\.\\", "\\\\?\\")
+                        and stripped_location[5] == ":"
+                    )
+                    or (
+                        stripped_location[:4] in ("\\\\.\\", "\\\\?\\")
+                        and stripped_location[4:].upper().startswith("VOLUME{")
+                        and stripped_location.endswith("}")
+                        and "\\" not in stripped_location[4:]
+                        and "/" not in stripped_location[4:]
+                    )
+                )
+                if stripped_location and not is_volume_root:
+                    lookup_location = stripped_location
+            else:
+                stripped_location = location.rstrip(file_system.PATH_SEPARATOR)
+                if stripped_location:
+                    lookup_location = stripped_location
 
         stat_info = None
-        if not is_windows_device and lookup_location:
+        if (
+            not is_windows_device
+            and lookup_location
+            and isinstance(lookup_location, str)
+            and "\x00" not in lookup_location
+        ):
             # We are only catching OSError. However on the Windows platform
             # a WindowsError can be raised as well. We are not catching that since
             # that error does not exist on non-Windows platforms.
@@ -112,7 +143,7 @@ class OSFileEntry(file_entry.FileEntry):
 
         elif stat_info:
             # On Windows, reparse points / junctions may need os.path.islink().
-            is_link = self._OS_IS_WINDOWS and os.path.islink(location)
+            is_link = self._OS_IS_WINDOWS and os.path.islink(lookup_location)
 
             # The stat info member st_mode can have multiple types, for example
             # LINK and DIRECTORY in case of a symbolic link to a directory.
@@ -142,7 +173,12 @@ class OSFileEntry(file_entry.FileEntry):
         if self._attributes is None:
             self._attributes = []
 
-            if xattr and self._lookup_location:
+            if (
+                xattr
+                and self._lookup_location
+                and isinstance(self._lookup_location, str)
+                and "\x00" not in self._lookup_location
+            ):
                 try:
                     attribute_names = list(
                         xattr.listxattr(self._lookup_location, symlink=True)
@@ -202,33 +238,6 @@ class OSFileEntry(file_entry.FileEntry):
             self._file_system, self.path_spec, resolved_location=self._location
         )
 
-    def _GetRawLink(self):
-        """Retrieves the host-path target of a symbolic link.
-
-        Returns:
-          str: host path of the linked file entry or empty string.
-        """
-        if self._location is None or not self.IsLink():
-            return ""
-
-        try:
-            link = os.readlink(self._lookup_location)
-        except OSError:
-            return ""
-
-        link = os.path.join(os.path.dirname(self._lookup_location), link)
-        separators = os.path.sep + (os.path.altsep or "")
-        stripped_link = link.rstrip(separators)
-        if not stripped_link:
-            return resolver.Resolver.ResolveRealPath(link)
-
-        parent_directory, basename = os.path.split(stripped_link)
-        if basename in ("", ".", ".."):
-            return resolver.Resolver.ResolveRealPath(link)
-
-        resolved_parent = resolver.Resolver.ResolveRealPath(parent_directory or ".")
-        return os.path.join(resolved_parent, basename)
-
     def _GetLink(self):
         """Retrieves the link.
 
@@ -276,6 +285,33 @@ class OSFileEntry(file_entry.FileEntry):
                     self._link = ""
 
         return self._link
+
+    def _GetRawLink(self):
+        """Retrieves the host-path target of a symbolic link.
+
+        Returns:
+          str: host path of the linked file entry or empty string.
+        """
+        if self._location is None or not self.IsLink():
+            return ""
+
+        try:
+            link = os.readlink(self._lookup_location)
+        except OSError:
+            return ""
+
+        link = os.path.join(os.path.dirname(self._lookup_location), link)
+        separators = os.path.sep + (os.path.altsep or "")
+        stripped_link = link.rstrip(separators)
+        if not stripped_link:
+            return resolver.Resolver.ResolveRealPath(link)
+
+        parent_directory, basename = os.path.split(stripped_link)
+        if basename in ("", ".", ".."):
+            return resolver.Resolver.ResolveRealPath(link)
+
+        resolved_parent = resolver.Resolver.ResolveRealPath(parent_directory or ".")
+        return os.path.join(resolved_parent, basename)
 
     def _GetStatAttribute(self):
         """Retrieves a stat attribute.
@@ -517,4 +553,35 @@ class OSFileEntry(file_entry.FileEntry):
         path_spec = os_path_spec.OSPathSpec(location=parent_location)
         return OSFileEntry(
             self._resolver_context, self._file_system, path_spec, is_root=is_root
+        )
+
+    def GetSubFileEntryByName(self, name, case_sensitive=True):
+        """Retrieves a sub file entry by name.
+
+        Args:
+          name (str): name of the file entry.
+          case_sensitive (Optional[bool]): True if the name is case sensitive.
+
+        Returns:
+          OSFileEntry: a file entry or None if not available.
+        """
+        if self.entry_type != definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            return None
+
+        directory = self._GetDirectory()
+        if not directory:
+            return None
+
+        match = directory.GetEntryWithLocationByName(
+            name, case_sensitive=case_sensitive
+        )
+        if not match:
+            return None
+
+        path_spec, host_location = match
+        return OSFileEntry(
+            self._resolver_context,
+            self._file_system,
+            path_spec,
+            resolved_location=host_location,
         )

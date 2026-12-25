@@ -414,11 +414,27 @@ class FakeFileEntryTest(shared_test_lib.BaseTestCase):
         )
         self._file_system.AddFileEntry("/dir2/outside.txt", file_data=b"out")
 
-        dir_entry = self._file_system.GetFileEntryByPath("/dir")
+        directory_entry = self._file_system.GetFileEntryByPath("/dir")
         self.assertEqual(
-            [entry.name for entry in dir_entry.sub_file_entries], ["inside.txt"]
+            [entry.name for entry in directory_entry.sub_file_entries], ["inside.txt"]
         )
         self.assertIs(self._file_system.FileEntryExistsByPath(None), False)
+
+        # Regular file GetLinkedFileEntry() returns None without reading data.
+        self.assertIsNone(file_entry.GetLinkedFileEntry())
+        self.assertIsNone(file_entry._link)
+
+        # Fast direct GetSubFileEntryByName lookup works for exact and insensitive.
+        self.assertEqual(
+            directory_entry.GetSubFileEntryByName("inside.txt").name, "inside.txt"
+        )
+        self.assertIsNone(directory_entry.GetSubFileEntryByName("INSIDE.TXT"))
+        self.assertEqual(
+            directory_entry.GetSubFileEntryByName(
+                "INSIDE.TXT", case_sensitive=False
+            ).name,
+            "inside.txt",
+        )
 
 
 if __name__ == "__main__":

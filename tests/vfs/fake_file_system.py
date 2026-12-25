@@ -127,7 +127,7 @@ class FakeFileSystemTest(shared_test_lib.BaseTestCase):
             file_system.AddFileEntry("/")
         with self.assertRaises(ValueError):
             file_system.AddFileEntry(
-                "/dir_with_data",
+                "/directory_with_data",
                 file_entry_type=definitions.FILE_ENTRY_TYPE_DIRECTORY,
                 file_data=b"data",
             )
@@ -139,6 +139,34 @@ class FakeFileSystemTest(shared_test_lib.BaseTestCase):
             )
 
         self.assertIsNone(file_system.GetFileEntryByPath(None))
+        for bad_location in (b"/norm_dir", 123):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAKE, location=bad_location
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertEqual(file_system.GetChildPaths(bad_location), [])
+            self.assertIsNone(file_system.GetDataByPath(bad_location))
+
+        # Unnormalized paths with trailing/double slashes are normalized on
+        # AddFileEntry so directory traversal never yields None.
+        file_system.AddFileEntry(
+            "/norm_dir/", file_entry_type=definitions.FILE_ENTRY_TYPE_DIRECTORY
+        )
+        file_system.AddFileEntry("//norm_dir//child.txt", file_data=b"hello")
+        file_system.AddFileEntry(
+            "/norm_dir/link",
+            file_entry_type=definitions.FILE_ENTRY_TYPE_LINK,
+            link_data="child.txt",
+        )
+        root = file_system.GetRootFileEntry()
+        norm_dir = root.GetSubFileEntryByName("norm_dir")
+        self.assertIsNotNone(norm_dir)
+        link_entry = norm_dir.GetSubFileEntryByName("link")
+        self.assertIsNotNone(link_entry)
+        linked = link_entry.GetLinkedFileEntry()
+        self.assertIsNotNone(linked)
+        self.assertEqual(linked.name, "child.txt")
 
 
 if __name__ == "__main__":

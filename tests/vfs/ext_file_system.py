@@ -73,6 +73,23 @@ class EXTFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
+        # Out-of-bounds, negative, and boolean inodes do not wrap to valid inodes.
+        for bad_inode in (
+            -1,
+            True,
+            2.0,
+            (1 << 32) + self._INODE_PASSWORD_TXT,
+            (1 << 32) + file_system.ROOT_DIRECTORY_INODE_NUMBER,
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_EXT,
+                inode=bad_inode,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetEXTFileEntryByPathSpec(bad_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = ext_file_system.EXTFileSystem(

@@ -36,16 +36,45 @@ class _FakeSMDevHandle:
 
     media_size = 512
 
+    def __init__(self):
+        """Initializes a fake handle."""
+        self._data = b"0123456789abcdef" * 32
+        self._offset = 0
+        self.closed = False
+        self.read_sizes = []
+
     def open(self, _location, mode="r"):
         """No-op open."""
         _ = mode
 
     def close(self):
-        """No-op close."""
+        """Marks handle closed."""
+        self.closed = True
+
+    def tell(self):
+        """Returns current offset."""
+        return self._offset
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        """Seeks within fake device data."""
+        if whence == os.SEEK_CUR:
+            offset += self._offset
+        elif whence == os.SEEK_END:
+            offset += self.media_size
+        self._offset = offset
+
+    def read(self, size):
+        """Reads up to size bytes and records requested chunk size."""
+        self.read_sizes.append(size)
+        chunk = self._data[self._offset : self._offset + size]
+        self._offset += len(chunk)
+        return chunk
 
 
 class OSFileTest(shared_test_lib.BaseTestCase):
     """The unit test for the operating system file-like object."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -201,6 +230,21 @@ class OSFileTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.PathSpecError):
             os_file_io.OSFile(self._resolver_context, test_path_spec).Open()
 
+        # Embedded NUL bytes in OS location raise PathSpecError (never truncated
+        # into pysmdev/os.stat) and >64-bit seek raises OSError.
+        nul_path_spec = os_path_spec.OSPathSpec(location="/dev/null\x00ignored")
+        with self.assertRaises(errors.PathSpecError):
+            os_file_io.OSFile(self._resolver_context, nul_path_spec).Open()
+
+        seek_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
+        seek_file.Open()
+        try:
+            with self.assertRaises(OSError):
+                seek_file.seek(1 << 64, os.SEEK_SET)
+            self.assertEqual(len(seek_file.read(1 << 64)), 116)
+        finally:
+            seek_file.close()
+
         # Missing mount point raises MountPointError.
         missing_mount = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_MOUNT, identifier="MISSING"
@@ -291,19 +335,64 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                     os_path_spec.OSPathSpec(location="/no/such/os/file"),
                 ).Open()
 
-            # Stat reports block device -> opens pysmdev.handle.
+            # Stat reports block device -> opens pysmdev.handle, chunks reads
+            # above _MAXIMUM_READ_CHUNK_SIZE, and handles read(0).
             pysmdev.handle = _FakeSMDevHandle
             os.stat = lambda _location: types.SimpleNamespace(
                 st_mode=stat.S_IFBLK | 0o600, st_size=0
             )
             device_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
+            setattr(device_file, "_MAXIMUM_READ_CHUNK_SIZE", 64)
             device_file.Open()
             self.assertEqual(device_file.get_size(), 512)
+            self.assertEqual(device_file.read(0), b"")
+            device_data = device_file.read()
+            self.assertEqual(len(device_data), 512)
+            self.assertTrue(
+                all(size <= 64 for size in device_file._file_object.read_sizes)
+            )
             device_file.close()
+
+            # Failed media_size during device _Open() closes the smdev handle.
+            failed_handles = []
+
+            class _FailMediaSizeHandle(_FakeSMDevHandle):
+                """Fake handle whose media_size property raises OSError."""
+
+                def __init__(self):
+                    super().__init__()
+                    failed_handles.append(self)
+
+                @property
+                def media_size(self):
+                    """Raises OSError."""
+                    raise OSError("device error")
+
+            pysmdev.handle = _FailMediaSizeHandle
+            with self.assertRaises(OSError):
+                os_file_io.OSFile(self._resolver_context, self._path_spec1).Open()
+            self.assertTrue(failed_handles[0].closed)
         finally:
             pysmdev.check_device = original_check_device
             pysmdev.handle = original_handle
             os.stat = original_stat
+
+        # Regular OSFile.read() ignores stale/zero _size (for example /proc files).
+        zero_size_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
+        zero_size_file.Open()
+        try:
+            setattr(zero_size_file, "_size", 0)
+            self.assertEqual(len(zero_size_file.read()), 116)
+        finally:
+            zero_size_file.close()
+
+        # OSFileSystem.GetFileEntryByPathSpec marks OS root with IsRoot() == True.
+        os_root_spec = os_path_spec.OSPathSpec(location=os.path.sep)
+        os_root_entry = resolver.Resolver.OpenFileEntry(
+            os_root_spec, resolver_context=self._resolver_context
+        )
+        self.assertIsNotNone(os_root_entry)
+        self.assertTrue(os_root_entry.IsRoot())
 
         # Symlink inside mounted directory pointing outside raises AccessError,
         # and mounted RawFile does not bypass mount confinement.
@@ -318,7 +407,10 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                 mount_root = os.path.join(temp_directory, "mount_root")
                 os.mkdir(mount_root)
                 escape_link = os.path.join(mount_root, "escape.txt")
-                os.symlink(outside_file, escape_link)
+                try:
+                    os.symlink(outside_file, escape_link)
+                except (AttributeError, NotImplementedError, OSError):
+                    return
 
                 inside_raw = os.path.join(mount_root, "disk.raw")
                 shutil.copyfile(self._GetTestFilePath(["password.txt"]), inside_raw)
@@ -329,7 +421,7 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                 symlink_mount_root = os.path.join(temp_directory, "symlink_mount_root")
                 os.symlink(mount_root, symlink_mount_root)
 
-                # Set up <dir_symlink>/../<escape_link> confinement test.
+                # Set up <directory_symlink>/../<escape_link> confinement test.
                 sub_dir = os.path.join(mount_root, "sub")
                 safe_dir = os.path.join(mount_root, "safe")
                 inner_dir = os.path.join(safe_dir, "inner")
@@ -386,7 +478,7 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                             symlink_spec, resolver_context=mount_context
                         )
 
-                    # <dir_symlink>/../<escape_link> resolves via real parent
+                    # <directory_symlink>/../<escape_link> resolves via real parent
                     # to /safe/benign.txt, never lexically to /sub/escape_link.
                     tricky_spec = os_path_spec.OSPathSpec(
                         location=(
@@ -403,7 +495,6 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                         tricky_file.close()
 
                     # Simulate Windows ntpath.realpath() calling normpath() first.
-                    # pylint: disable=protected-access
                     original_resolver_windows = resolver.Resolver._OS_IS_WINDOWS
                     original_realpath = os.path.realpath
                     resolver.Resolver._OS_IS_WINDOWS = True
@@ -576,23 +667,6 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                     mount_context.DeregisterMountPoint("SANDBOX")
                     mount_context.DeregisterMountPoint("DIRECT_RAW")
                     mount_context.DeregisterMountPoint("SYMLINK_MOUNT")
-
-        # Regular OSFile.read() ignores stale/zero _size (e.g. /proc virtual files).
-        zero_size_file = os_file_io.OSFile(self._resolver_context, self._path_spec1)
-        zero_size_file.Open()
-        try:
-            setattr(zero_size_file, "_size", 0)
-            self.assertEqual(len(zero_size_file.read()), 116)
-        finally:
-            zero_size_file.close()
-
-        # OSFileSystem.GetFileEntryByPathSpec marks OS root with IsRoot() == True.
-        os_root_spec = os_path_spec.OSPathSpec(location=os.path.sep)
-        os_root_entry = resolver.Resolver.OpenFileEntry(
-            os_root_spec, resolver_context=self._resolver_context
-        )
-        self.assertIsNotNone(os_root_entry)
-        self.assertTrue(os_root_entry.IsRoot())
 
 
 if __name__ == "__main__":

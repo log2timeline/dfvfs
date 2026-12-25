@@ -22,12 +22,16 @@ class BZIP2AnalyzerHelper(analyzer_helper.AnalyzerHelper):
         """
         format_specification = specification.FormatSpecification(self.type_indicator)
 
-        # TODO: add support for signature chains so that we add the 'BZ' at
-        # offset 0.
-
-        # BZIP2 compressed stream signature (non-empty and empty stream).
-        format_specification.AddNewSignature(b"\x31\x41\x59\x26\x53\x59", offset=4)
-        format_specification.AddNewSignature(b"\x17\x72\x45\x38\x50\x90", offset=4)
+        # BZIP2 compressed stream signature: 'BZh'[1-9] followed by the 6-byte
+        # compressed block magic or end-of-stream magic.
+        for block_size in range(ord("1"), ord("9") + 1):
+            header_prefix = b"BZh" + bytes([block_size])
+            format_specification.AddNewSignature(
+                header_prefix + b"\x31\x41\x59\x26\x53\x59", offset=0
+            )
+            format_specification.AddNewSignature(
+                header_prefix + b"\x17\x72\x45\x38\x50\x90", offset=0
+            )
 
         return format_specification
 

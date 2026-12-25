@@ -41,6 +41,17 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
         self._zip_file = None
         self._file_object = None
 
+    def _GetZipInfoByLocation(self, location):
+        """Retrieves the ZIP info for a normalized location.
+
+        Args:
+          location (str): path location starting with '/'.
+
+        Returns:
+          zipfile.ZipInfo: ZIP info or None if not available.
+        """
+        return self._GetArchiveMemberByLocation(location)
+
     @classmethod
     def _IsArchiveMemberDirectory(cls, member):
         """Determines if a ZIP member represents a directory.
@@ -52,17 +63,6 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
           bool: True if the ZIP info represents a directory.
         """
         return member.is_dir()
-
-    def _GetZipInfoByLocation(self, location):
-        """Retrieves the ZIP info for a normalized location.
-
-        Args:
-          location (str): path location starting with '/'.
-
-        Returns:
-          zipfile.ZipInfo: ZIP info or None if not available.
-        """
-        return self._GetArchiveMemberByLocation(location)
 
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.
@@ -116,16 +116,15 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
                 name,
                 zip_info,
                 is_directory,
-                lambda member: member.is_dir(),
-                trailing_slash_for_directories=True,
+                self._IsArchiveMemberDirectory,
             )
 
-        self._children_by_directory = {
-            directory_path: list(children.values())
-            for directory_path, children in children_by_directory.items()
-        }
-        self._directory_paths = directory_paths
-        self._members_by_path = members_by_path
+        self._FinalizeArchiveIndex(
+            children_by_directory,
+            directory_paths,
+            members_by_path,
+            trailing_slash_for_directories=True,
+        )
 
     def GetZipFile(self):
         """Retrieves the ZIP file object.
@@ -151,7 +150,7 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
         if location is None:
             raise errors.PathSpecError("Path specification missing location.")
 
-        if not location.startswith(self.LOCATION_ROOT):
+        if not isinstance(location, str) or not location.startswith(self.LOCATION_ROOT):
             raise errors.PathSpecError("Invalid location in path specification.")
 
         if len(location) == 1:

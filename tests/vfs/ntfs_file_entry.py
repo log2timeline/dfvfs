@@ -1066,6 +1066,30 @@ class NTFSFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(rel_linked)
         self.assertEqual(rel_linked.name, "another_file")
 
+        # Volume GUID, UNC, and NT device reparse targets are not resolved as
+        # local or relative paths.
+        for external_target in (
+            "\\??\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\target",
+            "\\\\?\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\target",
+            "\\??\\UNC\\server\\share\\file.txt",
+            "\\\\server\\share\\file.txt",
+            "\\Device\\HarddiskVolume1\\passwords.txt",
+            "\\??\\GLOBALROOT\\Device\\HarddiskVolume1\\passwords.txt",
+            "\\??\\GLOBAL??\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\target",
+        ):
+            fake_external = types.SimpleNamespace(
+                symbolic_link_target=external_target,
+                file_attribute_flags=0,
+                has_directory_entries_index=lambda: False,
+            )
+            ext_entry = ntfs_file_entry.NTFSFileEntry(
+                self._resolver_context,
+                self._file_system,
+                subdir_path_spec,
+                fsntfs_file_entry=fake_external,
+            )
+            self.assertIsNone(ext_entry.GetLinkedFileEntry())
+
         # Empty SecurityDescriptorNTFSAttribute and None timestamps return None.
         empty_sec = ntfs_attribute.SecurityDescriptorNTFSAttribute(
             types.SimpleNamespace(data=b"")

@@ -11,30 +11,8 @@ class LVMResolverHelper(resolver_helper.ResolverHelper):
     """Logical Volume Manager (LVM) resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_LVM
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return lvm_file_io.LVMFile(resolver_context, path_spec)
-
-    def NewFileSystem(self, resolver_context, path_spec):
-        """Creates a new file system object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileSystem: file system.
-        """
-        return lvm_file_system.LVMFileSystem(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = lvm_file_io.LVMFile
+    _FILE_SYSTEM_CLASS = lvm_file_system.LVMFileSystem
 
 
 manager.ResolverHelperManager.RegisterHelper(LVMResolverHelper())

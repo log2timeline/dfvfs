@@ -106,11 +106,11 @@ class TARDirectoryTest(shared_test_lib.BaseTestCase):
 
             # Listing /dir must not include phantom entries from /dir2, and
             # leading-slash regular file /dir/file.txt must remain a file.
-            dir_children = list(top_entries["dir"].sub_file_entries)
-            self.assertEqual(len(dir_children), 1)
-            self.assertEqual(dir_children[0].name, "file.txt")
-            self.assertTrue(dir_children[0].IsFile())
-            self.assertEqual(dir_children[0].size, 5)
+            directory_children = list(top_entries["dir"].sub_file_entries)
+            self.assertEqual(len(directory_children), 1)
+            self.assertEqual(directory_children[0].name, "file.txt")
+            self.assertTrue(directory_children[0].IsFile())
+            self.assertEqual(directory_children[0].size, 5)
         finally:
             resolver_context.Empty()
 

@@ -349,6 +349,20 @@ class SQLiteBlobFileWithIndexTest(test_lib.SyslogTestCase):
                 utf16_connection.execute(
                     "INSERT INTO texts (body) VALUES (?)", ("\u4e00\u4e01",)
                 )
+                utf16_connection.execute(
+                    "INSERT INTO texts (body) VALUES (?)", ("abcde\u00e9\u00e9",)
+                )
+                utf16_connection.execute(
+                    "CREATE TABLE user_row_identifier (_rowid_ TEXT, body BLOB)"
+                )
+                utf16_connection.execute(
+                    "INSERT INTO user_row_identifier (_rowid_, body) VALUES (?, ?)",
+                    ("dup", b"first"),
+                )
+                utf16_connection.execute(
+                    "INSERT INTO user_row_identifier (_rowid_, body) VALUES (?, ?)",
+                    ("dup", b"second"),
+                )
                 utf16_connection.commit()
             finally:
                 utf16_connection.close()
@@ -368,6 +382,13 @@ class SQLiteBlobFileWithIndexTest(test_lib.SyslogTestCase):
                 column_name="body",
                 parent=utf16_os_spec,
                 row_index=1,
+                table_name="texts",
+            )
+            mixed_utf16_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_SQLITE_BLOB,
+                column_name="body",
+                parent=utf16_os_spec,
+                row_index=2,
                 table_name="texts",
             )
 
@@ -399,7 +420,31 @@ class SQLiteBlobFileWithIndexTest(test_lib.SyslogTestCase):
                     any('SELECT "body" FROM' in query for query in executed_queries)
                 )
 
-                # Valid open fetches SELECT "body" only once (no double load).
+                # Exact-cap UTF-16 ASCII (10 UTF-8 bytes, 20 UTF-16 bytes) and
+                # mixed UTF-16 (9 UTF-8 bytes, 14 UTF-16 bytes) succeed at cap 10.
+                exact_ascii = sqlite_blob_file_io.SQLiteBlobFile(
+                    resolver_context, ascii_spec
+                )
+                setattr(exact_ascii, "_MAXIMUM_BLOB_SIZE", 10)
+                exact_ascii.Open()
+                try:
+                    self.assertEqual(exact_ascii.read(), b"abcdefghij")
+                finally:
+                    exact_ascii.close()
+
+                mixed_utf16 = sqlite_blob_file_io.SQLiteBlobFile(
+                    resolver_context, mixed_utf16_spec
+                )
+                setattr(mixed_utf16, "_MAXIMUM_BLOB_SIZE", 10)
+                mixed_utf16.Open()
+                try:
+                    self.assertEqual(
+                        mixed_utf16.read(), "abcde\u00e9\u00e9".encode("utf-8")
+                    )
+                finally:
+                    mixed_utf16.close()
+
+                # Valid open fetches the blob in a single query.
                 executed_queries.clear()
                 valid_ascii = sqlite_blob_file_io.SQLiteBlobFile(
                     resolver_context, ascii_spec
@@ -409,10 +454,22 @@ class SQLiteBlobFileWithIndexTest(test_lib.SyslogTestCase):
                     self.assertEqual(valid_ascii.read(), b"abcdefghij")
                 finally:
                     valid_ascii.close()
-                select_body_calls = [
-                    query for query in executed_queries if 'SELECT "body" FROM' in query
-                ]
-                self.assertEqual(len(select_body_calls), 1)
+                self.assertEqual(len(executed_queries), 1)
+
+                # Enumerating sub_file_entries populates _rowid_ cache so opening
+                # by row_index uses WHERE _rowid_ = ? instead of OFFSET.
+                list(utf16_fs.GetRootFileEntry().sub_file_entries)
+                executed_queries.clear()
+                valid_row_identifier = sqlite_blob_file_io.SQLiteBlobFile(
+                    resolver_context, ascii_spec
+                )
+                valid_row_identifier.Open()
+                try:
+                    self.assertEqual(valid_row_identifier.read(), b"abcdefghij")
+                finally:
+                    valid_row_identifier.close()
+                self.assertEqual(len(executed_queries), 1)
+                self.assertIn("WHERE _rowid_ = ?", executed_queries[0])
 
                 # 2 CJK chars -> 4 UTF-16 bytes (lower bound 2 <= cap 4),
                 # but 6 UTF-8 bytes > cap 4 -> rejected after decode check.
@@ -424,6 +481,24 @@ class SQLiteBlobFileWithIndexTest(test_lib.SyslogTestCase):
                     over_cjk.Open()
             finally:
                 setattr(utf16_db, "Query", original_utf16_query)
+
+            # Table with a user-defined _rowid_ column containing duplicates
+            # falls back to OFFSET instead of misusing WHERE _rowid_ = ?.
+            user_row_identifier_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_SQLITE_BLOB,
+                column_name="body",
+                parent=utf16_os_spec,
+                row_index=1,
+                table_name="user_row_identifier",
+            )
+            user_row_identifier_blob = sqlite_blob_file_io.SQLiteBlobFile(
+                resolver_context, user_row_identifier_spec
+            )
+            user_row_identifier_blob.Open()
+            try:
+                self.assertEqual(user_row_identifier_blob.read(), b"second")
+            finally:
+                user_row_identifier_blob.close()
 
             resolver_context.Empty()
 

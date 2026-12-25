@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using the tarfile."""
 
+import io
 import tarfile
 import unittest
 
 from dfdatetime import posix_time as dfdatetime_posix_time
 
+from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
@@ -636,6 +638,132 @@ class TARFileEntryTest(shared_test_lib.BaseTestCase):
         dotdot_parent = dotdot_entry.GetParentFileEntry()
         self.assertIsNotNone(dotdot_parent)
         self.assertTrue(dotdot_parent.IsRoot())
+
+        # TAR hardlink and symlink GetLinkedFileEntry and duplicate last-wins.
+        tar_buffer = io.BytesIO()
+        with tarfile.open(fileobj=tar_buffer, mode="w") as archive:
+            first_info = tarfile.TarInfo("dir/target.txt")
+            first_info.size = 5
+            archive.addfile(first_info, io.BytesIO(b"first"))
+
+            second_info = tarfile.TarInfo("dir/target.txt")
+            second_info.size = 6
+            archive.addfile(second_info, io.BytesIO(b"second"))
+
+            sym_info = tarfile.TarInfo("dir/sym")
+            sym_info.type = tarfile.SYMTYPE
+            sym_info.linkname = "target.txt"
+            archive.addfile(sym_info)
+
+            hard_info = tarfile.TarInfo("hard")
+            hard_info.type = tarfile.LNKTYPE
+            hard_info.linkname = "dir/target.txt"
+            archive.addfile(hard_info)
+
+        fake_tar_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/links.tar"
+        )
+        fake_tar_io = fake_file_io.FakeFile(
+            self._resolver_context, fake_tar_parent, tar_buffer.getvalue()
+        )
+        fake_tar_io.Open()
+        self._resolver_context.CacheFileObject(fake_tar_parent, fake_tar_io)
+        links_fs = tar_file_system.TARFileSystem(
+            self._resolver_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR, location="/", parent=fake_tar_parent
+            ),
+        )
+        links_fs.Open()
+        target_entry = links_fs.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location="/dir/target.txt",
+                parent=fake_tar_parent,
+            )
+        )
+        self.assertEqual(target_entry.GetFileObject().read(), b"second")
+
+        sym_entry = links_fs.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location="/dir/sym",
+                parent=fake_tar_parent,
+            )
+        )
+        self.assertEqual(sym_entry.GetLinkedFileEntry().name, "target.txt")
+
+        hard_entry = links_fs.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location="/hard",
+                parent=fake_tar_parent,
+            )
+        )
+        self.assertEqual(hard_entry.GetLinkedFileEntry().name, "target.txt")
+
+        # TARFileEntry._GetStatAttribute masks high file-type bits in mode.
+        masked_info = tarfile.TarInfo("masked")
+        masked_info.mode = 0o100644
+        masked_entry = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            self._tar_path_spec,
+            tar_info=masked_info,
+        )
+        self.assertEqual(masked_entry._GetStatAttribute().mode, 0o644)
+
+        # Colliding regular file '/foo' and child '/foo/bar': GetParentFileEntry
+        # returns the directory '/foo/' instead of the regular file '/foo'.
+        collide_buffer = io.BytesIO()
+        with tarfile.open(fileobj=collide_buffer, mode="w") as archive:
+            foo_file = tarfile.TarInfo("foo")
+            foo_file.size = 4
+            archive.addfile(foo_file, io.BytesIO(b"data"))
+
+            bar_file = tarfile.TarInfo("foo/bar")
+            bar_file.size = 2
+            archive.addfile(bar_file, io.BytesIO(b"hi"))
+
+        collide_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/collide.tar"
+        )
+        collide_io = fake_file_io.FakeFile(
+            self._resolver_context, collide_parent, collide_buffer.getvalue()
+        )
+        collide_io.Open()
+        self._resolver_context.CacheFileObject(collide_parent, collide_io)
+        collide_fs = tar_file_system.TARFileSystem(
+            self._resolver_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR, location="/", parent=collide_parent
+            ),
+        )
+        collide_fs.Open()
+        bar_entry = collide_fs.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TAR,
+                location="/foo/bar",
+                parent=collide_parent,
+            )
+        )
+        bar_parent = bar_entry.GetParentFileEntry()
+        self.assertIsNotNone(bar_parent)
+        self.assertTrue(bar_parent.IsDirectory())
+        self.assertEqual(bar_parent.path_spec.location, "/foo/")
+
+        # Regular file with non-empty linkname returns None from GetLinkedFileEntry.
+        reg_with_linkname = tarfile.TarInfo("reg_fake_link")
+        reg_with_linkname.type = tarfile.REGTYPE
+        reg_with_linkname.linkname = "syslog"
+        reg_entry = tar_file_entry.TARFileEntry(
+            self._resolver_context,
+            self._file_system,
+            self._tar_path_spec,
+            tar_info=reg_with_linkname,
+        )
+        self.assertFalse(reg_entry.IsLink())
+        self.assertIsNone(reg_entry.GetLinkedFileEntry())
 
 
 if __name__ == "__main__":

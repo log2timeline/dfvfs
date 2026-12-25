@@ -149,6 +149,8 @@ class TSKVolumeSystemTestGPT(shared_test_lib.BaseTestCase):
 class TSKVolumeSystemTestMBR(shared_test_lib.BaseTestCase):
     """Tests the SleuthKit (TSK) volume system on MBR."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         test_path = self._GetTestFilePath(["mbr.raw"])
@@ -213,6 +215,40 @@ class TSKVolumeSystemTestMBR(shared_test_lib.BaseTestCase):
 
         volume = volume_system.GetVolumeByIndex(9)
         self.assertIsNone(volume)
+
+    def testBytesPerSectorAndEmptyRoot(self):
+        """Tests bytes_per_sector parsing, sector_size override, and None root."""
+        test_path = self._GetTestFilePath(["mbr.raw"])
+        self._SkipIfPathNotExists(test_path)
+
+        os_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        custom_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK_PARTITION,
+            location="/",
+            parent=os_spec,
+            sector_size=4096,
+        )
+        volume_system = tsk_volume_system.TSKVolumeSystem()
+        volume_system.Open(custom_spec)
+        # Reading bytes_per_sector immediately after Open() triggers _Parse()
+        # and honors path_spec.sector_size.
+        self.assertEqual(volume_system.bytes_per_sector, 4096)
+
+        # _Parse() handles GetRootFileEntry() returning None without crashing.
+        empty_vs = tsk_volume_system.TSKVolumeSystem()
+        empty_vs._file_system = type(
+            "_EmptyTSKFS",
+            (),
+            {
+                "_path_spec": custom_spec,
+                "GetRootFileEntry": staticmethod(lambda: None),
+                "GetTSKVolume": staticmethod(lambda: None),
+            },
+        )()
+        self.assertEqual(empty_vs.number_of_volumes, 0)
+        self.assertEqual(empty_vs.bytes_per_sector, 4096)
 
 
 if __name__ == "__main__":

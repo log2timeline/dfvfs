@@ -28,7 +28,12 @@ def CSOpenVolume(fvde_volume, path_spec, file_object, key_chain):
         path_spec, "encrypted_root_plist", None
     ) or key_chain.GetCredential(path_spec, "encrypted_root_plist")
     if encrypted_root_plist:
-        fvde_volume.read_encrypted_root_plist(encrypted_root_plist)
+        if isinstance(encrypted_root_plist, str) and "\x00" in encrypted_root_plist:
+            raise OSError("Invalid encrypted root plist path.")
+        try:
+            fvde_volume.read_encrypted_root_plist(encrypted_root_plist)
+        except ValueError as exception:
+            raise OSError(exception)
 
     fvde_volume.open_file_object(file_object)
 
@@ -50,13 +55,23 @@ def CSUnlockLogicalVolume(fvde_logical_volume, path_spec, key_chain):
             path_spec, "password"
         )
         if password:
-            fvde_logical_volume.set_password(password)
+            if isinstance(password, str) and "\x00" in password:
+                return False
+            try:
+                fvde_logical_volume.set_password(password)
+            except ValueError:
+                return False
 
         recovery_password = getattr(
             path_spec, "recovery_password", None
         ) or key_chain.GetCredential(path_spec, "recovery_password")
         if recovery_password:
-            fvde_logical_volume.set_recovery_password(recovery_password)
+            if isinstance(recovery_password, str) and "\x00" in recovery_password:
+                return False
+            try:
+                fvde_logical_volume.set_recovery_password(recovery_password)
+            except ValueError:
+                return False
 
         is_locked = not fvde_logical_volume.unlock()
 

@@ -61,13 +61,15 @@ class LVMFileSystem(file_system.FileSystem):
 
         vslvm_handle = pyvslvm.handle()
         vslvm_handle.open_file_object(file_object)
+        succeeded = False
         try:
             # TODO: implement multi physical volume support.
             vslvm_handle.open_physical_volume_files_as_file_objects([file_object])
             vslvm_volume_group = vslvm_handle.get_volume_group()
-        except Exception:
-            vslvm_handle.close()
-            raise
+            succeeded = True
+        finally:
+            if not succeeded:
+                vslvm_handle.close()
 
         self._file_object = file_object
         self._vslvm_handle = vslvm_handle

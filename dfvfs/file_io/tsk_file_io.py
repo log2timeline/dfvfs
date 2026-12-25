@@ -11,6 +11,9 @@ from dfvfs.resolver import resolver
 class TSKFile(file_io.FileIO):
     """File input/output (IO) object using pytsk3."""
 
+    # Maximum bytes passed per read_random() call to pytsk3 (32-bit C int).
+    _MAXIMUM_READ_CHUNK_SIZE = 16 * 1024 * 1024
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
 
@@ -158,22 +161,45 @@ class TSKFile(file_io.FileIO):
         if size is None or size < 0 or self._current_offset + size > self._size:
             size = self._size - self._current_offset
 
-        if self._tsk_attribute:
-            data = self._tsk_file.read_random(
-                self._current_offset,
-                size,
-                self._tsk_attribute.info.type,
-                self._tsk_attribute.info.id,
-            )
-        else:
-            data = self._tsk_file.read_random(self._current_offset, size)
+        if size <= self._MAXIMUM_READ_CHUNK_SIZE:
+            if self._tsk_attribute:
+                data = self._tsk_file.read_random(
+                    self._current_offset,
+                    size,
+                    self._tsk_attribute.info.type,
+                    self._tsk_attribute.info.id,
+                )
+            else:
+                data = self._tsk_file.read_random(self._current_offset, size)
 
-        # It is possible the that returned data size is not the same as the
-        # requested data size. At this layer we don't care and this discrepancy
-        # should be dealt with on a higher layer if necessary.
-        self._current_offset += len(data)
+            # It is possible that the returned data size is not the same as the
+            # requested data size. At this layer we don't care and this discrepancy
+            # should be dealt with on a higher layer if necessary.
+            self._current_offset += len(data)
+            return data
 
-        return data
+        data_chunks = []
+        offset = self._current_offset
+        remaining = size
+        while remaining > 0:
+            chunk_size = min(remaining, self._MAXIMUM_READ_CHUNK_SIZE)
+            if self._tsk_attribute:
+                chunk = self._tsk_file.read_random(
+                    offset,
+                    chunk_size,
+                    self._tsk_attribute.info.type,
+                    self._tsk_attribute.info.id,
+                )
+            else:
+                chunk = self._tsk_file.read_random(offset, chunk_size)
+            if not chunk:
+                break
+            data_chunks.append(chunk)
+            offset += len(chunk)
+            remaining -= len(chunk)
+
+        self._current_offset = offset
+        return b"".join(data_chunks)
 
     def seek(self, offset, whence=os.SEEK_SET):
         """Seeks to an offset within the file-like object.

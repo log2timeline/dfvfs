@@ -17,6 +17,8 @@ from tests import test_lib as shared_test_lib
 class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
     """Tests for the sqlite blob file system."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
@@ -159,6 +161,34 @@ class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
                 connection.execute(
                     "INSERT INTO items (data) VALUES (?)", ("h\u00e9llo",)
                 )
+                connection.execute(
+                    "INSERT INTO items (data) VALUES (?)", ("abcde\u00e9\u00e9",)
+                )
+                connection.execute(
+                    "CREATE TABLE user_row_identifier (_rowid_ TEXT, data BLOB)"
+                )
+                connection.execute(
+                    "INSERT INTO user_row_identifier (_rowid_, data) VALUES (?, ?)",
+                    ("dup", b"row0"),
+                )
+                connection.execute(
+                    "INSERT INTO user_row_identifier (_rowid_, data) VALUES (?, ?)",
+                    ("dup", b"row1"),
+                )
+                connection.execute(
+                    "CREATE TABLE gen_row_identifier ("
+                    "id INTEGER, "
+                    "_rowid_ INTEGER GENERATED ALWAYS AS (1) VIRTUAL, "
+                    "data BLOB)"
+                )
+                connection.execute(
+                    "INSERT INTO gen_row_identifier (id, data) VALUES (?, ?)",
+                    (1, b"gen0"),
+                )
+                connection.execute(
+                    "INSERT INTO gen_row_identifier (id, data) VALUES (?, ?)",
+                    (2, b"gen1"),
+                )
                 connection.commit()
             finally:
                 connection.close()
@@ -233,7 +263,7 @@ class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
             self.assertNotIn("CASE WHEN", query_calls[0])
             self.assertEqual(
                 [(entry.name, entry.size) for entry in sub_entries],
-                [("OFFSET 0", 5), ("OFFSET 1", 6), ("OFFSET 4", 6)],
+                [("OFFSET 0", 5), ("OFFSET 1", 6), ("OFFSET 4", 6), ("OFFSET 5", 9)],
             )
 
             # number_of_sub_file_entries uses a single SELECT COUNT(*) query.
@@ -246,7 +276,7 @@ class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
 
             setattr(database_object, "Query", _CountingCountQuery)
             try:
-                self.assertEqual(root_entry.number_of_sub_file_entries, 3)
+                self.assertEqual(root_entry.number_of_sub_file_entries, 4)
             finally:
                 setattr(database_object, "Query", original_query)
 
@@ -254,7 +284,9 @@ class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
             self.assertIn("SELECT COUNT(*)", count_queries[0])
 
             # Oversized UTF-16 TEXT values return the UTF-8 lower bound without
-            # running a raw SELECT <column> query.
+            # running a raw SELECT <column> query, while values whose UTF-16
+            # byte size exceeds maximum_size but whose UTF-8 lower bound fits
+            # still report exact UTF-8 byte length.
             oversized_queries = []
 
             def _OversizedQuery(query, parameters=None):
@@ -269,6 +301,13 @@ class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
                 row_index=0,
                 parent=os_spec,
             )
+            row5_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_SQLITE_BLOB,
+                table_name="items",
+                column_name="data",
+                row_index=5,
+                parent=os_spec,
+            )
             setattr(database_object, "Query", _OversizedQuery)
             try:
                 # "hello" in UTF-16 is 10 bytes (lower bound 5 > maximum_size 3).
@@ -280,6 +319,91 @@ class SQLiteBlobFileSystemTest(shared_test_lib.BaseTestCase):
 
             self.assertEqual(capped_size, 5)
             self.assertEqual(len(oversized_queries), 1)
+
+            # "abcdeéé" is 14 UTF-16 bytes (lower bound 7 <= 10), exact UTF-8 size 9.
+            self.assertEqual(
+                file_system.GetBlobSizeByPathSpec(row5_spec, maximum_size=10), 9
+            )
+
+            # Table with user-defined _rowid_ column disables row identifier cache
+            # and still lists and resolves every row accurately.
+            user_row_identifier_root_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_SQLITE_BLOB,
+                table_name="user_row_identifier",
+                column_name="data",
+                parent=os_spec,
+            )
+            user_row_identifier_fs = sqlite_blob_file_system.SQLiteBlobFileSystem(
+                self._resolver_context, user_row_identifier_root_spec
+            )
+            user_row_identifier_fs.Open()
+            self.assertFalse(
+                user_row_identifier_fs._HasRowIdentifier("user_row_identifier")
+            )
+            user_row_identifier_entries = list(
+                user_row_identifier_fs.GetRootFileEntry().sub_file_entries
+            )
+            self.assertEqual(
+                [(entry.name, entry.size) for entry in user_row_identifier_entries],
+                [("OFFSET 0", 4), ("OFFSET 1", 4)],
+            )
+            self.assertEqual(
+                user_row_identifier_entries[1].GetFileObject().read(),
+                b"row1",
+            )
+            self.assertFalse(
+                user_row_identifier_fs.GetDatabaseFile().HasColumn(None, "data")
+            )
+
+            # Non-string table_name or column_name returns False/None safely.
+            bad_table_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_SQLITE_BLOB,
+                table_name=123,
+                column_name="data",
+                parent=os_spec,
+            )
+            self.assertFalse(
+                user_row_identifier_fs.FileEntryExistsByPathSpec(bad_table_spec)
+            )
+            self.assertIsNone(
+                user_row_identifier_fs.GetFileEntryByPathSpec(bad_table_spec)
+            )
+            self.assertFalse(user_row_identifier_fs.HasColumn(123, "data"))
+            self.assertFalse(
+                user_row_identifier_fs.HasColumn("user_row_identifier", 123)
+            )
+
+            # Table with a generated _rowid_ column also disables _rowid_ cache.
+            gen_row_identifier_root_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_SQLITE_BLOB,
+                table_name="gen_row_identifier",
+                column_name="data",
+                parent=os_spec,
+            )
+            gen_row_identifier_fs = sqlite_blob_file_system.SQLiteBlobFileSystem(
+                self._resolver_context, gen_row_identifier_root_spec
+            )
+            gen_row_identifier_fs.Open()
+            self.assertFalse(
+                gen_row_identifier_fs._HasRowIdentifier("gen_row_identifier")
+            )
+            gen_entries = list(
+                gen_row_identifier_fs.GetRootFileEntry().sub_file_entries
+            )
+            self.assertEqual(len(gen_entries), 2)
+            self.assertEqual(gen_entries[1].GetFileObject().read(), b"gen1")
+
+            # Per-table row identifier cache respects
+            # _MAXIMUM_CACHED_ROW_IDENTIFIERS_PER_TABLE.
+            capped_cache_fs = sqlite_blob_file_system.SQLiteBlobFileSystem(
+                self._resolver_context, root_spec
+            )
+            setattr(capped_cache_fs, "_MAXIMUM_CACHED_ROW_IDENTIFIERS_PER_TABLE", 2)
+            capped_cache_fs.Open()
+            list(capped_cache_fs.GetRootFileEntry().sub_file_entries)
+            self.assertLessEqual(
+                len(capped_cache_fs._row_identifiers_by_table.get("items", {})), 2
+            )
 
             # When both row_condition and row_index are set, name matches
             # row_condition (same priority as size and GetFileObject).

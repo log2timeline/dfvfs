@@ -228,6 +228,14 @@ dfvfs.file\_io.sqlite\_blob\_file\_io module
    :show-inheritance:
    :undoc-members:
 
+dfvfs.file\_io.stream\_io module
+--------------------------------
+
+.. automodule:: dfvfs.file_io.stream_io
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 dfvfs.file\_io.tar\_file\_io module
 -----------------------------------
 

@@ -46,10 +46,30 @@ class RootOnlyFileSystem(file_system.FileSystem):
         Returns:
           bool: True if the file entry exists.
         """
-        return bool(
-            path_spec is not None
-            and getattr(path_spec, "type_indicator", None) == self.type_indicator
-        )
+        if (
+            path_spec is None
+            or getattr(path_spec, "type_indicator", None) != self.type_indicator
+        ):
+            return False
+
+        if path_spec == self._path_spec:
+            return True
+
+        get_own_key = getattr(path_spec, "GetOwnComparableKey", None)
+        self_get_own_key = getattr(self._path_spec, "GetOwnComparableKey", None)
+        if (
+            self._resolver_context is not None
+            and callable(get_own_key)
+            and callable(self_get_own_key)
+            # pylint: disable=not-callable
+            and get_own_key() == self_get_own_key()
+        ):
+            # pylint: disable=protected-access
+            return self._resolver_context._GetFileSystemCacheIdentifier(
+                path_spec
+            ) == self._resolver_context._GetFileSystemCacheIdentifier(self._path_spec)
+
+        return False
 
     def GetFileEntryByPathSpec(self, path_spec):
         """Retrieves a file entry for a path specification.

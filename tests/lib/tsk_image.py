@@ -30,6 +30,10 @@ class TSKFileSystemImageTest(shared_test_lib.BaseTestCase):
         self.assertEqual(image.get_size(), 16)
         self.assertEqual(image.read(4, 6), b"456789")
 
+        for bad_sector_size in (0, -512, True, "512", 1 << 64):
+            with self.assertRaises(ValueError):
+                tsk_image.TSKFileSystemImage(file_object, sector_size=bad_sector_size)
+
         image.close()
         with self.assertRaises(OSError):
             image.read(0, 4)

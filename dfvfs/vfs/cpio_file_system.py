@@ -42,6 +42,18 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
         self._cpio_archive_file = None
         self._file_object = None
 
+    @classmethod
+    def _IsArchiveMemberDirectory(cls, member):
+        """Determines if a CPIO member represents a directory.
+
+        Args:
+          member (CPIOArchiveFileEntry): CPIO archive file entry.
+
+        Returns:
+          bool: True if the CPIO entry represents a directory.
+        """
+        return stat.S_ISDIR(getattr(member, "mode", 0))
+
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.
 
@@ -74,9 +86,7 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
             if not path:
                 continue
 
-            is_directory = stat.S_ISDIR(getattr(archive_file_entry, "mode", 0)) or (
-                path.endswith("/")
-            )
+            is_directory = stat.S_ISDIR(getattr(archive_file_entry, "mode", 0))
             self._IndexArchiveMember(
                 children_by_directory,
                 directory_paths,
@@ -84,29 +94,14 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
                 path,
                 archive_file_entry,
                 is_directory,
-                lambda member: stat.S_ISDIR(getattr(member, "mode", 0)),
+                self._IsArchiveMemberDirectory,
             )
 
-        self._children_by_directory = {
-            directory_path: list(children.values())
-            for directory_path, children in children_by_directory.items()
-        }
         self._cpio_archive_file = cpio_archive_file
-        self._directory_paths = directory_paths
-        self._members_by_path = members_by_path
         self._file_object = file_object
-
-    @classmethod
-    def _IsArchiveMemberDirectory(cls, member):
-        """Determines if a CPIO member represents a directory.
-
-        Args:
-          member (CPIOArchiveFileEntry): CPIO archive file entry.
-
-        Returns:
-          bool: True if the CPIO entry represents a directory.
-        """
-        return stat.S_ISDIR(getattr(member, "mode", 0))
+        self._FinalizeArchiveIndex(
+            children_by_directory, directory_paths, members_by_path
+        )
 
     def GetCPIOArchiveFile(self):
         """Retrieves the CPIO archive file.
@@ -132,7 +127,7 @@ class CPIOFileSystem(file_system.ArchiveFileSystem):
         if location is None:
             raise errors.PathSpecError("Path specification missing location.")
 
-        if not location.startswith(self.LOCATION_ROOT):
+        if not isinstance(location, str) or not location.startswith(self.LOCATION_ROOT):
             raise errors.PathSpecError("Invalid location in path specification.")
 
         return self._GetArchiveMemberByLocation(location)

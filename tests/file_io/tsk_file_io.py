@@ -161,6 +161,11 @@ class TSKFileTestExt2(test_lib.Ext2ImageFileTestCase):
 
         self.assertEqual(read_buffer, expected_buffer)
 
+        # Reads exceeding _MAXIMUM_READ_CHUNK_SIZE are chunked transparently.
+        file_object.seek(0, os.SEEK_SET)
+        setattr(file_object, "_MAXIMUM_READ_CHUNK_SIZE", 16)
+        self.assertEqual(file_object.read(), expected_buffer)
+
         # TODO: add boundary scenarios.
 
 
@@ -569,6 +574,31 @@ class TSKFileTestNTFS(test_lib.NTFSImageFileTestCase):
                 open_file.read(1)
         finally:
             open_file.close()
+
+        # Chunked read error on a later chunk leaves _current_offset unchanged.
+        chunk_file = tsk_file_io.TSKFile(self._resolver_context, valid_path_spec)
+        chunk_file.Open()
+        try:
+            chunk_file._MAXIMUM_READ_CHUNK_SIZE = 4
+            chunk_file.seek(2, os.SEEK_SET)
+            original_tsk_file = chunk_file._tsk_file
+            chunk_calls = [0]
+
+            def _FailSecondReadRandom(offset, size, *args):
+                chunk_calls[0] += 1
+                if chunk_calls[0] == 2:
+                    raise OSError("read_random failure")
+                return original_tsk_file.read_random(offset, size, *args)
+
+            chunk_file._tsk_file = types.SimpleNamespace(
+                read_random=_FailSecondReadRandom
+            )
+            with self.assertRaises(OSError):
+                chunk_file.read(10)
+            self.assertEqual(chunk_file.get_offset(), 2)
+        finally:
+            chunk_file._tsk_file = original_tsk_file
+            chunk_file.close()
 
 
 if __name__ == "__main__":

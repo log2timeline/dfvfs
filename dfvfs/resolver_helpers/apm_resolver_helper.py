@@ -11,30 +11,8 @@ class APMResolverHelper(resolver_helper.ResolverHelper):
     """Apple Partition Map (APM) resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_APM
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return apm_file_io.APMFile(resolver_context, path_spec)
-
-    def NewFileSystem(self, resolver_context, path_spec):
-        """Creates a new file system object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileSystem: file system.
-        """
-        return apm_file_system.APMFileSystem(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = apm_file_io.APMFile
+    _FILE_SYSTEM_CLASS = apm_file_system.APMFileSystem
 
 
 manager.ResolverHelperManager.RegisterHelper(APMResolverHelper())

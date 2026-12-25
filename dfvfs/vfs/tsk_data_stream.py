@@ -40,9 +40,14 @@ def GetTSKAttributeExtents(file_system, tsk_attribute):
         data_stream_number_of_blocks += 1
 
     total_number_of_blocks = 0
+    filler_flag = getattr(pytsk3, "TSK_FS_ATTR_RUN_FLAG_FILLER", 0)
+    compressed_flag = getattr(pytsk3, "TSK_FS_ATTR_COMP", 0)
+    is_compressed = bool(getattr(tsk_attribute.info, "flags", 0) & compressed_flag)
     for tsk_attr_run in tsk_attribute:
-        if tsk_attr_run.flags & pytsk3.TSK_FS_ATTR_RUN_FLAG_SPARSE:
+        if tsk_attr_run.flags & (pytsk3.TSK_FS_ATTR_RUN_FLAG_SPARSE | filler_flag):
             extent_type = definitions.EXTENT_TYPE_SPARSE
+        elif is_compressed:
+            extent_type = definitions.EXTENT_TYPE_COMPRESSED
         else:
             extent_type = definitions.EXTENT_TYPE_DATA
 

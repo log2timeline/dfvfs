@@ -309,6 +309,13 @@ class WindowsPathResolverTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.PathSpecError):
             path_resolver.GetWindowsPath(os_path_spec.OSPathSpec(location="/other"))
 
+        with self.assertRaises(errors.PathSpecError):
+            path_resolver.GetWindowsPath(
+                fake_path_spec.FakePathSpec(
+                    location=f"{self._os_path_spec.location:s}/file.txt"
+                )
+            )
+
         tsk_resolver = windows_path_resolver.WindowsPathResolver(
             self._tsk_file_system, self._raw_path_spec
         )
@@ -348,6 +355,38 @@ class WindowsPathResolverTest(shared_test_lib.BaseTestCase):
 
         dotdot_resolver.SetEnvironmentVariable("LOOP", "\\Windows\\..\\%LOOP%")
         self.assertIsNone(dotdot_resolver.ResolvePath("%LOOP%\\hosts"))
+
+        # Single sibling raising BackEndError on .name does not abort resolution.
+        class _BadNameEntry:
+            """Synthetic file entry whose name raises BackEndError."""
+
+            @property
+            def name(self):
+                """Raises BackEndError."""
+                raise errors.BackEndError("non UTF-8 name")
+
+        good_child = types.SimpleNamespace(
+            name="target.txt",
+            path_spec=fake_path_spec.FakePathSpec(location="/target.txt"),
+            sub_file_entries=[],
+        )
+        root_with_bad_sibling = types.SimpleNamespace(
+            name="",
+            path_spec=fake_path_spec.FakePathSpec(location="/"),
+            sub_file_entries=[_BadNameEntry(), good_child],
+        )
+        bad_sibling_fs = types.SimpleNamespace(
+            type_indicator=definitions.TYPE_INDICATOR_TSK,
+            GetRootFileEntry=lambda: root_with_bad_sibling,
+            JoinPath=lambda segments: "/" + "/".join(segments),
+        )
+        bad_sibling_resolver = windows_path_resolver.WindowsPathResolver(
+            bad_sibling_fs, fake_path_spec.FakePathSpec(location="/disk.raw")
+        )
+        bad_sibling_resolver._use_directory_cache = True
+        resolved_good = bad_sibling_resolver.ResolvePath("C:\\TARGET.TXT")
+        self.assertIsNotNone(resolved_good)
+        self.assertEqual(resolved_good.location, "/target.txt")
 
         # Chained environment variables starting with %VAR% are preserved, and
         # standard drive-only (C:) / plain relative (Alice) values work.
@@ -480,6 +519,63 @@ class WindowsPathResolverTest(shared_test_lib.BaseTestCase):
             )
             with self.assertRaises(errors.PathSpecError):
                 unmounted_root_resolver.GetWindowsPath(resolved_mounted)
+
+            # Mounted OSPathSpec with '..' traversal outside mount is rejected.
+            sep = self._os_file_system.PATH_SEPARATOR
+            sub_mount = os_path_spec.OSPathSpec(
+                location=f"{sep:s}sub", parent=mount_spec
+            )
+            sub_mounted_resolver = windows_path_resolver.WindowsPathResolver(
+                self._os_file_system, sub_mount
+            )
+            with self.assertRaises(errors.PathSpecError):
+                sub_mounted_resolver.GetWindowsPath(
+                    os_path_spec.OSPathSpec(
+                        location=f"{sep:s}sub{sep:s}..{sep:s}secret.txt",
+                        parent=mount_spec,
+                    )
+                )
+
+            # Non-system-level GetWindowsPath rejects mismatched type_indicator.
+            raw_mount = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_RAW, parent=self._os_path_spec
+            )
+            ntfs_like_fs = types.SimpleNamespace(
+                PATH_SEPARATOR="\\",
+                type_indicator=definitions.TYPE_INDICATOR_NTFS,
+                SplitPath=lambda path: [part for part in path.split("\\") if part],
+            )
+            ntfs_resolver = windows_path_resolver.WindowsPathResolver(
+                ntfs_like_fs, raw_mount
+            )
+            with self.assertRaises(errors.PathSpecError):
+                ntfs_resolver.GetWindowsPath(
+                    path_spec_factory.Factory.NewPathSpec(
+                        definitions.TYPE_INDICATOR_TSK,
+                        location="/Windows/System32",
+                        parent=raw_mount,
+                    )
+                )
+
+            # Windows drive-root mount ('C:\\') resolves root with trailing
+            # backslash instead of drive-relative 'C:'.
+            win_root_spec = os_path_spec.OSPathSpec(location="/")
+            win_root_spec.location = "C:\\"
+            win_root_entry = types.SimpleNamespace(
+                name="", path_spec=win_root_spec, sub_file_entries=[]
+            )
+            win_os_fs = types.SimpleNamespace(
+                PATH_SEPARATOR="\\",
+                type_indicator=definitions.TYPE_INDICATOR_OS,
+                GetFileEntryByPathSpec=lambda _spec: win_root_entry,
+                JoinPath=lambda segments: "\\".join(segments) or "\\",
+                SplitPath=lambda path: [part for part in path.split("\\") if part],
+            )
+            win_drive_resolver = windows_path_resolver.WindowsPathResolver(
+                win_os_fs, win_root_spec
+            )
+            resolved_root_location, _ = win_drive_resolver._ResolvePath("C:\\")
+            self.assertEqual(resolved_root_location, "C:\\")
         finally:
             self._resolver_context.DeregisterMountPoint("WIN_MNT")
 

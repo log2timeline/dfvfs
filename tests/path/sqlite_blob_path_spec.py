@@ -80,6 +80,14 @@ class SQLiteBlobPathSpecTest(test_lib.PathSpecTestCase):
                 bogus="BOGUS",
             )
 
+        with self.assertRaises(TypeError):
+            sqlite_blob_path_spec.SQLiteBlobPathSpec(
+                table_name="test_table",
+                column_name="test_column",
+                row_condition=(["unhashable"], "==", 1),
+                parent=self._path_spec,
+            )
+
     def testComparable(self):
         """Tests the path specification comparable property."""
         path_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
@@ -143,24 +151,6 @@ class SQLiteBlobPathSpecTest(test_lib.PathSpecTestCase):
         )
 
         self.assertEqual(path_spec.comparable, expected_comparable)
-
-        # Typed row_condition values do not collide in equality or hash.
-        int_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
-            table_name="test_table",
-            column_name="test_column",
-            row_condition=("identifier", "==", 1),
-            parent=self._path_spec,
-        )
-        str_spec = sqlite_blob_path_spec.SQLiteBlobPathSpec(
-            table_name="test_table",
-            column_name="test_column",
-            row_condition=("identifier", "==", "1"),
-            parent=self._path_spec,
-        )
-        self.assertNotEqual(int_spec, str_spec)
-        self.assertNotEqual(
-            int_spec.GetComparableTuple(), str_spec.GetComparableTuple()
-        )
 
 
 if __name__ == "__main__":

@@ -3,12 +3,16 @@
 import hashlib
 import weakref
 
+from dfvfs.credentials import manager as credentials_manager
 from dfvfs.lib import definitions
 from dfvfs.mount import manager as mount_manager
+from dfvfs.path import keramics_path_spec
 
 
 class Context:
     """Resolver context."""
+
+    _DEFAULT_KEY_CHAIN = None
 
     _FILE_SYSTEM_CACHE_ATTRIBUTES = {
         definitions.TYPE_INDICATOR_COMPRESSED_STREAM: ("compression_method",),
@@ -33,39 +37,43 @@ class Context:
         self._file_system_cache = weakref.WeakValueDictionary()
         self._mount_points = {}
 
-    _CREDENTIAL_ATTRIBUTES_BY_TYPE = {
-        definitions.TYPE_INDICATOR_APFS_CONTAINER: (
-            "password",
-            "recovery_password",
-        ),
-        definitions.TYPE_INDICATOR_BDE: (
-            "password",
-            "recovery_password",
-            "startup_key",
-        ),
-        definitions.TYPE_INDICATOR_CS: (
-            "encrypted_root_plist",
-            "password",
-            "recovery_password",
-        ),
-        definitions.TYPE_INDICATOR_ENCRYPTED_STREAM: (
-            "cipher_mode",
-            "initialization_vector",
-            "key",
-        ),
-        definitions.TYPE_INDICATOR_LUKSDE: ("password",),
-    }
-
-    _DEFAULT_KEY_CHAIN = None
-
-    @classmethod
-    def SetDefaultKeyChain(cls, key_chain):
-        """Sets the default key chain used when computing credential digests.
+    def _ContainsMount(self, root_value, mount_comparable):
+        """Determines if a cached key references a mount point.
 
         Args:
-          key_chain (KeyChain): key chain instance.
+          root_value (object): cached key value.
+          mount_comparable (str): comparable representation of the mount point.
+
+        Returns:
+          bool: True if the cached key references the mount point.
         """
-        cls._DEFAULT_KEY_CHAIN = key_chain
+        stack = [root_value]
+        while stack:
+            value = stack.pop()
+            if isinstance(value, tuple):
+                if (
+                    len(value) in (2, 3)
+                    and value[0] == definitions.TYPE_INDICATOR_MOUNT
+                    and value[1] == mount_comparable
+                ):
+                    return True
+                stack.extend(value)
+        return False
+
+    def _GetCredentialAttributeNames(self, path_spec):
+        """Retrieves sorted credential attribute names for a path specification.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          tuple[str, ...]: credential attribute names, or empty tuple.
+        """
+        credentials = credentials_manager.CredentialsManager.GetCredentials(path_spec)
+        if not credentials:
+            return ()
+
+        return tuple(sorted(credentials.CREDENTIALS))
 
     def _GetCredentialDigest(self, path_spec):
         """Computes a non-secret digest of path specification and keychain credentials.
@@ -76,54 +84,29 @@ class Context:
         Returns:
           tuple: hashed representations of credentials (or None when unset).
         """
-        attribute_names = self._CREDENTIAL_ATTRIBUTES_BY_TYPE.get(
-            path_spec.type_indicator, ()
-        )
+        attribute_names = self._GetCredentialAttributeNames(path_spec)
         digest_parts = []
         for attribute_name in attribute_names:
-            value = getattr(path_spec, attribute_name, None)
+            value = getattr(path_spec, attribute_name, None) or None
             if not value and self._DEFAULT_KEY_CHAIN is not None:
                 value = self._DEFAULT_KEY_CHAIN.GetCredential(path_spec, attribute_name)
             if value is None:
                 digest_parts.append(None)
             elif isinstance(value, (bytes, bytearray)):
-                digest_parts.append(hashlib.sha256(value).digest())
+                digest_parts.append(("bytes", hashlib.sha256(value).digest()))
             elif isinstance(value, str):
-                digest_parts.append(hashlib.sha256(value.encode("utf-8")).digest())
+                digest_parts.append(
+                    ("str", hashlib.sha256(value.encode("utf-8")).digest())
+                )
             else:
-                digest_parts.append((type(value).__name__, repr(value)))
+                digest_parts.append(
+                    (
+                        type(value).__name__,
+                        hashlib.sha256(repr(value).encode("utf-8")).digest(),
+                    )
+                )
 
         return tuple(digest_parts)
-
-    def _GetKeramicsRootKey(self, path_spec):
-        """Determines a cache key identifying the Keramics file system root.
-
-        Args:
-          path_spec (PathSpec): Keramics path specification.
-
-        Returns:
-          object: hashable identifier for the Keramics file system root.
-        """
-        pykeramics_location = getattr(path_spec, "location", None)
-        if pykeramics_location is None:
-            return None
-
-        root_path = getattr(pykeramics_location, "path", None)
-        if root_path is None:
-            return str(pykeramics_location)
-
-        try:
-            visited = 0
-            while not root_path.is_root() and visited < 4096:
-                next_path = root_path.new_with_parent_directory()
-                if next_path == root_path:
-                    break
-                root_path = next_path
-                visited += 1
-            root_location = pykeramics_location.new_with_parent(root_path)
-            return str(root_location)
-        except (AttributeError, RuntimeError):
-            return str(pykeramics_location)
 
     def _GetFileObjectCacheIdentifier(self, path_spec, visited_mount_points=None):
         """Determines the file object cache identifier for the path specification.
@@ -136,66 +119,54 @@ class Context:
         Returns:
           object: collision-resistant identifier of the file object.
         """
-        if path_spec.type_indicator == definitions.TYPE_INDICATOR_MOUNT:
-            mount_point = getattr(path_spec, "identifier", None)
-            if mount_point:
-                if visited_mount_points is None:
-                    visited_mount_points = set()
-                if mount_point not in visited_mount_points:
+        if visited_mount_points is None:
+            visited_mount_points = set()
+
+        chain = []
+        visited_nodes = set()
+        current = path_spec
+        base_identifier = None
+
+        while current is not None:
+            if current.type_indicator == definitions.TYPE_INDICATOR_MOUNT:
+                mount_point = getattr(current, "identifier", None)
+                if mount_point and mount_point not in visited_mount_points:
                     mounted_path_spec = self.GetMountPoint(mount_point)
                     if mounted_path_spec is not None:
                         visited_mount_points.add(mount_point)
-                        return self._GetFileObjectCacheIdentifier(
-                            mounted_path_spec,
-                            visited_mount_points=visited_mount_points,
-                        )
+                        current = mounted_path_spec
+                        continue
 
-        get_own_comparable_key = getattr(path_spec, "GetOwnComparableKey", None)
-        if get_own_comparable_key is not None:
-            parent_identifier = None
-            if path_spec.parent is not None:
-                parent_identifier = self._GetFileObjectCacheIdentifier(
-                    path_spec.parent,
-                    visited_mount_points=visited_mount_points,
-                )
+            node_identifier = id(current)
+            if node_identifier in visited_nodes:
+                raise ValueError("Circular path specification parent reference.")
+            visited_nodes.add(node_identifier)
+
+            get_own_comparable_key = getattr(current, "GetOwnComparableKey", None)
+            if get_own_comparable_key is not None:
+                chain.append((current, get_own_comparable_key))
+                current = current.parent
+                continue
+
+            get_comparable_tuple = getattr(current, "GetComparableTuple", None)
+            if get_comparable_tuple is not None:
+                base_identifier = get_comparable_tuple()
+            else:
+                base_identifier = current.comparable
+            break
+
+        entries = []
+        if base_identifier is not None:
+            entries.append(("__base__", base_identifier))
+        for node, get_own_comparable_key in reversed(chain):
             type_indicator, own_key = get_own_comparable_key()
-            if type_indicator in self._CREDENTIAL_ATTRIBUTES_BY_TYPE:
-                credential_digest = self._GetCredentialDigest(path_spec)
-                return (parent_identifier, type_indicator, own_key, credential_digest)
-            return (parent_identifier, type_indicator, own_key)
+            if self._GetCredentialAttributeNames(node):
+                credential_digest = self._GetCredentialDigest(node)
+                entries.append((type_indicator, own_key, credential_digest))
+            else:
+                entries.append((type_indicator, own_key))
 
-        get_comparable_tuple = getattr(path_spec, "GetComparableTuple", None)
-        if get_comparable_tuple is not None:
-            return get_comparable_tuple()
-
-        return path_spec.comparable
-
-    def _InvalidateMountPointCache(self, mount_point):
-        """Removes cached entries that reference an unresolved mount point.
-
-        Args:
-          mount_point (str): mount point identifier.
-        """
-        mount_comparable = (
-            f"type: {definitions.TYPE_INDICATOR_MOUNT:s}, "
-            f"identifier: {mount_point:s}\n"
-        )
-
-        def _ContainsMount(value):
-            if isinstance(value, tuple):
-                if (
-                    len(value) == 3
-                    and value[1] == definitions.TYPE_INDICATOR_MOUNT
-                    and value[2] == mount_comparable
-                ):
-                    return True
-                return any(_ContainsMount(item) for item in value)
-            return False
-
-        for cache in (self._file_object_cache, self._file_system_cache):
-            stale_keys = [key for key in list(cache.keys()) if _ContainsMount(key)]
-            for key in stale_keys:
-                cache.pop(key, None)
+        return tuple(entries)
 
     def _GetFileSystemCacheIdentifier(self, path_spec):
         """Determines the file system cache identifier for the path specification.
@@ -217,13 +188,54 @@ class Context:
                 path_spec.type_indicator, ()
             )
             extra_values = tuple(
-                getattr(path_spec, attribute_name, None)
+                (
+                    getattr(path_spec, attribute_name, None) or None
+                    if attribute_name == "cipher_mode"
+                    else getattr(path_spec, attribute_name, None)
+                )
                 for attribute_name in extra_attribute_names
             )
-            if path_spec.type_indicator in self._CREDENTIAL_ATTRIBUTES_BY_TYPE:
+            if self._GetCredentialAttributeNames(path_spec):
                 extra_values += (self._GetCredentialDigest(path_spec),)
 
         return (parent_identifier, path_spec.type_indicator, extra_values)
+
+    def _GetKeramicsRootKey(self, path_spec):
+        """Determines a cache key identifying the Keramics file system root.
+
+        Args:
+          path_spec (PathSpec): Keramics path specification.
+
+        Returns:
+          object: hashable identifier for the Keramics file system root.
+        """
+        pykeramics_location = getattr(path_spec, "location", None)
+        if pykeramics_location is None:
+            return None
+
+        return keramics_path_spec.KeramicsPathSpec.GetRootLocationString(
+            pykeramics_location
+        )
+
+    def _InvalidateMountPointCache(self, mount_point):
+        """Removes cached entries that reference an unresolved mount point.
+
+        Args:
+          mount_point (str): mount point identifier.
+        """
+        mount_comparable = (
+            f"type: {definitions.TYPE_INDICATOR_MOUNT:s}, "
+            f"identifier: {mount_point:s}\n"
+        )
+
+        for cache in (self._file_object_cache, self._file_system_cache):
+            stale_keys = [
+                key
+                for key in list(cache.keys())
+                if self._ContainsMount(key, mount_comparable)
+            ]
+            for key in stale_keys:
+                cache.pop(key, None)
 
     def CacheFileObject(self, path_spec, file_object):
         """Caches a file-like object based on a path specification.
@@ -335,3 +347,12 @@ class Context:
 
         self._mount_points[mount_point] = path_spec
         self._InvalidateMountPointCache(mount_point)
+
+    @classmethod
+    def SetDefaultKeyChain(cls, key_chain):
+        """Sets the default key chain used when computing credential digests.
+
+        Args:
+          key_chain (KeyChain): key chain instance.
+        """
+        cls._DEFAULT_KEY_CHAIN = key_chain

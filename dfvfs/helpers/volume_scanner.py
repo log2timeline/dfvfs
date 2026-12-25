@@ -66,6 +66,20 @@ class VolumeScannerMediator:
           list[str]: selected volume identifiers including prefix or None.
         """
 
+    def GetCSVolumeIdentifiers(
+        self, volume_system, volume_identifiers
+    ):  # pylint: disable=unused-argument
+        """Retrieves CoreStorage volume identifiers.
+
+        Args:
+          volume_system (CSVolumeSystem): volume system.
+          volume_identifiers (list[str]): volume identifiers including prefix.
+
+        Returns:
+          list[str]: selected volume identifiers including prefix or None.
+        """
+        return volume_identifiers
+
     @abc.abstractmethod
     def GetLVMVolumeIdentifiers(self, volume_system, volume_identifiers):
         """Retrieves LVM volume identifiers.
@@ -94,20 +108,6 @@ class VolumeScannerMediator:
         Returns:
           list[str]: selected volume identifiers including prefix or None.
         """
-
-    def GetCSVolumeIdentifiers(
-        self, volume_system, volume_identifiers
-    ):  # pylint: disable=unused-argument
-        """Retrieves CoreStorage volume identifiers.
-
-        Args:
-          volume_system (CSVolumeSystem): volume system.
-          volume_identifiers (list[str]): volume identifiers including prefix.
-
-        Returns:
-          list[str]: selected volume identifiers including prefix or None.
-        """
-        return volume_identifiers
 
     def GetVolumeIdentifiers(self, volume_system, volume_identifiers):
         """Retrieves volume identifiers.
@@ -253,87 +253,6 @@ class VolumeScanner:
         self._ScanVolume(scan_context, scan_node, options, base_path_specs)
         return base_path_specs
 
-    def _SelectVolumeIdentifiers(
-        self,
-        volume_system,
-        option_values,
-        mediator_method_name,
-        missing_mediator_message,
-        prompt_when_single=False,
-    ):
-        """Selects volume identifiers from options or via the mediator.
-
-        Args:
-          volume_system (VolumeSystem): volume system.
-          option_values (Optional[list[int|str]]): user-supplied option values.
-          mediator_method_name (str): name of the mediator method to prompt
-              when interactive selection is needed.
-          missing_mediator_message (str): error message raised when interactive
-              selection is needed but no mediator is configured.
-          prompt_when_single (Optional[bool]): True to require selection even
-              when only a single volume exists.
-
-        Returns:
-          list[str]: selected volume identifiers.
-
-        Raises:
-          ScannerError: if the scanner does not know how to proceed.
-          UserAbort: if the user requested to abort.
-        """
-        volume_identifiers = self._source_scanner.GetVolumeIdentifiers(volume_system)
-        if not volume_identifiers:
-            return []
-
-        invalid_option_values = False
-        if option_values:
-            if option_values == ["all"]:
-                requested_volumes = volume_system.volume_identifiers
-            elif option_values == ["none"]:
-                requested_volumes = []
-            else:
-                requested_volumes = option_values
-
-            try:
-                selected_volumes = self._NormalizedVolumeIdentifiers(
-                    volume_system,
-                    requested_volumes,
-                    prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
-                )
-                if not set(selected_volumes).difference(volume_identifiers):
-                    return selected_volumes
-
-            except errors.ScannerError as exception:
-                if self._mediator:
-                    self._mediator.PrintWarning(f"{exception!s}")
-                    invalid_option_values = True
-                else:
-                    raise
-
-            if not self._mediator:
-                raise errors.ScannerError(
-                    f"Unsupported volume identifiers: {option_values!s}."
-                )
-            invalid_option_values = True
-
-        if prompt_when_single or invalid_option_values or len(volume_identifiers) > 1:
-            if not self._mediator:
-                raise errors.ScannerError(missing_mediator_message)
-
-            mediator_method = getattr(self._mediator, mediator_method_name)
-            try:
-                volume_identifiers = mediator_method(volume_system, volume_identifiers)
-            except KeyboardInterrupt:
-                raise errors.UserAbort("Volume scan aborted.")
-
-        if not volume_identifiers:
-            return []
-
-        return self._NormalizedVolumeIdentifiers(
-            volume_system,
-            volume_identifiers,
-            prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
-        )
-
     def _GetPartitionIdentifiers(self, scan_node, options):
         """Determines the partition identifiers.
 
@@ -447,6 +366,7 @@ class VolumeScanner:
             return []
 
         normalized_volume_identifiers = []
+        seen_volume_identifiers = set()
         for volume_identifier in volume_identifiers:
             if isinstance(volume_identifier, int):
                 volume_identifier = f"{prefix:s}{volume_identifier:d}"
@@ -468,7 +388,9 @@ class VolumeScanner:
                     f"Volume missing for identifier: {volume_identifier:s}."
                 )
 
-            normalized_volume_identifiers.append(volume_identifier)
+            if volume_identifier not in seen_volume_identifiers:
+                seen_volume_identifiers.add(volume_identifier)
+                normalized_volume_identifiers.append(volume_identifier)
 
         return normalized_volume_identifiers
 
@@ -535,7 +457,14 @@ class VolumeScanner:
                 raise errors.UserAbort("Volume scan aborted.")
 
         if is_unlocked:
-            self._source_scanner.Scan(scan_context, scan_path_spec=scan_node.path_spec)
+            try:
+                self._source_scanner.Scan(
+                    scan_context, scan_path_spec=scan_node.path_spec
+                )
+            except (ValueError, errors.BackEndError) as exception:
+                raise errors.ScannerError(
+                    f"Unable to scan source with error: {exception!s}"
+                )
 
     def _ScanFileSystem(self, scan_node, base_path_specs):
         """Scans a file system scan node for file systems.
@@ -755,6 +684,87 @@ class VolumeScanner:
                 )
 
             self._ScanVolume(scan_context, sub_scan_node, options, base_path_specs)
+
+    def _SelectVolumeIdentifiers(
+        self,
+        volume_system,
+        option_values,
+        mediator_method_name,
+        missing_mediator_message,
+        prompt_when_single=False,
+    ):
+        """Selects volume identifiers from options or via the mediator.
+
+        Args:
+          volume_system (VolumeSystem): volume system.
+          option_values (Optional[list[int|str]]): user-supplied option values.
+          mediator_method_name (str): name of the mediator method to prompt
+              when interactive selection is needed.
+          missing_mediator_message (str): error message raised when interactive
+              selection is needed but no mediator is configured.
+          prompt_when_single (Optional[bool]): True to require selection even
+              when only a single volume exists.
+
+        Returns:
+          list[str]: selected volume identifiers.
+
+        Raises:
+          ScannerError: if the scanner does not know how to proceed.
+          UserAbort: if the user requested to abort.
+        """
+        volume_identifiers = self._source_scanner.GetVolumeIdentifiers(volume_system)
+        if not volume_identifiers:
+            return []
+
+        invalid_option_values = False
+        if option_values:
+            if option_values == ["all"]:
+                requested_volumes = volume_system.volume_identifiers
+            elif option_values == ["none"]:
+                requested_volumes = []
+            else:
+                requested_volumes = option_values
+
+            try:
+                selected_volumes = self._NormalizedVolumeIdentifiers(
+                    volume_system,
+                    requested_volumes,
+                    prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
+                )
+                if not set(selected_volumes).difference(volume_identifiers):
+                    return selected_volumes
+
+            except errors.ScannerError as exception:
+                if self._mediator:
+                    self._mediator.PrintWarning(f"{exception!s}")
+                    invalid_option_values = True
+                else:
+                    raise
+
+            if not self._mediator:
+                raise errors.ScannerError(
+                    f"Unsupported volume identifiers: {option_values!s}."
+                )
+            invalid_option_values = True
+
+        if prompt_when_single or invalid_option_values or len(volume_identifiers) > 1:
+            if not self._mediator:
+                raise errors.ScannerError(missing_mediator_message)
+
+            mediator_method = getattr(self._mediator, mediator_method_name)
+            try:
+                volume_identifiers = mediator_method(volume_system, volume_identifiers)
+            except KeyboardInterrupt:
+                raise errors.UserAbort("Volume scan aborted.")
+
+        if not volume_identifiers:
+            return []
+
+        return self._NormalizedVolumeIdentifiers(
+            volume_system,
+            volume_identifiers,
+            prefix=volume_system.VOLUME_IDENTIFIER_PREFIX,
+        )
 
     def GetBasePathSpecs(self, source_path, options=None):
         """Determines the base path specifications.

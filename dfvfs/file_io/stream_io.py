@@ -11,6 +11,9 @@ class TransformStream(file_io.FileIO):
 
     _DEFAULT_BUFFER_SIZE = 8 * 1024 * 1024
 
+    # Maximum total transformed output stream size in bytes, or None if unbounded.
+    _MAXIMUM_STREAM_SIZE = None
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
 
@@ -65,6 +68,27 @@ class TransformStream(file_io.FileIO):
 
         self._output_data_offset = self._output_data_size
         return False
+
+    def _CheckMaximumStreamSize(self):
+        """Verifies that total transformed output does not exceed the limit.
+
+        Raises:
+          OSError: if the transformed output exceeds _MAXIMUM_STREAM_SIZE.
+        """
+        if (
+            self._MAXIMUM_STREAM_SIZE is not None
+            and self._output_stream_offset + self._output_data_size
+            > self._MAXIMUM_STREAM_SIZE
+        ):
+            self._output_data = b""
+            self._output_data_offset = 0
+            self._output_data_size = 0
+            self._realign_offset = True
+            self._transformer = None
+            raise OSError(
+                f"Stream size exceeds maximum supported size: "
+                f"{self._MAXIMUM_STREAM_SIZE:d}."
+            )
 
     def _Close(self):
         """Closes the file-like object."""
@@ -142,49 +166,69 @@ class TransformStream(file_io.FileIO):
         if self._transform_finalized or self._IsTransformAtEnd():
             return False
 
-        while self._HasBufferedTransformData():
-            self._output_data, self._input_data = self._TransformData(
-                self._input_data, finalize=False
-            )
-            self._output_data_size = len(self._output_data)
-            if self._output_data_size > 0:
+        succeeded = False
+        try:
+            while self._HasBufferedTransformData():
+                self._output_data, self._input_data = self._TransformData(
+                    self._input_data, finalize=False
+                )
+                self._output_data_size = len(self._output_data)
+                self._CheckMaximumStreamSize()
+                if self._output_data_size > 0:
+                    succeeded = True
+                    return True
+                if self._IsTransformAtEnd():
+                    succeeded = True
+                    return False
+
+            self._file_object.seek(self._parent_file_offset, os.SEEK_SET)
+            read_data = self._file_object.read(self._GetBufferSize())
+            read_count = len(read_data)
+            self._parent_file_offset += read_count
+
+            if read_count > 0:
+                self._input_data = b"".join([self._input_data, read_data])
+                self._output_data, self._input_data = self._TransformData(
+                    self._input_data, finalize=False
+                )
+                self._output_data_size = len(self._output_data)
+                self._CheckMaximumStreamSize()
+                succeeded = True
                 return True
-            if self._IsTransformAtEnd():
-                return False
 
-        self._file_object.seek(self._parent_file_offset, os.SEEK_SET)
-        read_data = self._file_object.read(self._GetBufferSize())
-        read_count = len(read_data)
-        self._parent_file_offset += read_count
+            if self._input_data or self._ShouldFinalizeOnEOF():
+                self._output_data, self._input_data = self._TransformData(
+                    self._input_data, finalize=True
+                )
+                self._output_data_size = len(self._output_data)
+                self._CheckMaximumStreamSize()
+                self._transform_finalized = True
+                succeeded = True
+                return self._output_data_size > 0
 
-        if read_count > 0:
-            self._input_data = b"".join([self._input_data, read_data])
-            self._output_data, self._input_data = self._TransformData(
-                self._input_data, finalize=False
-            )
-            self._output_data_size = len(self._output_data)
-            return True
-
-        self._transform_finalized = True
-        if self._input_data or self._ShouldFinalizeOnEOF():
-            self._output_data, self._input_data = self._TransformData(
-                self._input_data, finalize=True
-            )
-            self._output_data_size = len(self._output_data)
-            return self._output_data_size > 0
-
-        return False
+            self._transform_finalized = True
+            succeeded = True
+            return False
+        finally:
+            if not succeeded:
+                self._input_data = b""
+                self._output_data = b""
+                self._output_data_offset = 0
+                self._output_data_size = 0
+                self._realign_offset = True
+                self._transformer = None
 
     def _ResetTransformState(self):
         """Resets the transformer and stream buffers to offset 0."""
         self._parent_file_offset = 0
         self._output_stream_offset = 0
-        self._transformer = self._GetTransformer()
+        self._transformer = None
         self._input_data = b""
         self._output_data = b""
         self._output_data_offset = 0
         self._output_data_size = 0
         self._transform_finalized = False
+        self._transformer = self._GetTransformer()
 
     def _ShouldFinalizeOnEOF(self):
         """Determines if _TransformData should be called with finalize=True at EOF.
@@ -262,9 +306,28 @@ class TransformStream(file_io.FileIO):
             return b""
 
         output_data_parts = []
+        original_offset = self._current_offset
+        succeeded = False
+        try:
+            if read_to_end:
+                while True:
+                    available_size = self._output_data_size - self._output_data_offset
+                    if available_size > 0:
+                        output_data_parts.append(
+                            self._output_data[self._output_data_offset :]
+                        )
+                        self._output_data_offset = self._output_data_size
+                        self._current_offset += available_size
 
-        if read_to_end:
-            while True:
+                    if not self._ReadNextTransformChunk():
+                        if self._stream_size is None:
+                            self._stream_size = self._output_stream_offset
+                        break
+
+                succeeded = True
+                return b"".join(output_data_parts)
+
+            while self._output_data_offset + size > self._output_data_size:
                 available_size = self._output_data_size - self._output_data_offset
                 if available_size > 0:
                     output_data_parts.append(
@@ -272,46 +335,36 @@ class TransformStream(file_io.FileIO):
                     )
                     self._output_data_offset = self._output_data_size
                     self._current_offset += available_size
+                    size -= available_size
+
+                if self._stream_size is not None and self._current_offset >= (
+                    self._stream_size
+                ):
+                    break
 
                 if not self._ReadNextTransformChunk():
                     if self._stream_size is None:
                         self._stream_size = self._output_stream_offset
                     break
 
+            if size > 0:
+                available_size = self._output_data_size - self._output_data_offset
+                actual_size = min(size, available_size)
+                if actual_size > 0:
+                    slice_start_offset = self._output_data_offset
+                    slice_end_offset = slice_start_offset + actual_size
+
+                    output_data_parts.append(
+                        self._output_data[slice_start_offset:slice_end_offset]
+                    )
+                    self._output_data_offset += actual_size
+                    self._current_offset += actual_size
+
+            succeeded = True
             return b"".join(output_data_parts)
-
-        while self._output_data_offset + size > self._output_data_size:
-            available_size = self._output_data_size - self._output_data_offset
-            if available_size > 0:
-                output_data_parts.append(self._output_data[self._output_data_offset :])
-                self._output_data_offset = self._output_data_size
-                self._current_offset += available_size
-                size -= available_size
-
-            if self._stream_size is not None and self._current_offset >= (
-                self._stream_size
-            ):
-                break
-
-            if not self._ReadNextTransformChunk():
-                if self._stream_size is None:
-                    self._stream_size = self._output_stream_offset
-                break
-
-        if size > 0:
-            available_size = self._output_data_size - self._output_data_offset
-            actual_size = min(size, available_size)
-            if actual_size > 0:
-                slice_start_offset = self._output_data_offset
-                slice_end_offset = slice_start_offset + actual_size
-
-                output_data_parts.append(
-                    self._output_data[slice_start_offset:slice_end_offset]
-                )
-                self._output_data_offset += actual_size
-                self._current_offset += actual_size
-
-        return b"".join(output_data_parts)
+        finally:
+            if not succeeded:
+                self._current_offset = original_offset
 
     def seek(self, offset, whence=os.SEEK_SET):
         """Seeks to an offset within the file-like object.

@@ -318,6 +318,33 @@ class OSFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(types.SimpleNamespace()))
 
+        # Embedded NUL bytes in location return False/None instead of ValueError.
+        nul_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/tmp/a\x00b"
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(nul_spec))
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(nul_spec))
+
+        # Mounted OSPathSpec with embedded NUL also returns False/None.
+        self._resolver_context.RegisterMountPoint(
+            "NUL_MNT",
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location=test_path
+            ),
+        )
+        try:
+            mounted_nul_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS,
+                location="/foo\x00bar",
+                parent=path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_MOUNT, identifier="NUL_MNT"
+                ),
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(mounted_nul_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(mounted_nul_spec))
+        finally:
+            self._resolver_context.DeregisterMountPoint("NUL_MNT")
+
         # Windows device check, access denied, GetRootFileEntry, and JoinPath.
         def _RaiseAccessDenied(_location):
             """Raises OSError with ' access denied '."""

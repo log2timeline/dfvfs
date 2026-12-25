@@ -69,16 +69,27 @@ class KeramicsExtendedAttribute(attribute.Attribute):
           IOError: if the read failed.
           OSError: if the read failed.
         """
-        if size is None or size < 0:
-            size = max(
+        if size == 0:
+            return b""
+
+        try:
+            remaining_size = max(
                 0,
                 self._keramics_data_stream.get_size()
                 - self._keramics_data_stream.get_offset(),
             )
+        except (OverflowError, RuntimeError, ValueError) as exception:
+            raise OSError(exception)
+
+        if remaining_size == 0:
+            return b""
+
+        if size is None or size < 0 or size > remaining_size:
+            size = remaining_size
 
         try:
             return self._keramics_data_stream.read(size)
-        except (RuntimeError, ValueError) as exception:
+        except (OverflowError, RuntimeError, ValueError) as exception:
             raise OSError(exception)
 
     def seek(self, offset, whence=os.SEEK_SET):
@@ -95,7 +106,7 @@ class KeramicsExtendedAttribute(attribute.Attribute):
         """
         try:
             self._keramics_data_stream.seek(offset, whence)
-        except (RuntimeError, ValueError) as exception:
+        except (OverflowError, RuntimeError, ValueError) as exception:
             raise OSError(exception)
 
     # get_offset() is preferred above tell() by the libbfio layer used in libyal.
@@ -104,8 +115,14 @@ class KeramicsExtendedAttribute(attribute.Attribute):
 
         Returns:
           int: current offset into the file input/output (IO) object.
+
+        Raises:
+          OSError: if the offset cannot be retrieved.
         """
-        return self._keramics_data_stream.get_offset()
+        try:
+            return self._keramics_data_stream.get_offset()
+        except RuntimeError as exception:
+            raise OSError(exception)
 
     # Pythonesque alias for get_offset().
     def tell(self):
@@ -117,8 +134,14 @@ class KeramicsExtendedAttribute(attribute.Attribute):
 
         Returns:
           int: size of the file input/output (IO) object.
+
+        Raises:
+          OSError: if the size cannot be retrieved.
         """
-        return self._keramics_data_stream.get_size()
+        try:
+            return self._keramics_data_stream.get_size()
+        except RuntimeError as exception:
+            raise OSError(exception)
 
     def seekable(self):
         """Determines if a file input/output (IO) object is seekable.

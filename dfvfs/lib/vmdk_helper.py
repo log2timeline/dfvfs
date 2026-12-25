@@ -64,8 +64,10 @@ def VMDKOpenHandle(resolver_context, file_system, path_spec):
     Raises:
       AccessError: if the access to open a file was denied.
       BackEndError: if an extent data file cannot be opened.
+      MountPointError: if a mount point cannot be resolved.
       OSError: if the extent data files could not be located.
       PathSpecError: if the path specification is incorrect.
+      ValueError: if an argument value is invalid.
     """
     location = getattr(path_spec, "location", None)
     if not location:
@@ -122,8 +124,10 @@ def VMDKOpenHandle(resolver_context, file_system, path_spec):
     except (
         errors.AccessError,
         errors.BackEndError,
+        errors.MountPointError,
         errors.PathSpecError,
         OSError,
+        ValueError,
     ):
         vmdk_handle.close()
         raise
@@ -223,8 +227,10 @@ def VMDKOpenParentImages(resolver_context, file_system, path_spec, vmdk_handle):
     Raises:
       AccessError: if the access to open a parent image was denied.
       BackEndError: if a parent image cannot be opened.
+      MountPointError: if a mount point cannot be resolved.
       OSError: if a parent image could not be opened or does not match.
       PathSpecError: if the path specification is incorrect.
+      ValueError: if an argument value is invalid.
     """
     parent_vmdk_handles = []
 
@@ -245,8 +251,10 @@ def VMDKOpenParentImages(resolver_context, file_system, path_spec, vmdk_handle):
         except (
             errors.AccessError,
             errors.BackEndError,
+            errors.MountPointError,
             errors.PathSpecError,
             OSError,
+            ValueError,
         ):
             for parent_vmdk_handle in parent_vmdk_handles:
                 parent_vmdk_handle.close()
