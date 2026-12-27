@@ -16,11 +16,21 @@ def APFSUnlockVolume(fsapfs_volume, path_spec, key_chain):
     if is_locked:
         password = key_chain.GetCredential(path_spec, "password")
         if password:
-            fsapfs_volume.set_password(password)
+            if isinstance(password, str) and "\x00" in password:
+                return False
+            try:
+                fsapfs_volume.set_password(password)
+            except ValueError:
+                return False
 
         recovery_password = key_chain.GetCredential(path_spec, "recovery_password")
         if recovery_password:
-            fsapfs_volume.set_recovery_password(recovery_password)
+            if isinstance(recovery_password, str) and "\x00" in recovery_password:
+                return False
+            try:
+                fsapfs_volume.set_recovery_password(recovery_password)
+            except ValueError:
+                return False
 
         is_locked = not fsapfs_volume.unlock()
 

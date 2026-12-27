@@ -36,13 +36,24 @@ class Analyzer:
             cls._category_caches.pop(cache_key, None)
 
     @classmethod
-    def _GetPreferredBackEndsKey(cls):
-        """Retrieves a hashable snapshot of preferred back-end settings.
+    def _GetEnabledHelpersKey(cls, format_category):
+        """Retrieves a hashable snapshot of enabled helpers and back-ends.
+
+        Args:
+          format_category (str): format category.
 
         Returns:
-          tuple[str, ...]: preferred back-end type indicators.
+          tuple: sorted enabled helper type indicators and preferred back-ends.
         """
-        return (
+        enabled_helpers = tuple(
+            sorted(
+                type_indicator
+                for type_indicator, analyzer_helper in cls._analyzer_helpers.items()
+                if format_category in analyzer_helper.format_categories
+                and analyzer_helper.IsEnabled()
+            )
+        )
+        preferred_back_ends = (
             definitions.PREFERRED_APM_BACK_END,
             definitions.PREFERRED_EXT_BACK_END,
             definitions.PREFERRED_FAT_BACK_END,
@@ -51,6 +62,7 @@ class Analyzer:
             definitions.PREFERRED_MBR_BACK_END,
             definitions.PREFERRED_NTFS_BACK_END,
         )
+        return (enabled_helpers, preferred_back_ends)
 
     @classmethod
     def _GetSignatureScanner(cls, specification_store):
@@ -183,7 +195,7 @@ class Analyzer:
         Returns:
           list[str]: supported format type indicators.
         """
-        cache_key = (format_category, cls._GetPreferredBackEndsKey())
+        cache_key = (format_category, cls._GetEnabledHelpersKey(format_category))
         cached = cls._category_caches.get(cache_key)
         if cached is None:
             specification_store, remainder_list = cls._GetSpecificationStore(

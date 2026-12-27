@@ -102,6 +102,18 @@ class SubFileEntryDirectory(Directory):
             # pylint: disable=not-callable
             yield self._PATH_SPEC_CLASS(**kwargs), sub_file_entry
 
+    def GetNumberOfEntries(self):
+        """Retrieves the number of directory entries without building path specs.
+
+        Returns:
+          int: number of directory entries.
+        """
+        return sum(
+            1
+            for sub_file_entry in self._native_file_entry.sub_file_entries
+            if sub_file_entry.name
+        )
+
 
 class ArchiveDirectory(Directory):
     """Base class for indexed archive directories (CPIO, TAR, ZIP)."""

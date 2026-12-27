@@ -4,7 +4,7 @@ The mount point manager allows to "mount" one path specification onto another.
 This allows dfVFS to expose complex path specifications in a way closer to
 the original system interpretation.
 
-E.g. the path specification:
+For example, the path specification:
 type=OS, location=/home/myuser/myimages/image.qcow2
 type=QCOW
 type=TSK_PARTITION, location=/p1

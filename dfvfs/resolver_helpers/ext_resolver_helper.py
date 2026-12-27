@@ -11,30 +11,8 @@ class EXTResolverHelper(resolver_helper.ResolverHelper):
     """EXT resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_EXT
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return ext_file_io.EXTFile(resolver_context, path_spec)
-
-    def NewFileSystem(self, resolver_context, path_spec):
-        """Creates a new file system object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileSystem: file system.
-        """
-        return ext_file_system.EXTFileSystem(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = ext_file_io.EXTFile
+    _FILE_SYSTEM_CLASS = ext_file_system.EXTFileSystem
 
 
 manager.ResolverHelperManager.RegisterHelper(EXTResolverHelper())

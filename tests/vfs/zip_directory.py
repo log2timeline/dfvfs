@@ -101,18 +101,20 @@ class ZIPDirectoryTest(shared_test_lib.BaseTestCase):
             self.assertEqual(sorted(top_entries.keys()), ["dir", "dir2"])
 
             # Virtual directory PathSpec emitted by ZIPDirectory round-trips.
-            dir_entry = top_entries["dir"]
-            self.assertTrue(file_system.FileEntryExistsByPathSpec(dir_entry.path_spec))
-            reopened = file_system.GetFileEntryByPathSpec(dir_entry.path_spec)
+            directory_entry = top_entries["dir"]
+            self.assertTrue(
+                file_system.FileEntryExistsByPathSpec(directory_entry.path_spec)
+            )
+            reopened = file_system.GetFileEntryByPathSpec(directory_entry.path_spec)
             self.assertIsNotNone(reopened)
 
             # Listing /dir must not include phantom entries from /dir2, and
             # leading-slash regular file /dir/file.txt must remain a file.
-            dir_children = list(reopened.sub_file_entries)
-            self.assertEqual(len(dir_children), 1)
-            self.assertEqual(dir_children[0].name, "file.txt")
-            self.assertTrue(dir_children[0].IsFile())
-            self.assertEqual(dir_children[0].size, 5)
+            directory_children = list(reopened.sub_file_entries)
+            self.assertEqual(len(directory_children), 1)
+            self.assertEqual(directory_children[0].name, "file.txt")
+            self.assertTrue(directory_children[0].IsFile())
+            self.assertEqual(directory_children[0].size, 5)
         finally:
             resolver_context.Empty()
 

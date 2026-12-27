@@ -67,11 +67,74 @@ class FileObjectIOTest(shared_test_lib.BaseTestCase):
             self.assertEqual(file_object.get_offset(), 2)
             file_object.seek(0, os.SEEK_SET)
             self.assertEqual(file_object.read(), b"hello")
+            with self.assertRaises(OSError):
+                file_object.seek(-1, os.SEEK_SET)
+            with self.assertRaises(OSError):
+                file_object.seek(0, 5)
         finally:
             file_object.close()
 
         # Calling close() when already closed is a no-op.
         file_object.close()
+
+    def testChunkedReadAndUnknownSize(self):
+        """Tests chunked reads above _MAXIMUM_READ_CHUNK_SIZE and None size."""
+        resolver_context = context.Context()
+        path_spec = fake_path_spec.FakePathSpec(location="/chunked")
+        payload = b"0123456789abcdef"
+
+        class _CappedChunkIO(_PlainBytesFileObjectIO):
+            """FileObjectIO with a tiny read chunk size."""
+
+            _MAXIMUM_READ_CHUNK_SIZE = 4
+
+        chunked = _CappedChunkIO(resolver_context, path_spec, payload)
+        chunked.Open()
+        try:
+            self.assertEqual(chunked.read(10), payload[:10])
+            self.assertEqual(chunked.read(-1), payload[10:])
+            chunked.seek(0, os.SEEK_SET)
+            self.assertEqual(chunked.read(), payload)
+        finally:
+            chunked.close()
+
+        class _NoneSizeFileObject:
+            """File object whose get_size() returns None."""
+
+            # pylint: disable=invalid-name
+
+            def get_offset(self):
+                """Returns current offset."""
+                return 0
+
+            def get_size(self):
+                """Returns None."""
+                return None
+
+            def read(self, _size):
+                """Returns empty bytes."""
+                return b""
+
+            def seek(self, _offset, _whence=0):
+                """No-op seek."""
+
+            def close(self):
+                """No-op close."""
+
+        class _NoneSizeIO(file_object_io.FileObjectIO):
+            """FileObjectIO wrapping a backend with unknown size."""
+
+            def _OpenFileObject(self, _path_spec):
+                """Returns a backend returning None for get_size()."""
+                return _NoneSizeFileObject()
+
+        unknown_size_io = _NoneSizeIO(resolver_context, path_spec)
+        unknown_size_io.Open()
+        try:
+            with self.assertRaises(OSError):
+                unknown_size_io.read()
+        finally:
+            unknown_size_io.close()
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import stat
 import types
 import unittest
 
+from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
@@ -391,6 +392,113 @@ class CPIOFileEntryTest(shared_test_lib.BaseTestCase):
         dotdot_parent = dotdot_entry.GetParentFileEntry()
         self.assertIsNotNone(dotdot_parent)
         self.assertTrue(dotdot_parent.IsRoot())
+
+        # Colliding regular file '/foo' + directory '/foo' + '/foo/bar':
+        # GetParentFileEntry on '/foo/bar' returns directory '/foo/'.
+        def _NewcRecord(mode_hex, path_bytes, data_bytes):
+            """Builds a padded newc CPIO record."""
+            name_padded = path_bytes + b"\x00"
+            data_size = len(data_bytes)
+            name_size = len(name_padded)
+            header = (
+                b"070701"
+                + b"00000001"
+                + mode_hex
+                + b"00000000" * 2
+                + b"00000001"
+                + b"00000000"
+                + f"{data_size:08x}".encode("ascii")
+                + b"00000000" * 4
+                + f"{name_size:08x}".encode("ascii")
+                + b"00000000"
+            )
+            head_and_name = header + name_padded
+            head_pad = (-len(head_and_name)) % 4
+            data_pad = (-len(data_bytes)) % 4
+            return (
+                head_and_name + (b"\x00" * head_pad) + data_bytes + (b"\x00" * data_pad)
+            )
+
+        collide_bytes = (
+            _NewcRecord(b"000081a4", b"foo", b"data")
+            + _NewcRecord(b"000041ed", b"foo", b"")
+            + _NewcRecord(b"000081a4", b"foo/bar", b"hi")
+            + _NewcRecord(b"00000000", b"TRAILER!!!", b"")
+        )
+        collide_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/collide.cpio"
+        )
+        collide_io = fake_file_io.FakeFile(
+            self._resolver_context, collide_parent, collide_bytes
+        )
+        collide_io.Open()
+        self._resolver_context.CacheFileObject(collide_parent, collide_io)
+        collide_fs = cpio_file_system.CPIOFileSystem(
+            self._resolver_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_CPIO, location="/", parent=collide_parent
+            ),
+        )
+        collide_fs.Open()
+        foo_file_entry = collide_fs.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_CPIO,
+                location="/foo",
+                parent=collide_parent,
+            )
+        )
+        self.assertIsNotNone(foo_file_entry)
+        self.assertTrue(foo_file_entry.IsFile())
+
+        bar_entry = collide_fs.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_CPIO,
+                location="/foo/bar",
+                parent=collide_parent,
+            )
+        )
+        bar_parent = bar_entry.GetParentFileEntry()
+        self.assertIsNotNone(bar_parent)
+        self.assertTrue(bar_parent.IsDirectory())
+        self.assertEqual(bar_parent.path_spec.location, "/foo/")
+
+        # Virtual directories have mode=None and return None from
+        # GetLinkedFileEntry() instead of raising AttributeError; regular files
+        # also return None without reading file data as a symlink target.
+        self.assertIsNone(root_entry._GetStatAttribute().mode)
+        self.assertIsNone(root_entry.GetLinkedFileEntry())
+        self.assertIsNone(foo_file_entry.GetLinkedFileEntry())
+        self.assertIsNone(foo_file_entry._link)
+
+        # Real CPIO symlink resolves to its target via GetLinkedFileEntry().
+        symlink_bytes = (
+            _NewcRecord(b"000081a4", b"target", b"ok")
+            + _NewcRecord(b"0000a1ff", b"sym", b"target")
+            + _NewcRecord(b"00000000", b"TRAILER!!!", b"")
+        )
+        sym_parent = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/sym.cpio"
+        )
+        sym_io = fake_file_io.FakeFile(
+            self._resolver_context, sym_parent, symlink_bytes
+        )
+        sym_io.Open()
+        self._resolver_context.CacheFileObject(sym_parent, sym_io)
+        sym_fs = cpio_file_system.CPIOFileSystem(
+            self._resolver_context,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_CPIO, location="/", parent=sym_parent
+            ),
+        )
+        sym_fs.Open()
+        sym_entry = sym_fs.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_CPIO, location="/sym", parent=sym_parent
+            )
+        )
+        linked = sym_entry.GetLinkedFileEntry()
+        self.assertIsNotNone(linked)
+        self.assertEqual(linked.name, "target")
 
 
 if __name__ == "__main__":

@@ -500,6 +500,37 @@ class CPIOArchiveFileTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.FileFormatError):
             capped_dup_archive.Open(_BytesFile(duplicate_archive))
 
+        # Colliding regular file 'foo' followed by directory 'foo' keeps the
+        # regular file accessible via GetFileEntryByPath while GetFileEntries
+        # yields every entry in archive order.
+        directory_foo_header = (
+            b"070701"
+            + b"00000002"  # inode
+            + b"000041ed"  # S_IFDIR | 0o755
+            + b"00000000"
+            + b"00000000"
+            + b"00000002"
+            + b"00000000"
+            + b"00000000"
+            + b"00000000" * 4
+            + b"00000004"  # len("foo\0")
+            + b"00000000"
+            + b"foo\x00\x00\x00"
+        )
+        file_foo = _MakeNewcEntry(b"00000004", b"00000004", b"foo\x00\x00\x00DATA")
+        child_bar = _MakeNewcEntry(
+            b"00000008", b"00000002", b"foo/bar\x00\x00\x00HI\x00\x00"
+        )
+        colliding_archive = cpio.CPIOArchiveFile()
+        colliding_archive.Open(
+            _BytesFile(file_foo + directory_foo_header + child_bar + trailer)
+        )
+        self.assertEqual(len(list(colliding_archive.GetFileEntries())), 3)
+        foo_entry = colliding_archive.GetFileEntryByPath("foo")
+        self.assertIsNotNone(foo_entry)
+        self.assertEqual(foo_entry.data_size, 4)
+        colliding_archive.Close()
+
 
 if __name__ == "__main__":
     unittest.main()

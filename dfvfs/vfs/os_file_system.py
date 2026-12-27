@@ -47,26 +47,6 @@ class OSFileSystem(file_system.FileSystem):
         if self._path_spec.HasParent():
             raise errors.PathSpecError("Unsupported path specification with parent.")
 
-    def ResolvePathSpec(self, path_spec):
-        """Resolves a mounted OS path specification to its target OS path spec.
-
-        Args:
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          PathSpec: resolved path specification.
-        """
-        if (
-            getattr(path_spec, "HasParent", None)
-            and path_spec.HasParent()
-            and path_spec.parent.type_indicator == definitions.TYPE_INDICATOR_MOUNT
-        ):
-            return resolver.Resolver.ResolveMountPoint(
-                path_spec, resolver_context=self._resolver_context
-            )
-
-        return path_spec
-
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.
 
@@ -83,7 +63,7 @@ class OSFileSystem(file_system.FileSystem):
 
         location = getattr(resolved_path_spec, "location", None)
 
-        if location is None:
+        if not self._IsValidLocation(location):
             return False
 
         is_device = False
@@ -111,6 +91,10 @@ class OSFileSystem(file_system.FileSystem):
         Returns:
           OSFileEntry: a file entry or None if not available.
         """
+        location = getattr(path_spec, "location", None)
+        if location is not None and not self._IsValidLocation(location):
+            return None
+
         is_mounted = bool(
             getattr(path_spec, "HasParent", None)
             and path_spec.HasParent()
@@ -185,13 +169,15 @@ class OSFileSystem(file_system.FileSystem):
         """Joins the path segments into a path.
 
         Args:
-          path_segments (list[str]): path segments.
+          path_segments (list[str]): path segments, where None and empty path
+              segments are ignored.
 
         Returns:
           str: joined path segments prefixed with the path separator.
         """
-        # Make a copy so we do not mutate the caller's list on Windows.
-        path_segments = list(path_segments)
+        # Remove None and empty path segments. This also makes a copy so we do not
+        # mutate the caller's list on Windows.
+        path_segments = [segment for segment in path_segments if segment]
 
         # For paths on Windows we need to make sure to handle the first path
         # segment correctly.
@@ -280,3 +266,23 @@ class OSFileSystem(file_system.FileSystem):
                 )
 
         return path
+
+    def ResolvePathSpec(self, path_spec):
+        """Resolves a mounted OS path specification to its target OS path spec.
+
+        Args:
+          path_spec (PathSpec): a path specification.
+
+        Returns:
+          PathSpec: resolved path specification.
+        """
+        if (
+            getattr(path_spec, "HasParent", None)
+            and path_spec.HasParent()
+            and path_spec.parent.type_indicator == definitions.TYPE_INDICATOR_MOUNT
+        ):
+            return resolver.Resolver.ResolveMountPoint(
+                path_spec, resolver_context=self._resolver_context
+            )
+
+        return path_spec

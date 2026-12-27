@@ -35,6 +35,13 @@ class KeramicsPathSpecTest(test_lib.PathSpecTestCase):
 
         self.assertEqual(path_spec.comparable, expected_comparable)
 
+        # Empty data_stream normalizes to None in GetOwnComparableKey.
+        empty_stream_spec = keramics_path_spec.KeramicsPathSpec(
+            data_stream="", location="/test", parent=None
+        )
+        self.assertEqual(path_spec, empty_stream_spec)
+        self.assertEqual(hash(path_spec), hash(empty_stream_spec))
+
 
 if __name__ == "__main__":
     unittest.main()
