@@ -99,10 +99,8 @@ class BDEVolumeSystemTest(shared_test_lib.BaseTestCase):
         )
         volume_system = bde_volume_system.BDEVolumeSystem()
 
-        volume_system.Open(bde_path_spec)
-
-        # The file system has no root file entry.
-        self.assertEqual(volume_system.number_of_volumes, 0)
+        with self.assertRaises(errors.PathSpecError):
+            volume_system.Open(bde_path_spec)
 
     def testIterateVolumesNotOpened(self):
         """Test the iterate volumes functionality on a volume system not opened."""

@@ -66,6 +66,14 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
             bde_volume, self._path_spec, file_object, resolver.Resolver.key_chain
         )
 
+        # Note that the resolver context caches file systems without the location,
+        # hence a file system with a location that does not match cannot be opened.
+        if not bde_helper.BDEVolumeMatchesPathSpec(bde_volume, self._path_spec):
+            bde_volume.close()
+            raise errors.PathSpecError(
+                "Path specification location does not match BDE volume."
+            )
+
         self._bde_volume = bde_volume
         self._file_object = file_object
 

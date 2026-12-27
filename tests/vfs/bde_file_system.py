@@ -4,6 +4,7 @@
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver
@@ -42,6 +43,31 @@ class BDEFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_system)
 
         file_system.Open()
+
+    def testOpenWithNonMatchingLocation(self):
+        """Test the open functionality with a location that does not match."""
+        for location in ("/bde2", "/bde{00000000-0000-0000-0000-000000000000}"):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_BDE,
+                location=location,
+                parent=self._bde_path_spec.parent,
+            )
+            with self.subTest(location=location):
+                with self.assertRaises(errors.PathSpecError):
+                    resolver.Resolver.OpenFileSystem(
+                        path_spec, resolver_context=self._resolver_context
+                    )
+
+        # The file system that could not be opened should not be cached.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde1",
+            parent=self._bde_path_spec.parent,
+        )
+        file_system = resolver.Resolver.OpenFileSystem(
+            path_spec, resolver_context=self._resolver_context
+        )
+        self.assertIsNotNone(file_system.GetRootFileEntry())
 
     def testFileEntryExistsByPathSpec(self):
         """Test the file entry exists by path specification functionality."""
