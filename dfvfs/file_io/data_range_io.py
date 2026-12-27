@@ -129,6 +129,14 @@ class DataRange(file_io.FileIO):
         if self._current_offset + size > self._range_size:
             size = self._range_size - self._current_offset
 
+        parent_size = self._file_object.get_size()
+        if parent_size is not None:
+            read_offset = self._range_offset + self._current_offset
+            if read_offset >= parent_size:
+                return b""
+            remaining_parent_size = parent_size - read_offset
+            size = min(size, remaining_parent_size)
+
         self._file_object.seek(self._range_offset + self._current_offset, os.SEEK_SET)
 
         data = self._file_object.read(size)

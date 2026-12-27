@@ -98,12 +98,13 @@ class GPTFileSystem(file_system.FileSystem):
                 isinstance(entry_index, bool)
                 or not isinstance(entry_index, int)
                 or entry_index < 0
+                or entry_index > 0xFFFFFFFF
             ):
                 return None
             return entry_index
 
         location = getattr(path_spec, "location", None)
-        if location is None:
+        if not isinstance(location, str):
             return None
 
         entry_index = None
@@ -116,9 +117,12 @@ class GPTFileSystem(file_system.FileSystem):
         elif location[:2] == "/p":
             suffix = location[2:]
             if suffix.isascii() and suffix.isdigit():
-                entry_index = int(suffix, 10) - 1
+                try:
+                    entry_index = int(suffix, 10) - 1
+                except ValueError:
+                    return None
 
-        if entry_index is None or entry_index < 0:
+        if entry_index is None or entry_index < 0 or entry_index > 0xFFFFFFFF:
             return None
 
         return entry_index

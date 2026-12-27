@@ -22,6 +22,8 @@ from tests import test_lib as shared_test_lib
 class TARFileSystemTest(shared_test_lib.BaseTestCase):
     """Tests the TAR file system."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
@@ -398,8 +400,17 @@ class TARFileSystemTest(shared_test_lib.BaseTestCase):
             zip_fs.Open()
             try:
                 self.assertEqual(
-                    sorted(zip_fs.GetDirectoryEntries("/")), ["/both", "/safe/"]
+                    sorted(zip_fs.GetDirectoryEntries("/")),
+                    ["/both", "/both/", "/safe/"],
                 )
+                # Walking from root visits both the file '/both' and the nested
+                # subtree '/both/nested.txt'.
+                root_children = list(zip_fs.GetRootFileEntry().sub_file_entries)
+                nested_names = []
+                for child in root_children:
+                    if child.IsDirectory():
+                        nested_names.extend(sub.name for sub in child.sub_file_entries)
+                self.assertIn("nested.txt", nested_names)
                 file_entry = zip_fs.GetFileEntryByPathSpec(
                     path_spec_factory.Factory.NewPathSpec(
                         definitions.TYPE_INDICATOR_ZIP,
@@ -410,17 +421,17 @@ class TARFileSystemTest(shared_test_lib.BaseTestCase):
                 self.assertIsNotNone(file_entry)
                 self.assertTrue(file_entry.IsFile())
 
-                dir_entry = zip_fs.GetFileEntryByPathSpec(
+                directory_entry = zip_fs.GetFileEntryByPathSpec(
                     path_spec_factory.Factory.NewPathSpec(
                         definitions.TYPE_INDICATOR_ZIP,
                         location="/both/",
                         parent=zip_parent,
                     )
                 )
-                self.assertIsNotNone(dir_entry)
-                self.assertTrue(dir_entry.IsDirectory())
+                self.assertIsNotNone(directory_entry)
+                self.assertTrue(directory_entry.IsDirectory())
                 self.assertEqual(
-                    [entry.name for entry in dir_entry.sub_file_entries],
+                    [entry.name for entry in directory_entry.sub_file_entries],
                     ["nested.txt"],
                 )
                 self.assertTrue(
@@ -461,8 +472,27 @@ class TARFileSystemTest(shared_test_lib.BaseTestCase):
             bad_tar_fs = tar_file_system.TARFileSystem(resolver_context, bad_tar_spec)
             with self.assertRaises(OSError):
                 bad_tar_fs.Open()
-            self.assertIsNone(bad_tar_fs._tar_file)  # pylint: disable=protected-access
+            self.assertIsNone(bad_tar_fs._tar_file)
             bad_tar_obj.close()
+
+            # Non-string locations return False/None or PathSpecError safely.
+            good_tar_fs = tar_file_system.TARFileSystem(
+                resolver_context, self._tar_path_spec
+            )
+            good_tar_fs.Open()
+            for bad_location in (b"/syslog", 123):
+                bad_loc_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_TAR,
+                    location=bad_location,
+                    parent=self._os_path_spec,
+                )
+                self.assertFalse(good_tar_fs.FileEntryExistsByPathSpec(bad_loc_spec))
+                self.assertIsNone(good_tar_fs.GetFileEntryByPathSpec(bad_loc_spec))
+                self.assertIsNone(
+                    good_tar_fs.GetSubFileEntryByName(bad_loc_spec, "syslog")
+                )
+                with self.assertRaises(errors.PathSpecError):
+                    good_tar_fs.GetTARInfoByPathSpec(bad_loc_spec)
         finally:
             resolver_context.Empty()
 

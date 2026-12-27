@@ -5,6 +5,7 @@ import os
 from dfvfs.lib import definitions
 from dfvfs.path import factory
 from dfvfs.path import location_path_spec
+from dfvfs.path import path_spec
 
 
 class OSPathSpec(location_path_spec.LocationPathSpec):
@@ -23,6 +24,7 @@ class OSPathSpec(location_path_spec.LocationPathSpec):
               for example /opt/dfvfs or C:\\Opt\\dfvfs.
 
         Raises:
+          TypeError: when parent is not a PathSpec.
           ValueError: when location is not set or parent is set with an unsupported
               path specification type.
         """
@@ -34,9 +36,12 @@ class OSPathSpec(location_path_spec.LocationPathSpec):
             parent = kwargs["parent"]
             del kwargs["parent"]
 
-        if not parent:
+        if parent is None:
             # Within the path specification the path should be absolute.
             location = os.path.abspath(location)
+
+        elif not isinstance(parent, path_spec.PathSpec):
+            raise TypeError("Unsupported parent type.")
 
         elif parent.type_indicator != definitions.TYPE_INDICATOR_MOUNT:
             raise ValueError(

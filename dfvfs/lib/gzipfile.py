@@ -278,14 +278,15 @@ class GzipMember(data_format.DataFormat):
             ):
                 break
 
-        # Do not read the last member footer if it is missing, which is
-        # a common corruption scenario.
-        if file_offset < file_size:
+        # Do not read the last member footer if it is missing or truncated,
+        # which is a common corruption scenario.
+        if file_size - file_offset >= self._MEMBER_FOOTER.GetSizeHint():
             self._ReadStructureFromFileObject(
                 file_object, file_offset, self._MEMBER_FOOTER
             )
-
-        member_end_offset = file_object.get_offset()
+            member_end_offset = file_object.get_offset()
+        else:
+            member_end_offset = file_size
 
         # Initialize the member with data.
         self._file_object = file_object
@@ -679,6 +680,7 @@ class GzipCompressedStream:
         file_object.seek(0, os.SEEK_SET)
 
         self._active_member = None
+        self._file_object = None
         self._member_end_offsets = []
         self._members = []
         self._non_empty_members = []
@@ -692,57 +694,66 @@ class GzipCompressedStream:
         if file_size == 0:
             raise errors.FileFormatError("Empty gzip stream.")
 
-        while next_member_offset < file_size:
-            # Trailing 0-byte values after the last member are considered padding,
-            # which is consistent with the behavior of gunzip.
-            if next_member_offset > 0:
-                file_object.seek(next_member_offset, os.SEEK_SET)
-                first_byte = file_object.read(1)
-                if first_byte == b"\x00" and self._IsZeroPadding(
-                    file_object, next_member_offset, file_size
-                ):
-                    break
+        succeeded = False
+        try:
+            while next_member_offset < file_size:
+                # Trailing 0-byte values after the last member are considered padding,
+                # which is consistent with the behavior of gunzip.
+                if next_member_offset > 0:
+                    file_object.seek(next_member_offset, os.SEEK_SET)
+                    first_byte = file_object.read(1)
+                    if first_byte == b"\x00" and self._IsZeroPadding(
+                        file_object, next_member_offset, file_size
+                    ):
+                        break
 
-            if len(self._members) >= self._MAXIMUM_NUMBER_OF_MEMBERS:
-                raise errors.FileFormatError(
-                    (
-                        f"Number of gzip members exceeds maximum: "
-                        f"{self._MAXIMUM_NUMBER_OF_MEMBERS:d}."
-                    )
-                )
-
-            remaining_uncompressed_size = (
-                self._MAXIMUM_UNCOMPRESSED_DATA_SIZE - self.uncompressed_data_size
-            )
-            member = GzipMember(
-                file_object,
-                next_member_offset,
-                uncompressed_data_offset,
-                cache_budget=remaining_cache_budget,
-                maximum_uncompressed_size=remaining_uncompressed_size,
-            )
-            self._members.append(member)
-            if member.uncompressed_data_size > 0:
-                uncompressed_data_offset += member.uncompressed_data_size
-                self._member_end_offsets.append(uncompressed_data_offset)
-                self._non_empty_members.append(member)
-                self.uncompressed_data_size += member.uncompressed_data_size
-
-                if remaining_cache_budget > 0:
-                    if self.uncompressed_data_size >= self._MAXIMUM_TOTAL_CACHE_SIZE:
-                        remaining_cache_budget = 0
-                        for cached_member in self._non_empty_members:
-                            cached_member.FlushCache()
-                    else:
-                        remaining_cache_budget = max(
-                            0,
-                            self._MAXIMUM_TOTAL_CACHE_SIZE
-                            - self.uncompressed_data_size,
+                if len(self._members) >= self._MAXIMUM_NUMBER_OF_MEMBERS:
+                    raise errors.FileFormatError(
+                        (
+                            f"Number of gzip members exceeds maximum: "
+                            f"{self._MAXIMUM_NUMBER_OF_MEMBERS:d}."
                         )
+                    )
 
-            next_member_offset = member.member_end_offset
+                remaining_uncompressed_size = (
+                    self._MAXIMUM_UNCOMPRESSED_DATA_SIZE - self.uncompressed_data_size
+                )
+                member = GzipMember(
+                    file_object,
+                    next_member_offset,
+                    uncompressed_data_offset,
+                    cache_budget=remaining_cache_budget,
+                    maximum_uncompressed_size=remaining_uncompressed_size,
+                )
+                self._members.append(member)
+                if member.uncompressed_data_size > 0:
+                    uncompressed_data_offset += member.uncompressed_data_size
+                    self._member_end_offsets.append(uncompressed_data_offset)
+                    self._non_empty_members.append(member)
+                    self.uncompressed_data_size += member.uncompressed_data_size
 
-        self._file_object = file_object
+                    if remaining_cache_budget > 0:
+                        if (
+                            self.uncompressed_data_size
+                            >= self._MAXIMUM_TOTAL_CACHE_SIZE
+                        ):
+                            remaining_cache_budget = 0
+                            for cached_member in self._non_empty_members:
+                                cached_member.FlushCache()
+                        else:
+                            remaining_cache_budget = max(
+                                0,
+                                self._MAXIMUM_TOTAL_CACHE_SIZE
+                                - self.uncompressed_data_size,
+                            )
+
+                next_member_offset = member.member_end_offset
+
+            self._file_object = file_object
+            succeeded = True
+        finally:
+            if not succeeded:
+                self.close()
 
     # Note: that the following functions do not follow the style guide
     # because they are part of the file-like object interface.

@@ -82,6 +82,21 @@ class APFSFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
+        for bad_identifier in (
+            -1,
+            True,
+            (1 << 64) + self._IDENTIFIER_PASSWORDS_TXT,
+            (1 << 64) + file_system.ROOT_DIRECTORY_IDENTIFIER,
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_APFS,
+                identifier=bad_identifier,
+                parent=self._apfs_container_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetAPFSFileEntryByPathSpec(bad_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = apfs_file_system.APFSFileSystem(
@@ -125,14 +140,18 @@ class APFSFileSystemTest(shared_test_lib.BaseTestCase):
 
         # Missing location paired with root identifier returns None (consistent
         # with FileEntryExistsByPathSpec).
-        missing_with_root_id = path_spec_factory.Factory.NewPathSpec(
+        missing_with_root_identifier = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_APFS,
             identifier=file_system.ROOT_DIRECTORY_IDENTIFIER,
             location="/bogus.txt",
             parent=self._apfs_container_path_spec,
         )
-        self.assertFalse(file_system.FileEntryExistsByPathSpec(missing_with_root_id))
-        self.assertIsNone(file_system.GetFileEntryByPathSpec(missing_with_root_id))
+        self.assertFalse(
+            file_system.FileEntryExistsByPathSpec(missing_with_root_identifier)
+        )
+        self.assertIsNone(
+            file_system.GetFileEntryByPathSpec(missing_with_root_identifier)
+        )
 
     # TODO: add tests for GetAPFSFileEntryByPathSpec function.
 

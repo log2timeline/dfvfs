@@ -11,30 +11,8 @@ class VShadowResolverHelper(resolver_helper.ResolverHelper):
     """Volume Shadow Snapshots (VSS) resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_VSHADOW
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return vshadow_file_io.VShadowFile(resolver_context, path_spec)
-
-    def NewFileSystem(self, resolver_context, path_spec):
-        """Creates a new file system object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileSystem: file system.
-        """
-        return vshadow_file_system.VShadowFileSystem(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = vshadow_file_io.VShadowFile
+    _FILE_SYSTEM_CLASS = vshadow_file_system.VShadowFileSystem
 
 
 manager.ResolverHelperManager.RegisterHelper(VShadowResolverHelper())
