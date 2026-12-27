@@ -442,6 +442,15 @@ class GlobEWFFileTest(shared_test_lib.BaseTestCase):
                 ewf_helper.EWFGlobPathSpec(scheme_fs, scheme_spec), expected
             )
 
+        # Non-string or NUL-containing parent location raises PathSpecError.
+        for bad_location in (object(), "/image\x00.E01"):
+            bad_parent = fake_path_spec.FakePathSpec(location="/image.E01")
+            bad_parent.location = bad_location
+            with self.assertRaises(errors.PathSpecError):
+                ewf_helper.EWFGlobPathSpec(
+                    file_system, ewf_path_spec.EWFPathSpec(parent=bad_parent)
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

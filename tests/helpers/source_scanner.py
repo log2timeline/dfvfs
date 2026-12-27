@@ -528,6 +528,28 @@ class SourceScannerTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(scan_node)
         self.assertEqual(scan_node.type_indicator, definitions.PREFERRED_EXT_BACK_END)
 
+        # BackEndError while scanning one partition does not abort sibling
+        # partitions in the same volume system.
+        partial_scanner = source_scanner.SourceScanner()
+        original_scan_node = partial_scanner._ScanNode
+
+        def _FailFirstPartition(context_obj, node, auto_recurse=True, depth=0):
+            """Raises BackEndError for /p1 while letting /p2 succeed."""
+            if getattr(node.path_spec, "location", None) == "/p1":
+                raise errors.BackEndError("corrupt partition 1")
+            return original_scan_node(
+                context_obj, node, auto_recurse=auto_recurse, depth=depth
+            )
+
+        setattr(partial_scanner, "_ScanNode", _FailFirstPartition)
+        partial_context = source_scanner.SourceScannerContext()
+        partial_context.OpenSourcePath(test_path)
+        partial_scanner.Scan(partial_context)
+        partial_gpt = self._GetTestScanNode(partial_context)
+        self.assertEqual(len(partial_gpt.sub_nodes), 2)
+        self.assertTrue(partial_gpt.sub_nodes[0].scanned)
+        self.assertIsNotNone(partial_gpt.sub_nodes[1].GetSubNodeByLocation("/"))
+
     def testScanOnEmptyGPT(self):
         """Test the Scan function on an empty GPT without MBR partitions."""
         test_path = self._GetTestFilePath(["gpt_empty.raw"])
@@ -1810,14 +1832,14 @@ class SourceScannerTest(shared_test_lib.BaseTestCase):
         # Iterative Scan(auto_recurse=False) on an OS directory terminates.
         test_directory = self._GetTestFilePath(["testdir_os"])
         self._SkipIfPathNotExists(test_directory)
-        dir_context = source_scanner.SourceScannerContext()
-        dir_context.OpenSourcePath(test_directory)
+        directory_context = source_scanner.SourceScannerContext()
+        directory_context.OpenSourcePath(test_directory)
         steps = 0
-        while dir_context.GetUnscannedScanNode() is not None and steps < 5:
-            self._source_scanner.Scan(dir_context, auto_recurse=False)
+        while directory_context.GetUnscannedScanNode() is not None and steps < 5:
+            self._source_scanner.Scan(directory_context, auto_recurse=False)
             steps += 1
         self.assertEqual(steps, 1)
-        self.assertIsNone(dir_context.GetUnscannedScanNode())
+        self.assertIsNone(directory_context.GetUnscannedScanNode())
 
 
 if __name__ == "__main__":

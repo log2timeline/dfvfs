@@ -261,6 +261,90 @@ class ContextTest(shared_test_lib.BaseTestCase):
         finally:
             resolver.Resolver.key_chain.Empty()
 
+        # EncryptedStreamPathSpec GetOwnComparableKey prevents delimiter collision.
+        enc_collision_1 = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCRYPTED_STREAM,
+            cipher_mode="a",
+            encryption_method="b, encryption_method: c",
+            parent=parent_spec,
+        )
+        enc_collision_2 = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCRYPTED_STREAM,
+            cipher_mode="a, encryption_method: b",
+            encryption_method="c",
+            parent=parent_spec,
+        )
+        self.assertNotEqual(enc_collision_1, enc_collision_2)
+        self.assertNotEqual(
+            resolver_context._GetFileObjectCacheIdentifier(enc_collision_1),
+            resolver_context._GetFileObjectCacheIdentifier(enc_collision_2),
+        )
+
+        # Empty cipher_mode and empty inline credentials normalize consistently
+        # with None in both file object and file system cache identifiers.
+        enc_mode_none = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCRYPTED_STREAM,
+            cipher_mode=None,
+            encryption_method=definitions.ENCRYPTION_METHOD_RC4,
+            parent=parent_spec,
+        )
+        enc_mode_empty = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCRYPTED_STREAM,
+            cipher_mode="",
+            encryption_method=definitions.ENCRYPTION_METHOD_RC4,
+            parent=parent_spec,
+        )
+        self.assertEqual(
+            resolver_context._GetFileObjectCacheIdentifier(enc_mode_none),
+            resolver_context._GetFileObjectCacheIdentifier(enc_mode_empty),
+        )
+        self.assertEqual(
+            resolver_context._GetFileSystemCacheIdentifier(enc_mode_none),
+            resolver_context._GetFileSystemCacheIdentifier(enc_mode_empty),
+        )
+
+        # Credential digests distinguish str vs bytes and do not leak raw repr
+        # of arbitrary objects into cache identifiers or KeyError messages.
+        bde_str_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE, parent=parent_spec, password="secret"
+        )
+        bde_bytes_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE, parent=parent_spec, password=b"secret"
+        )
+        self.assertNotEqual(
+            resolver_context._GetCredentialDigest(bde_str_spec),
+            resolver_context._GetCredentialDigest(bde_bytes_spec),
+        )
+
+        class _SecretObject:
+            """Custom object whose repr contains a secret marker."""
+
+            def __repr__(self):
+                return "SUPER_SECRET_MARKER"
+
+        bde_obj_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            parent=parent_spec,
+            password=_SecretObject(),
+        )
+        self.assertNotIn(
+            "SUPER_SECRET_MARKER",
+            repr(resolver_context._GetCredentialDigest(bde_obj_spec)),
+        )
+
+        # Deep PathSpec chains do not raise RecursionError in Context caching
+        # or mount-point cache invalidation.
+        deep_spec = fake_path_spec.FakePathSpec(location="/deep")
+        for _ in range(600):
+            deep_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_RAW, parent=deep_spec
+            )
+        deep_io = fake_file_io.FakeFile(resolver_context, deep_spec, b"deep")
+        resolver_context.CacheFileObject(deep_spec, deep_io)
+        resolver_context.RegisterMountPoint("DEEP_MNT", parent_spec)
+        resolver_context.DeregisterMountPoint("DEEP_MNT")
+        self.assertIs(resolver_context.GetFileObject(deep_spec), deep_io)
+
     def testMountPointErrors(self):
         """Tests RegisterMountPoint and DeregisterMountPoint error paths."""
         resolver_context = context.Context()
@@ -548,6 +632,25 @@ class ContextTest(shared_test_lib.BaseTestCase):
 
         finally:
             resolver_context.DeregisterMountPoint("C")
+
+        # Deep PathSpec chains do not raise RecursionError in Context caching,
+        # and circular PathSpec parent references raise ValueError.
+        deep_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/deep"
+        )
+        for _ in range(1100):
+            deep_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_RAW, parent=deep_spec
+            )
+        self.assertIsNone(resolver_context.GetFileObject(deep_spec))
+        self.assertIsNone(resolver_context.GetFileSystem(deep_spec))
+
+        cyclic_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location="/cyclic"
+        )
+        cyclic_spec.parent = cyclic_spec
+        with self.assertRaises(ValueError):
+            resolver_context.GetFileObject(cyclic_spec)
 
 
 if __name__ == "__main__":

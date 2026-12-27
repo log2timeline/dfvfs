@@ -102,6 +102,53 @@ class AESEncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
 
         self._TestReadFileObject(file_object)
 
+    def testGetSizeIsConstantTime(self):
+        """Tests get_size computes decrypted length without reading parent data."""
+        file_object = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        file_object.Open()
+        try:
+            original_read = file_object._file_object.read
+
+            def _FailRead(_size=None):
+                """Fails if get_size reads parent bytes."""
+                raise AssertionError("get_size should not read parent stream.")
+
+            setattr(file_object._file_object, "read", _FailRead)
+            try:
+                self.assertEqual(
+                    file_object.get_size(), file_object._file_object.get_size()
+                )
+            finally:
+                setattr(file_object._file_object, "read", original_read)
+        finally:
+            file_object.close()
+
+        # Failed _GetTransformer() during backward seek/realign clears stale
+        # output buffers so retry read() does not serve later-offset bytes.
+        rewind_file = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        setattr(rewind_file, "_ENCRYPTED_DATA_BUFFER_SIZE", 64)
+        rewind_file.Open()
+        try:
+            rewind_file.seek(128, os.SEEK_SET)
+            self.assertEqual(len(rewind_file.read(16)), 16)
+
+            def _FailGetTransformer():
+                """Simulates missing credentials on rewind."""
+                raise OSError("missing key")
+
+            setattr(rewind_file, "_GetTransformer", _FailGetTransformer)
+            rewind_file.seek(0, os.SEEK_SET)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+        finally:
+            rewind_file.close()
+
 
 class AESEncryptedStreamTest(test_lib.PaddedSyslogTestCase):
     """The unit test for a AES encrypted stream file-like object.
@@ -184,6 +231,53 @@ class AESEncryptedStreamTest(test_lib.PaddedSyslogTestCase):
         file_object.Open()
 
         self._TestReadFileObject(file_object)
+
+    def testGetSizeIsConstantTime(self):
+        """Tests get_size computes decrypted length without reading parent data."""
+        file_object = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        file_object.Open()
+        try:
+            original_read = file_object._file_object.read
+
+            def _FailRead(_size=None):
+                """Fails if get_size reads parent bytes."""
+                raise AssertionError("get_size should not read parent stream.")
+
+            setattr(file_object._file_object, "read", _FailRead)
+            try:
+                self.assertEqual(
+                    file_object.get_size(), file_object._file_object.get_size()
+                )
+            finally:
+                setattr(file_object._file_object, "read", original_read)
+        finally:
+            file_object.close()
+
+        # Failed _GetTransformer() during backward seek/realign clears stale
+        # output buffers so retry read() does not serve later-offset bytes.
+        rewind_file = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        setattr(rewind_file, "_ENCRYPTED_DATA_BUFFER_SIZE", 64)
+        rewind_file.Open()
+        try:
+            rewind_file.seek(128, os.SEEK_SET)
+            self.assertEqual(len(rewind_file.read(16)), 16)
+
+            def _FailGetTransformer():
+                """Simulates missing credentials on rewind."""
+                raise OSError("missing key")
+
+            setattr(rewind_file, "_GetTransformer", _FailGetTransformer)
+            rewind_file.seek(0, os.SEEK_SET)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+        finally:
+            rewind_file.close()
 
     def testSmallBufferAndErrors(self):
         """Tests SetDecryptedStreamSize, small buffer reads, and errors."""
@@ -334,6 +428,8 @@ class BlowfishEncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
     The credentials are passed via the key chain.
     """
 
+    # pylint: disable=protected-access
+
     _BLOWFISH_KEY = b"This is a key123"
     _BLOWFISH_MODE = definitions.ENCRYPTION_MODE_CBC
     _BLOWFISH_IV = b"This IV!"
@@ -414,12 +510,61 @@ class BlowfishEncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
 
         self._TestReadFileObject(file_object)
 
+    def testGetSizeIsConstantTime(self):
+        """Tests get_size computes decrypted length without reading parent data."""
+        file_object = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        file_object.Open()
+        try:
+            original_read = file_object._file_object.read
+
+            def _FailRead(_size=None):
+                """Fails if get_size reads parent bytes."""
+                raise AssertionError("get_size should not read parent stream.")
+
+            setattr(file_object._file_object, "read", _FailRead)
+            try:
+                self.assertEqual(
+                    file_object.get_size(), file_object._file_object.get_size()
+                )
+            finally:
+                setattr(file_object._file_object, "read", original_read)
+        finally:
+            file_object.close()
+
+        # Failed _GetTransformer() during backward seek/realign clears stale
+        # output buffers so retry read() does not serve later-offset bytes.
+        rewind_file = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        setattr(rewind_file, "_ENCRYPTED_DATA_BUFFER_SIZE", 64)
+        rewind_file.Open()
+        try:
+            rewind_file.seek(128, os.SEEK_SET)
+            self.assertEqual(len(rewind_file.read(16)), 16)
+
+            def _FailGetTransformer():
+                """Simulates missing credentials on rewind."""
+                raise OSError("missing key")
+
+            setattr(rewind_file, "_GetTransformer", _FailGetTransformer)
+            rewind_file.seek(0, os.SEEK_SET)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+        finally:
+            rewind_file.close()
+
 
 class DES3EncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
     """Tests the Triple DES encrypted stream file-like object.
 
     The credentials are passed via the key chain.
     """
+
+    # pylint: disable=protected-access
 
     _DES3_KEY = b"This is a key123"
     _DES3_MODE = definitions.ENCRYPTION_MODE_CBC
@@ -501,12 +646,61 @@ class DES3EncryptedStreamWithKeyChainTest(test_lib.PaddedSyslogTestCase):
 
         self._TestReadFileObject(file_object)
 
+    def testGetSizeIsConstantTime(self):
+        """Tests get_size computes decrypted length without reading parent data."""
+        file_object = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        file_object.Open()
+        try:
+            original_read = file_object._file_object.read
+
+            def _FailRead(_size=None):
+                """Fails if get_size reads parent bytes."""
+                raise AssertionError("get_size should not read parent stream.")
+
+            setattr(file_object._file_object, "read", _FailRead)
+            try:
+                self.assertEqual(
+                    file_object.get_size(), file_object._file_object.get_size()
+                )
+            finally:
+                setattr(file_object._file_object, "read", original_read)
+        finally:
+            file_object.close()
+
+        # Failed _GetTransformer() during backward seek/realign clears stale
+        # output buffers so retry read() does not serve later-offset bytes.
+        rewind_file = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        setattr(rewind_file, "_ENCRYPTED_DATA_BUFFER_SIZE", 64)
+        rewind_file.Open()
+        try:
+            rewind_file.seek(128, os.SEEK_SET)
+            self.assertEqual(len(rewind_file.read(16)), 16)
+
+            def _FailGetTransformer():
+                """Simulates missing credentials on rewind."""
+                raise OSError("missing key")
+
+            setattr(rewind_file, "_GetTransformer", _FailGetTransformer)
+            rewind_file.seek(0, os.SEEK_SET)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+        finally:
+            rewind_file.close()
+
 
 class RC4EncryptedStreamWithKeyChainTest(test_lib.SyslogTestCase):
     """Tests the RC4 encrypted stream file-like object.
 
     The credentials are passed via the key chain.
     """
+
+    # pylint: disable=protected-access
 
     _RC4_KEY = b"rc4test"
 
@@ -578,6 +772,53 @@ class RC4EncryptedStreamWithKeyChainTest(test_lib.SyslogTestCase):
         file_object.Open()
 
         self._TestReadFileObject(file_object)
+
+    def testGetSizeIsConstantTime(self):
+        """Tests get_size computes decrypted length without reading parent data."""
+        file_object = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        file_object.Open()
+        try:
+            original_read = file_object._file_object.read
+
+            def _FailRead(_size=None):
+                """Fails if get_size reads parent bytes."""
+                raise AssertionError("get_size should not read parent stream.")
+
+            setattr(file_object._file_object, "read", _FailRead)
+            try:
+                self.assertEqual(
+                    file_object.get_size(), file_object._file_object.get_size()
+                )
+            finally:
+                setattr(file_object._file_object, "read", original_read)
+        finally:
+            file_object.close()
+
+        # Failed _GetTransformer() during backward seek/realign clears stale
+        # output buffers so retry read() does not serve later-offset bytes.
+        rewind_file = encrypted_stream_io.EncryptedStream(
+            self._resolver_context, self._encrypted_stream_path_spec
+        )
+        setattr(rewind_file, "_ENCRYPTED_DATA_BUFFER_SIZE", 64)
+        rewind_file.Open()
+        try:
+            rewind_file.seek(128, os.SEEK_SET)
+            self.assertEqual(len(rewind_file.read(16)), 16)
+
+            def _FailGetTransformer():
+                """Simulates missing credentials on rewind."""
+                raise OSError("missing key")
+
+            setattr(rewind_file, "_GetTransformer", _FailGetTransformer)
+            rewind_file.seek(0, os.SEEK_SET)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+            with self.assertRaises(OSError):
+                rewind_file.read(16)
+        finally:
+            rewind_file.close()
 
 
 if __name__ == "__main__":

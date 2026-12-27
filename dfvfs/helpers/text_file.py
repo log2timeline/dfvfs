@@ -13,7 +13,11 @@ class TextFile:
     """Text file interface for file-like objects."""
 
     # The maximum allowed size of the read buffer.
-    _MAXIMUM_READ_BUFFER_SIZE = 16 * 1024 * 1024
+    MAXIMUM_READ_BUFFER_SIZE = 16 * 1024 * 1024
+
+    # Deprecated alias of MAXIMUM_READ_BUFFER_SIZE kept for read-only backwards
+    # compatibility, overriding it does not affect readline().
+    _MAXIMUM_READ_BUFFER_SIZE = MAXIMUM_READ_BUFFER_SIZE
 
     # The maximum allowed byte length of a single line when size is unbounded.
     _MAXIMUM_LINE_SIZE = 64 * 1024 * 1024
@@ -35,8 +39,8 @@ class TextFile:
         self._current_offset = 0
         self._encoding = encoding
         self._encoding_errors = encoding_errors
+        self._eof = False
         self._file_object = file_object
-        self._file_object_size = file_object.get_size()
         self._lines = collections.deque()
         self._lines_buffer = b""
         self._lines_buffer_offset = 0
@@ -103,11 +107,10 @@ class TextFile:
         Returns:
           str: utf-16-be or utf-16-le.
         """
-        if self._file_object_size >= 2:
-            self._file_object.seek(0, os.SEEK_SET)
-            header = self._file_object.read(2)
-            if header == b"\xfe\xff":
-                return "utf-16-be"
+        self._file_object.seek(0, os.SEEK_SET)
+        header = self._file_object.read(2)
+        if header == b"\xfe\xff":
+            return "utf-16-be"
 
         return "utf-16-le"
 
@@ -117,11 +120,10 @@ class TextFile:
         Returns:
           str: utf-32-be or utf-32-le.
         """
-        if self._file_object_size >= 4:
-            self._file_object.seek(0, os.SEEK_SET)
-            header = self._file_object.read(4)
-            if header == b"\x00\x00\xfe\xff":
-                return "utf-32-be"
+        self._file_object.seek(0, os.SEEK_SET)
+        header = self._file_object.read(4)
+        if header == b"\x00\x00\xfe\xff":
+            return "utf-32-be"
 
         return "utf-32-le"
 
@@ -193,12 +195,12 @@ class TextFile:
           UnicodeDecodeError: if a line cannot be decoded and encoding errors is
               set to strict.
           ValueError: if the size is smaller than zero or exceeds the maximum
-              (as defined by _MAXIMUM_READ_BUFFER_SIZE).
+              (as defined by MAXIMUM_READ_BUFFER_SIZE).
         """
         if size is not None and size < 0:
             raise ValueError("Invalid size value smaller than zero.")
 
-        if size is not None and size > self._MAXIMUM_READ_BUFFER_SIZE:
+        if size is not None and size > self.MAXIMUM_READ_BUFFER_SIZE:
             raise ValueError("Invalid size value exceeds maximum.")
 
         if size == 0:
@@ -209,8 +211,8 @@ class TextFile:
             and self._lines_buffer_offset == 0
             and not self._lines
             and not self._lines_buffer
+            and not self._eof
             and self._bom
-            and self._file_object_size >= len(self._bom)
         ):
             bom_length = len(self._bom)
             self._file_object.seek(0, os.SEEK_SET)
@@ -225,7 +227,7 @@ class TextFile:
         overlap_target = max(self._end_of_line_length - 1, 0)
 
         while not self._lines and not (size and pending_size >= size):
-            if self._lines_buffer_offset >= self._file_object_size:
+            if self._eof:
                 if pending_parts:
                     self._lines.append(b"".join(pending_parts))
                     pending_parts = []
@@ -236,14 +238,12 @@ class TextFile:
 
             read_size = size
             if not read_size:
-                read_size = self._MAXIMUM_READ_BUFFER_SIZE
-
-            if self._lines_buffer_offset + read_size > self._file_object_size:
-                read_size = self._file_object_size - self._lines_buffer_offset
+                read_size = self.MAXIMUM_READ_BUFFER_SIZE
 
             self._file_object.seek(self._lines_buffer_offset, os.SEEK_SET)
             read_buffer = self._file_object.read(read_size)
             if not read_buffer:
+                self._eof = True
                 if pending_parts:
                     self._lines.append(b"".join(pending_parts))
                     pending_parts = []
@@ -300,15 +300,6 @@ class TextFile:
 
                 end_of_line = self._end_of_line
                 self._lines = collections.deque(line + end_of_line for line in lines)
-
-            if (
-                not self._lines
-                and pending_parts
-                and self._lines_buffer_offset >= self._file_object_size
-            ):
-                self._lines.append(b"".join(pending_parts))
-                pending_parts = []
-                pending_size = 0
 
         if not self._lines:
             combined_buffer = b"".join(pending_parts)

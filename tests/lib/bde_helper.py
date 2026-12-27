@@ -78,6 +78,30 @@ class BDEHelperTest(shared_test_lib.BaseTestCase):
         self.assertEqual(volume2.recovery_password, "recov")
         self.assertEqual(volume2.startup_key, "keyfile")
 
+        # Embedded NUL credentials raise OSError on open and return False on unlock.
+        for cred_name in ("password", "recovery_password", "startup_key"):
+            bad_kc = keychain.KeyChain()
+            bad_kc.SetCredential(path_spec, cred_name, "bad\x00value")
+            with self.assertRaises(OSError):
+                bde_helper.BDEOpenVolume(
+                    _FakeBDEVolume(), path_spec, sentinel_file, bad_kc
+                )
+            self.assertFalse(
+                bde_helper.BDEUnlockVolume(_FakeBDEVolume(), path_spec, bad_kc)
+            )
+
+        # Missing startup_key or OSError during unlock returns False.
+        class _FailStartupKeyVolume(_FakeBDEVolume):
+            """Fake volume whose read_startup_key raises OSError."""
+
+            def read_startup_key(self, startup_key):
+                """Raises OSError."""
+                raise OSError("missing key")
+
+        self.assertFalse(
+            bde_helper.BDEUnlockVolume(_FailStartupKeyVolume(), path_spec, key_chain)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

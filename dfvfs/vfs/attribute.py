@@ -63,6 +63,8 @@ class LibyalExtendedAttribute(Attribute):
     # because they are part of the file-like object interface.
     # pylint: disable=invalid-name
 
+    _MAXIMUM_READ_CHUNK_SIZE = 16 * 1024 * 1024
+
     def read(self, size=None):
         """Reads a byte string from the file input/output (IO) object.
 
@@ -79,7 +81,38 @@ class LibyalExtendedAttribute(Attribute):
         Raises:
           OSError: if the read failed.
         """
-        return self._extended_attribute.read_buffer(size)
+        if size == 0:
+            return b""
+
+        original_offset = self.get_offset()
+        remaining_size = max(0, self.get_size() - original_offset)
+        if remaining_size == 0:
+            return b""
+
+        if size is None or size < 0 or size > remaining_size:
+            size = remaining_size
+
+        if size <= self._MAXIMUM_READ_CHUNK_SIZE:
+            return self._extended_attribute.read_buffer(size)
+
+        data_chunks = []
+        remaining = size
+        try:
+            while remaining > 0:
+                chunk_size = min(remaining, self._MAXIMUM_READ_CHUNK_SIZE)
+                chunk = self._extended_attribute.read_buffer(chunk_size)
+                if not chunk:
+                    break
+                data_chunks.append(chunk)
+                remaining -= len(chunk)
+        except OSError:
+            try:
+                self._extended_attribute.seek_offset(original_offset, os.SEEK_SET)
+            except (OSError, OverflowError, ValueError):
+                pass
+            raise
+
+        return b"".join(data_chunks)
 
     def seek(self, offset, whence=os.SEEK_SET):
         """Seeks to an offset within the file input/output (IO) object.
@@ -92,7 +125,10 @@ class LibyalExtendedAttribute(Attribute):
         Raises:
           OSError: if the seek failed.
         """
-        self._extended_attribute.seek_offset(offset, whence)
+        try:
+            self._extended_attribute.seek_offset(offset, whence)
+        except OverflowError as exception:
+            raise OSError(exception)
 
     # get_offset() is preferred above tell() by the libbfio layer used in libyal.
     def get_offset(self):
@@ -133,7 +169,7 @@ class StatAttribute:
           character device file), derived from st_rdev.
       group_identifier (int): group identifier (GID), equivalent to st_gid.
       inode_number (int): number of the corresponding inode, equivalent to st_ino.
-      mode (int): access mode, equivalent to st_mode.
+      mode (int): permission mode bits, equivalent to stat.S_IMODE(st_mode).
       number_of_links (int): number of hard links, equivalent to st_nlink.
       owner_identifier (int): user identifier (UID) of the owner, equivalent to
           st_uid.

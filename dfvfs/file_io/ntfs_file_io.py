@@ -56,6 +56,8 @@ class NTFSFile(file_object_io.FileObjectIO):
         self._fsntfs_file_entry = fsntfs_file_entry
 
         if data_stream_name:
+            if not isinstance(data_stream_name, str) or "\x00" in data_stream_name:
+                raise OSError(f"Unable to open data stream: {data_stream_name!s}.")
             fsntfs_data_stream = fsntfs_file_entry.get_alternate_data_stream_by_name(
                 data_stream_name
             )

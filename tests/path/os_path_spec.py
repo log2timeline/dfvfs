@@ -27,6 +27,9 @@ class OSPathSpecTest(test_lib.PathSpecTestCase):
         with self.assertRaises(ValueError):
             os_path_spec.OSPathSpec(location=test_location, parent=self._path_spec)
 
+        with self.assertRaises(TypeError):
+            os_path_spec.OSPathSpec(location=test_location, parent="not_a_path_spec")
+
         with self.assertRaises(ValueError):
             os_path_spec.OSPathSpec(location=test_location, bogus="BOGUS")
 

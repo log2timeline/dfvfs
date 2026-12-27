@@ -77,6 +77,29 @@ class CSHelperTest(shared_test_lib.BaseTestCase):
             ],
         )
 
+        # Embedded NUL in encrypted_root_plist raises OSError, and in password
+        # returns False from CSUnlockLogicalVolume instead of ValueError.
+        test_key_chain.SetCredential(path_spec, "encrypted_root_plist", "bad\x00plist")
+        with self.assertRaises(OSError):
+            cs_helper.CSOpenVolume(
+                TestFVDEVolume(), path_spec, test_file_object, test_key_chain
+            )
+
+        test_key_chain.SetCredential(path_spec, "password", "bad\x00pass")
+
+        class _LockedLogicalVolume:
+            """Minimal locked logical volume stub."""
+
+            def is_locked(self):  # pylint: disable=invalid-name
+                """Returns True."""
+                return True
+
+        self.assertFalse(
+            cs_helper.CSUnlockLogicalVolume(
+                _LockedLogicalVolume(), path_spec, test_key_chain
+            )
+        )
+
     def testCSOpenVolumeOnCS(self):
         """Tests the CSOpenVolume function on a Core Storage image."""
         resolver_context = context.Context()
