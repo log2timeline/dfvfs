@@ -4,6 +4,7 @@
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver
 from dfvfs.volume import bde_volume_system
@@ -88,6 +89,27 @@ class BDEVolumeSystemTest(shared_test_lib.BaseTestCase):
         volume_extent = volume.extents[0]
         self.assertEqual(volume_extent.offset, 0)
         self.assertEqual(volume_extent.size, 67108864)
+
+    def testIterateVolumesNonMatchingLocation(self):
+        """Test the iterate volumes functionality with a non-matching location."""
+        bde_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde{00000000-0000-0000-0000-000000000000}",
+            parent=self._os_path_spec,
+        )
+        volume_system = bde_volume_system.BDEVolumeSystem()
+
+        volume_system.Open(bde_path_spec)
+
+        # The file system has no root file entry.
+        self.assertEqual(volume_system.number_of_volumes, 0)
+
+    def testIterateVolumesNotOpened(self):
+        """Test the iterate volumes functionality on a volume system not opened."""
+        volume_system = bde_volume_system.BDEVolumeSystem()
+
+        with self.assertRaises(errors.VolumeSystemError):
+            _ = volume_system.number_of_volumes
 
 
 if __name__ == "__main__":

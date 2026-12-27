@@ -49,6 +49,14 @@ class BDEPathSpec(path_spec.PathSpec):
         self.recovery_password = recovery_password
         self.startup_key = startup_key
 
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, str]: type indicator and location.
+        """
+        return (self.type_indicator, self.location)
+
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""

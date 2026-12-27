@@ -1,6 +1,7 @@
 """The BitLocker Drive Encryption (BDE) volume system."""
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.volume import factory
 from dfvfs.volume import volume_system
 
@@ -40,8 +41,17 @@ class BDEVolumeSystem(volume_system.VolumeSystem):
     VOLUME_IDENTIFIER_PREFIX = "bde"
 
     def _Parse(self):
-        """Extracts sections and volumes from the volume system."""
+        """Extracts sections and volumes from the volume system.
+
+        Raises:
+          VolumeSystemError: if the volume system has not been opened.
+        """
+        if self._file_system is None:
+            raise errors.VolumeSystemError("Volume system not opened.")
+
         root_file_entry = self._file_system.GetRootFileEntry()
+        if not root_file_entry:
+            return
 
         volume = BDEVolume(root_file_entry)
         self._AddVolume(volume)

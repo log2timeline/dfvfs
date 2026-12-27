@@ -1,5 +1,7 @@
 """The BDE file system implementation."""
 
+import copy
+
 import pybde
 
 from dfvfs.lib import bde_helper
@@ -76,9 +78,19 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
         Returns:
           bool: True if the file entry exists.
         """
-        return super().FileEntryExistsByPathSpec(
-            path_spec
-        ) and bde_helper.BDEVolumeMatchesPathSpec(self._bde_volume, path_spec)
+        if (
+            path_spec is None
+            or getattr(path_spec, "type_indicator", None) != self.type_indicator
+            or not bde_helper.BDEVolumeMatchesPathSpec(self._bde_volume, path_spec)
+        ):
+            return False
+
+        # The location can be an alias of that of the file system, such as "/bde1"
+        # and "/bde{GUID}", and was already compared with the BDE volume.
+        path_spec = copy.copy(path_spec)
+        path_spec.location = self._path_spec.location
+
+        return super().FileEntryExistsByPathSpec(path_spec)
 
     def GetBDEVolume(self):
         """Retrieves the BDE volume.
@@ -95,6 +107,7 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
           BDEFileEntry: file entry or None.
         """
         path_spec = bde_path_spec.BDEPathSpec(
+            location=self._path_spec.location,
             parent=self._path_spec.parent,
             password=getattr(self._path_spec, "password", None),
             recovery_password=getattr(self._path_spec, "recovery_password", None),
