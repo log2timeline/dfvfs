@@ -3,6 +3,8 @@
 import collections
 import re
 
+from dfvfs.helpers import file_system_searcher
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 
@@ -97,13 +99,19 @@ class WindowsPathResolver:
           FileEntry: a file entry or None if not available.
         """
         if not self._use_directory_cache:
-            return file_entry.GetSubFileEntryByName(name, case_sensitive=False)
+            try:
+                return file_entry.GetSubFileEntryByName(name, case_sensitive=False)
+            except (errors.AccessError, errors.BackEndError):
+                return None
 
         cache_key = file_entry.path_spec.comparable
         names = self._directory_cache.get(cache_key, None)
         if names is self._UNCACHEABLE_DIRECTORY:
             self._directory_cache.move_to_end(cache_key)
-            return file_entry.GetSubFileEntryByName(name, case_sensitive=False)
+            try:
+                return file_entry.GetSubFileEntryByName(name, case_sensitive=False)
+            except (errors.AccessError, errors.BackEndError):
+                return None
 
         if names is None:
             exact_names = {}
@@ -113,33 +121,40 @@ class WindowsPathResolver:
             matched_entry = None
             name_lower = name.lower()
             cacheable = True
-            for sub_file_entry in file_entry.sub_file_entries:
-                sub_file_entry_name = sub_file_entry.name
-                if sub_file_entry_name is None:
-                    continue
-                if cacheable:
-                    entry_count += 1
-                    if entry_count > self._MAXIMUM_CACHED_DIRECTORY_ENTRIES:
-                        exact_names.clear()
-                        lower_names.clear()
-                        cacheable = False
-                        if exact_match:
-                            break
-                    else:
-                        exact_names.setdefault(sub_file_entry_name, sub_file_entry)
-                        lower_names.setdefault(
-                            sub_file_entry_name.lower(), sub_file_entry
-                        )
+            try:
+                for sub_file_entry in file_entry.sub_file_entries:
+                    try:
+                        sub_file_entry_name = sub_file_entry.name
+                    except errors.BackEndError:
+                        continue
+                    if sub_file_entry_name is None:
+                        continue
+                    if cacheable:
+                        entry_count += 1
+                        if entry_count > self._MAXIMUM_CACHED_DIRECTORY_ENTRIES:
+                            exact_names.clear()
+                            lower_names.clear()
+                            cacheable = False
+                            if exact_match:
+                                break
+                        else:
+                            exact_names.setdefault(sub_file_entry_name, sub_file_entry)
+                            lower_names.setdefault(
+                                sub_file_entry_name.lower(), sub_file_entry
+                            )
 
-                if not exact_match and sub_file_entry_name == name:
-                    matched_entry = sub_file_entry
-                    exact_match = True
-                    if not cacheable:
-                        break
-                elif (
-                    matched_entry is None and sub_file_entry_name.lower() == name_lower
-                ):
-                    matched_entry = sub_file_entry
+                    if not exact_match and sub_file_entry_name == name:
+                        matched_entry = sub_file_entry
+                        exact_match = True
+                        if not cacheable:
+                            break
+                    elif (
+                        matched_entry is None
+                        and sub_file_entry_name.lower() == name_lower
+                    ):
+                        matched_entry = sub_file_entry
+            except (errors.AccessError, errors.BackEndError):
+                return matched_entry
 
             if not cacheable:
                 self._directory_cache[cache_key] = self._UNCACHEABLE_DIRECTORY
@@ -231,6 +246,10 @@ class WindowsPathResolver:
 
         if path_spec_factory.Factory.IsSystemLevelTypeIndicator(
             self._file_system.type_indicator
+        ) or (
+            self._file_system.type_indicator == definitions.TYPE_INDICATOR_KERAMICS
+            and getattr(self._mount_point, "type_indicator", None)
+            == definitions.TYPE_INDICATOR_KERAMICS
         ):
             file_entry = self._file_system.GetFileEntryByPathSpec(self._mount_point)
             expanded_path_segments = self._file_system.SplitPath(
@@ -292,6 +311,12 @@ class WindowsPathResolver:
             return None, None
 
         location = self._file_system.JoinPath(expanded_path_segments)
+        if (
+            getattr(self._file_system, "PATH_SEPARATOR", None) == "\\"
+            and len(location) == 2
+            and location[1] == ":"
+        ):
+            location = f"{location:s}\\"
         return location, file_entry.path_spec
 
     def GetWindowsPath(self, path_spec):
@@ -316,25 +341,44 @@ class WindowsPathResolver:
         if path_spec_factory.Factory.IsSystemLevelTypeIndicator(
             self._file_system.type_indicator
         ):
-            if getattr(path_spec, "parent", None) != getattr(
+            if getattr(path_spec, "type_indicator", None) != (
+                self._mount_point.type_indicator
+            ) or getattr(path_spec, "parent", None) != getattr(
                 self._mount_point, "parent", None
             ):
                 raise errors.PathSpecError(
                     "Path specification does not contain mount point."
                 )
-            mount_point_path_segments = self._file_system.SplitPath(
-                self._mount_point.location
+            mount_point_path_segments = file_system_searcher.NormalizePathSegments(
+                self._file_system.SplitPath(self._mount_point.location)
+            )
+            normalized_path_segments = file_system_searcher.NormalizePathSegments(
+                path_segments
             )
             if (
-                path_segments[: len(mount_point_path_segments)]
+                normalized_path_segments is None
+                or mount_point_path_segments is None
+                or normalized_path_segments[: len(mount_point_path_segments)]
                 != mount_point_path_segments
             ):
                 raise errors.PathSpecError(
                     "Path specification does not contain mount point."
                 )
 
-            path_segments = path_segments[len(mount_point_path_segments) :]
+            path_segments = normalized_path_segments[len(mount_point_path_segments) :]
+        elif self._file_system.type_indicator == definitions.TYPE_INDICATOR_KERAMICS:
+            path_segments = file_system_searcher.GetKeramicsRelativePathSegments(
+                self._file_system, path_spec, self._mount_point, path_segments
+            )
         else:
+            if (
+                getattr(path_spec, "type_indicator", None)
+                != self._file_system.type_indicator
+            ):
+                raise errors.PathSpecError(
+                    "Path specification does not match file system."
+                )
+
             if not hasattr(path_spec, "parent"):
                 raise errors.PathSpecError("Path specification missing parent.")
 
@@ -361,6 +405,9 @@ class WindowsPathResolver:
 
         if not location or not path_spec:
             return None
+
+        if self._file_system.type_indicator == definitions.TYPE_INDICATOR_KERAMICS:
+            return path_spec
 
         # Note that we don't want to set the keyword arguments when not used because
         # the path specification base class will check for unused keyword arguments

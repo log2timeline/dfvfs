@@ -75,6 +75,59 @@ class NTFSFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
+        # Out-of-bounds, negative, and boolean mft_entry values return False/None
+        # instead of raising OverflowError or BackEndError.
+        for bad_mft in (-1, True, 1 << 31, 1 << 32):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_NTFS,
+                mft_entry=bad_mft,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetNTFSFileEntryByPathSpec(bad_spec))
+
+        # Invalid or out-of-range mft_attribute values return False/None
+        # instead of crashing on name or GetParentFileEntry access.
+        for bad_attr in (-1, True, 999, 1 << 32):
+            bad_attr_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_NTFS,
+                mft_attribute=bad_attr,
+                mft_entry=self._MFT_ENTRY_PASSWORDS_TXT,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_attr_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_attr_spec))
+            self.assertIsNone(file_system.GetNTFSFileEntryByPathSpec(bad_attr_spec))
+
+        # Directly constructed NTFSFileEntry guards invalid mft_attribute.
+        valid_entry = file_system.GetFileEntryByPathSpec(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_NTFS,
+                mft_entry=self._MFT_ENTRY_PASSWORDS_TXT,
+                parent=self._raw_path_spec,
+            )
+        )
+        valid_entry.path_spec.mft_attribute = 999
+        self.assertIsNone(valid_entry.name)
+        self.assertIsNone(valid_entry.GetParentFileEntry())
+
+        # In-bounds non-$FILE_NAME attribute index (0 = $STANDARD_INFORMATION)
+        # returns None instead of raising OSError.
+        valid_entry.path_spec.mft_attribute = 0
+        self.assertIsNone(valid_entry.name)
+        self.assertIsNone(valid_entry.GetParentFileEntry())
+
+        # Embedded NUL bytes in location return False/None instead of ValueError.
+        nul_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            location="\\a\x00b",
+            parent=self._raw_path_spec,
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(nul_spec))
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(nul_spec))
+        self.assertIsNone(file_system.GetNTFSFileEntryByPathSpec(nul_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = ntfs_file_system.NTFSFileSystem(

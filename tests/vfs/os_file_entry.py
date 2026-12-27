@@ -135,6 +135,81 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
         # Not all operating systems provide a creation time.
         _ = file_entry.creation_time
 
+    @unittest.skipUnless(hasattr(os, "statx"), "missing os.statx()")
+    def testCreationTimeWithStatx(self):
+        """Test the creation_time property with os.statx()."""
+        file_entry = os_file_entry.OSFileEntry(
+            self._resolver_context, self._file_system, self._os_path_spec
+        )
+        self.assertIsNotNone(file_entry)
+
+        # pylint: disable=no-member
+        statx_result = os.statx(
+            self._os_path_spec.location, os.STATX_BTIME, follow_symlinks=False
+        )
+        if statx_result.stx_btime_ns is None:
+            self.skipTest("creation time not supported by file system")
+
+        creation_time = file_entry.creation_time
+        self.assertIsNotNone(creation_time)
+        self.assertEqual(creation_time.timestamp, statx_result.stx_btime_ns)
+
+    def testCreationTimeWithStatxStub(self):
+        """Test the creation_time property with a stub of os.statx()."""
+        statx_calls = []
+        statx_results = []
+
+        def _Statx(path, mask, follow_symlinks=True):
+            """Returns the next test result or raises OSError if there is none."""
+            statx_calls.append((path, mask, follow_symlinks))
+            if not statx_results:
+                raise OSError("denied")
+            return types.SimpleNamespace(stx_btime_ns=statx_results.pop())
+
+        missing = object()
+        original_values = {
+            name: getattr(os, name, missing) for name in ("STATX_BTIME", "statx")
+        }
+        original_os_is_windows = os_file_entry.OSFileEntry._OS_IS_WINDOWS
+        try:
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = False
+            setattr(os, "STATX_BTIME", 0x800)
+            setattr(os, "statx", _Statx)
+
+            for results, expected_timestamp in (
+                ([1700000000123456789], 1700000000123456789),
+                ([None], None),
+                ([], None),
+            ):
+                statx_calls.clear()
+                statx_results[:] = results
+
+                file_entry = os_file_entry.OSFileEntry(
+                    self._resolver_context, self._file_system, self._os_path_spec
+                )
+                # Remove st_birthtime, which is provided by some platforms.
+                file_entry._stat_info = types.SimpleNamespace()
+
+                creation_time = file_entry.creation_time
+                if expected_timestamp is None:
+                    self.assertIsNone(creation_time)
+                else:
+                    self.assertEqual(creation_time.timestamp, expected_timestamp)
+
+                # The result, including None, is cached.
+                self.assertIs(file_entry.creation_time, creation_time)
+                self.assertEqual(
+                    statx_calls, [(self._os_path_spec.location, 0x800, False)]
+                )
+
+        finally:
+            os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_os_is_windows
+            for name, value in original_values.items():
+                if value is missing:
+                    delattr(os, name)
+                else:
+                    setattr(os, name, value)
+
     def testModificationTime(self):
         """Test the modification_time property."""
         file_entry = os_file_entry.OSFileEntry(
@@ -237,7 +312,7 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
             self.assertIsNotNone(linked_file_entry)
             self.assertEqual(linked_file_entry.path_spec.location, target_path)
 
-            # Symlink traversing <dir_symlink>/.. resolves intermediate
+            # Symlink traversing <directory_symlink>/.. resolves intermediate
             # directory symlinks instead of collapsing lexically.
             safe_dir = os.path.join(temp_path, "safe")
             safe_inner = os.path.join(safe_dir, "inner")
@@ -312,7 +387,7 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
                 resolver.Resolver._OS_IS_WINDOWS = original_os_is_windows
                 os.path.realpath = original_realpath
 
-            # Mounted symlink traversing <outside_dir_symlink>/.. cannot hide a
+            # Mounted symlink traversing <outside_directory_symlink>/.. cannot hide a
             # mount escape behind lexical '..' collapse.
             mount_root = os.path.join(temp_path, "mount_root")
             outside_dir = os.path.join(temp_path, "outside")
@@ -416,6 +491,14 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
     def testGetParentFileEntry(self):
         """Tests the GetParentFileEntry function."""
+        # Non-string location does not crash OSFileEntry initialization.
+        non_str_entry = os_file_entry.OSFileEntry(
+            self._resolver_context,
+            self._file_system,
+            types.SimpleNamespace(location=123),
+        )
+        self.assertIsNone(non_str_entry._stat_info)
+
         test_path = self._GetTestFilePath(["testdir_os", "file1.txt"])
         self._SkipIfPathNotExists(test_path)
 
@@ -495,6 +578,12 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(sub_file_entry_names), len(expected_sub_file_entry_names))
         self.assertEqual(sorted(sub_file_entry_names), expected_sub_file_entry_names)
+
+        # Embedded NUL byte in name returns None instead of raising ValueError.
+        self.assertIsNone(file_entry.GetSubFileEntryByName("file1\x00.txt"))
+        self.assertEqual(
+            file_entry.GetSubFileEntryByName("file1.txt").name, "file1.txt"
+        )
 
     def testDataStreams(self):
         """Test the data streams functionality."""
@@ -708,6 +797,36 @@ class OSFileEntryTest(shared_test_lib.BaseTestCase):
 
             windows_entry._stat_info = types.SimpleNamespace(st_birthtime=float("nan"))
             self.assertIsNone(windows_entry.creation_time)
+
+            # Windows Volume GUID roots preserve their trailing backslash in
+            # _lookup_location.
+            for volume_root in (
+                "\\\\?\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\",
+                "\\\\.\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\",
+            ):
+                vol_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_OS, location="/"
+                )
+                vol_spec.location = volume_root
+                vol_entry = os_file_entry.OSFileEntry(
+                    self._resolver_context, self._file_system, vol_spec
+                )
+                self.assertEqual(vol_entry._lookup_location, volume_root)
+
+            # Subpath under a Windows Volume GUID ending in '}' strips trailing '\'.
+            sub_brace_path = (
+                "\\\\?\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\dir\\link{1}\\"
+            )
+            sub_brace_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location="/"
+            )
+            sub_brace_spec.location = sub_brace_path
+            sub_brace_entry = os_file_entry.OSFileEntry(
+                self._resolver_context, self._file_system, sub_brace_spec
+            )
+            self.assertEqual(
+                sub_brace_entry._lookup_location, sub_brace_path.rstrip("\\")
+            )
         finally:
             os_file_entry.OSFileEntry._OS_IS_WINDOWS = original_os_is_windows
             os_file_entry.OSFileEntry._PY_3_11_AND_EARLIER = original_python_3_11

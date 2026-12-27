@@ -242,9 +242,15 @@ class AnalyzerTest(shared_test_lib.BaseTestCase):
         type_indicators = analyzer.Analyzer.GetFileSystemTypeIndicators(path_spec)
         self.assertEqual(type_indicators, expected_type_indicators)
 
-        # Changing PREFERRED_NTFS_BACK_END immediately invalidates the cache.
+        # Changing PREFERRED_NTFS_BACK_END (including None -> TSK where
+        # TSKAnalyzerHelper.IsEnabled() stays True) invalidates the cache.
         original_ntfs_back_end = definitions.PREFERRED_NTFS_BACK_END
         try:
+            definitions.PREFERRED_NTFS_BACK_END = None
+            self.assertNotIn(
+                definitions.TYPE_INDICATOR_TSK,
+                analyzer.Analyzer.GetFileSystemTypeIndicators(path_spec),
+            )
             definitions.PREFERRED_NTFS_BACK_END = definitions.TYPE_INDICATOR_TSK
             self.assertEqual(
                 analyzer.Analyzer.GetFileSystemTypeIndicators(path_spec),
@@ -313,9 +319,15 @@ class AnalyzerTest(shared_test_lib.BaseTestCase):
         type_indicators = analyzer.Analyzer.GetFileSystemTypeIndicators(path_spec)
         self.assertEqual(type_indicators, expected_type_indicators)
 
-        # Changing PREFERRED_NTFS_BACK_END immediately invalidates the cache.
+        # Changing PREFERRED_NTFS_BACK_END (including None -> TSK where
+        # TSKAnalyzerHelper.IsEnabled() stays True) invalidates the cache.
         original_ntfs_back_end = definitions.PREFERRED_NTFS_BACK_END
         try:
+            definitions.PREFERRED_NTFS_BACK_END = None
+            self.assertNotIn(
+                definitions.TYPE_INDICATOR_TSK,
+                analyzer.Analyzer.GetFileSystemTypeIndicators(path_spec),
+            )
             definitions.PREFERRED_NTFS_BACK_END = definitions.TYPE_INDICATOR_TSK
             self.assertEqual(
                 analyzer.Analyzer.GetFileSystemTypeIndicators(path_spec),
@@ -671,6 +683,83 @@ class AnalyzerTest(shared_test_lib.BaseTestCase):
                 definitions.PREFERRED_HFS_BACK_END,
                 definitions.PREFERRED_EXT_BACK_END,
             ) = originals
+
+        # Toggling IsEnabled() on a registered helper takes effect immediately.
+        class _ToggleHelper(analyzer_helper.AnalyzerHelper):
+            """Analyzer helper whose IsEnabled() toggles dynamically."""
+
+            FORMAT_CATEGORIES = frozenset([definitions.FORMAT_CATEGORY_ARCHIVE])
+            TYPE_INDICATOR = "TOGGLE_TEST"
+
+            def __init__(self):
+                super().__init__()
+                self.enabled = True
+
+            def AnalyzeFileObject(self, file_object):
+                return self.TYPE_INDICATOR
+
+            def IsEnabled(self):
+                return self.enabled
+
+        toggle_helper = _ToggleHelper()
+        analyzer.Analyzer.RegisterHelper(toggle_helper)
+        try:
+            self.assertIn(
+                "TOGGLE_TEST", analyzer.Analyzer.GetArchiveTypeIndicators(cpio_spec)
+            )
+            toggle_helper.enabled = False
+            self.assertNotIn(
+                "TOGGLE_TEST", analyzer.Analyzer.GetArchiveTypeIndicators(cpio_spec)
+            )
+        finally:
+            analyzer.Analyzer.DeregisterHelper(toggle_helper)
+
+        # BZIP2 rejects payloads missing a valid BZh[1-9] header, and PHDI
+        # detects CRLF-terminated XML headers (offset 0x28).
+        for location, payload, expected in (
+            ("/not_bz2_1", b"XXXX\x31\x41\x59\x26\x53\x59", []),
+            ("/not_bz2_2", b"BZh0\x31\x41\x59\x26\x53\x59", []),
+            (
+                "/real_bz2",
+                b"BZh9\x31\x41\x59\x26\x53\x59",
+                [definitions.TYPE_INDICATOR_BZIP2],
+            ),
+        ):
+            fake_context = context.Context()
+            fake_spec = fake_path_spec.FakePathSpec(location=location)
+            fake_io = fake_file_io.FakeFile(fake_context, fake_spec, payload)
+            fake_io.Open()
+            fake_context.CacheFileObject(fake_spec, fake_io)
+            try:
+                self.assertEqual(
+                    analyzer.Analyzer.GetCompressedStreamTypeIndicators(
+                        fake_spec, resolver_context=fake_context
+                    ),
+                    expected,
+                )
+            finally:
+                fake_io.close()
+                fake_context.Empty()
+
+        phdi_context = context.Context()
+        phdi_crlf = (
+            b"<?xml version='1.0' encoding='UTF-8'?>\r\n"
+            b'<Parallels_disk_image Version="1.0">'
+        )
+        phdi_spec = fake_path_spec.FakePathSpec(location="/DiskDescriptor.xml")
+        phdi_io = fake_file_io.FakeFile(phdi_context, phdi_spec, phdi_crlf)
+        phdi_io.Open()
+        phdi_context.CacheFileObject(phdi_spec, phdi_io)
+        try:
+            self.assertEqual(
+                analyzer.Analyzer.GetStorageMediaImageTypeIndicators(
+                    phdi_spec, resolver_context=phdi_context
+                ),
+                [definitions.TYPE_INDICATOR_PHDI],
+            )
+        finally:
+            phdi_io.close()
+            phdi_context.Empty()
 
 
 if __name__ == "__main__":

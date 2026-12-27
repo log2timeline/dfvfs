@@ -157,8 +157,20 @@ class NTFSFileTest(test_lib.NTFSImageFileTestCase):
             self.assertEqual(data_stream_file.get_offset(), 0)
             data_stream_file.seek(4)
             self.assertEqual(data_stream_file.get_offset(), 4)
+            with self.assertRaises(OSError):
+                data_stream_file.seek(1 << 64)
         finally:
             data_stream_file.close()
+
+        # Embedded NUL in NTFS data_stream raises OSError instead of ValueError.
+        nul_stream_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_NTFS,
+            data_stream="ads\x00bad",
+            location="\\$UpCase",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(OSError):
+            ntfs_file_io.NTFSFile(self._resolver_context, nul_stream_path_spec).Open()
 
 
 if __name__ == "__main__":

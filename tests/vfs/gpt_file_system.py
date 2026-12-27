@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for a file system implementation using pyvsgpt."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
@@ -110,18 +111,22 @@ class GPTFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
-        # Negative/bool entry_index and loose-int locations are rejected.
+        # Negative/bool/overflow entry_index and loose-int locations are rejected.
         for bad_kwargs in (
             {"entry_index": -1},
             {"entry_index": True},
+            {"entry_index": 2**32},
+            {"entry_index": 2**64},
             {"location": "/p+1"},
             {"location": "/p1_0"},
+            {"location": "/p4294967297"},
         ):
             bad_spec = path_spec_factory.Factory.NewPathSpec(
                 definitions.TYPE_INDICATOR_GPT, parent=self._raw_path_spec, **bad_kwargs
             )
             self.assertIsNone(file_system.GetEntryIndexByPathSpec(bad_spec))
             self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
 
     # TODO: add tests for GetEntryIndexByPathSpec
 
@@ -188,6 +193,17 @@ class GPTFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetFileEntryByPathSpec(path_spec)
 
         self.assertIsNone(file_entry)
+
+        # >4300-digit suffixes and non-string locations return None safely.
+        huge_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_GPT,
+            location="/p" + ("1" * 4301),
+            parent=self._raw_path_spec,
+        )
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(huge_spec))
+        self.assertIsNone(
+            file_system.GetEntryIndexByPathSpec(types.SimpleNamespace(location=123))
+        )
 
     def testGetRootFileEntry(self):
         """Test the get root file entry functionality."""

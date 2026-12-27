@@ -37,10 +37,18 @@ class TSKPartitionPathSpec(path_spec.PathSpec):
           start_offset (Optional[int]): start offset.
 
         Raises:
-          ValueError: when parent is not set.
+          ValueError: when parent is not set or sector_size is invalid.
         """
         if not parent:
             raise ValueError("Missing parent value.")
+
+        if sector_size is not None and (
+            isinstance(sector_size, bool)
+            or not isinstance(sector_size, int)
+            or sector_size <= 0
+            or sector_size > 0xFFFFFFFF
+        ):
+            raise ValueError(f"Unsupported sector size value: {sector_size!r}.")
 
         super().__init__(parent=parent, **kwargs)
         self.location = location

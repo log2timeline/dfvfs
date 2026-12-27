@@ -11,30 +11,8 @@ class FATResolverHelper(resolver_helper.ResolverHelper):
     """FAT resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_FAT
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return fat_file_io.FATFile(resolver_context, path_spec)
-
-    def NewFileSystem(self, resolver_context, path_spec):
-        """Creates a new file system object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileSystem: file system.
-        """
-        return fat_file_system.FATFileSystem(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = fat_file_io.FATFile
+    _FILE_SYSTEM_CLASS = fat_file_system.FATFileSystem
 
 
 manager.ResolverHelperManager.RegisterHelper(FATResolverHelper())

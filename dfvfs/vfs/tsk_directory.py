@@ -5,6 +5,7 @@ import pytsk3
 from dfvfs.lib import errors
 from dfvfs.path import tsk_path_spec
 from dfvfs.vfs import directory
+from dfvfs.vfs import file_system as vfs_file_system
 
 
 class TSKDirectory(directory.Directory):
@@ -64,11 +65,26 @@ class TSKDirectory(directory.Directory):
 
         try:
             if inode is not None:
+                # pylint: disable=protected-access
+                maximum_inode = getattr(
+                    self._file_system, "_MAXIMUM_INODE", 0xFFFFFFFFFFFFFFFF
+                )
+                if not vfs_file_system.FileSystem._IsValidIdentifier(
+                    inode, maximum_inode
+                ):
+                    raise errors.BackEndError(
+                        f"Unable to open directory with invalid inode: {inode!r}"
+                    )
                 tsk_directory = fs_info.open_dir(inode=inode)
             elif location is not None:
+                # pylint: disable=protected-access
+                if not vfs_file_system.FileSystem._IsValidLocation(location):
+                    raise errors.BackEndError(
+                        f"Unable to open directory with invalid location: {location!r}"
+                    )
                 tsk_directory = fs_info.open_dir(path=location)
 
-        except OSError as exception:
+        except (OSError, OverflowError) as exception:
             raise errors.BackEndError(
                 f"Unable to open directory with error: {exception!s}"
             )

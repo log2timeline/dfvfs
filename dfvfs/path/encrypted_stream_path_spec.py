@@ -49,6 +49,17 @@ class EncryptedStreamPathSpec(path_spec.PathSpec):
         self.initialization_vector = initialization_vector
         self.key = key
 
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and attribute tuple.
+        """
+        return (
+            self.type_indicator,
+            (self.cipher_mode or None, self.encryption_method),
+        )
+
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""

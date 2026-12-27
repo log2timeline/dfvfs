@@ -45,6 +45,12 @@ class TSKPartitionPathSpecTest(test_lib.PathSpecTestCase):
                 parent=self._path_spec, bogus="BOGUS"
             )
 
+        for bad_sector_size in (0, -512, True, "512", 1 << 64):
+            with self.assertRaises(ValueError):
+                tsk_partition_path_spec.TSKPartitionPathSpec(
+                    parent=self._path_spec, sector_size=bad_sector_size
+                )
+
     def testComparable(self):
         """Tests the path specification comparable property."""
         path_spec = tsk_partition_path_spec.TSKPartitionPathSpec(parent=self._path_spec)

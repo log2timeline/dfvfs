@@ -10,18 +10,7 @@ class VMDKResolverHelper(resolver_helper.ResolverHelper):
     """VMDK image resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_VMDK
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return vmdk_file_io.VMDKFile(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = vmdk_file_io.VMDKFile
 
 
 manager.ResolverHelperManager.RegisterHelper(VMDKResolverHelper())

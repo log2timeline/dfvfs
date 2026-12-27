@@ -149,6 +149,26 @@ class FakeFileEntry(file_entry.FileEntry):
         file_object.Open()
         return file_object
 
+    def GetLinkedFileEntry(self):
+        """Retrieves the linked file entry, for example for a symbolic link.
+
+        Returns:
+          FakeFileEntry: linked file entry or None if not available.
+        """
+        if not self.IsLink():
+            return None
+
+        link = self._GetLink()
+        if not link or not isinstance(link, str):
+            return None
+
+        resolved_link = self._ResolveSymbolicLinkTarget(link)
+        if not resolved_link:
+            return None
+
+        path_spec = fake_path_spec.FakePathSpec(location=resolved_link)
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
+
     def GetParentFileEntry(self):
         """Retrieves the root file entry.
 
@@ -168,3 +188,33 @@ class FakeFileEntry(file_entry.FileEntry):
 
         path_spec = fake_path_spec.FakePathSpec(location=parent_location)
         return self._file_system.GetFileEntryByPathSpec(path_spec)
+
+    def GetSubFileEntryByName(self, name, case_sensitive=True):
+        """Retrieves a sub file entry by name.
+
+        Args:
+          name (str): name of the file entry.
+          case_sensitive (Optional[bool]): True if the name is case sensitive.
+
+        Returns:
+          FakeFileEntry: a file entry or None if not available.
+        """
+        if self.entry_type != definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            return None
+
+        location = getattr(self.path_spec, "location", None)
+        separator = self._file_system.PATH_SEPARATOR
+        if (
+            location is not None
+            and name
+            and name not in (".", "..")
+            and separator not in name
+        ):
+            child_path = self._file_system.JoinPath([location, name])
+            sub_file_entry = self._file_system.GetFileEntryByPath(child_path)
+            if sub_file_entry is not None:
+                return sub_file_entry
+            if case_sensitive:
+                return None
+
+        return super().GetSubFileEntryByName(name, case_sensitive=case_sensitive)
