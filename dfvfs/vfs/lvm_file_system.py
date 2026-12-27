@@ -128,8 +128,14 @@ class LVMFileSystem(file_system.FileSystem):
         ):
             return None
 
+        vslvm_logical_volume = self._vslvm_volume_group.get_logical_volume(volume_index)
+
         return lvm_file_entry.LVMFileEntry(
-            self._resolver_context, self, path_spec, volume_index=volume_index
+            self._resolver_context,
+            self,
+            path_spec,
+            volume_index=volume_index,
+            vslvm_logical_volume=vslvm_logical_volume,
         )
 
     def GetLVMLogicalVolumeByPathSpec(self, path_spec):

@@ -55,6 +55,18 @@ class LVMDirectoryTest(shared_test_lib.BaseTestCase):
         entries = list(directory.entries)
         self.assertEqual(len(entries), 2)
 
+        # Test with an invalid volume index.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM,
+            location="/",
+            parent=self._raw_path_spec,
+            volume_index=-1,
+        )
+        directory = lvm_directory.LVMDirectory(self._file_system, path_spec)
+
+        entries = list(directory.entries)
+        self.assertEqual(len(entries), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
