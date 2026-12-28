@@ -37,16 +37,35 @@ class TSKPartitionPathSpec(path_spec.PathSpec):
           start_offset (Optional[int]): start offset.
 
         Raises:
-          ValueError: when parent is not set.
+          ValueError: when parent is not set or sector_size is invalid.
         """
         if not parent:
             raise ValueError("Missing parent value.")
+
+        if sector_size is not None and (
+            isinstance(sector_size, bool)
+            or not isinstance(sector_size, int)
+            or sector_size <= 0
+            or sector_size > 0xFFFFFFFF
+        ):
+            raise ValueError(f"Unsupported sector size value: {sector_size!r}.")
 
         super().__init__(parent=parent, **kwargs)
         self.location = location
         self.part_index = part_index
         self.sector_size = sector_size
         self.start_offset = start_offset
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (
+            self.type_indicator,
+            (self.location, self.part_index, self.sector_size, self.start_offset),
+        )
 
     @property
     def comparable(self):

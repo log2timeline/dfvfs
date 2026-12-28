@@ -21,6 +21,7 @@ class TSKPartitionFile(data_range_io.DataRange):
 
     def _Close(self):
         """Closes the file-like object."""
+        super()._Close()
         self._file_system = None
 
     def _Open(self):
@@ -54,11 +55,18 @@ class TSKPartitionFile(data_range_io.DataRange):
                 "specification."
             )
 
-        bytes_per_sector = tsk_partition.TSKVolumeGetBytesPerSector(tsk_volume)
+        bytes_per_sector = getattr(
+            self._path_spec, "sector_size", None
+        ) or tsk_partition.TSKVolumeGetBytesPerSector(tsk_volume)
         range_offset *= bytes_per_sector
         range_size *= bytes_per_sector
 
-        self._SetRange(range_offset, range_size)
-        self._file_object = resolver.Resolver.OpenFileObject(
+        file_object = resolver.Resolver.OpenFileObject(
             self._path_spec.parent, resolver_context=self._resolver_context
         )
+        parent_size = file_object.get_size()
+        if parent_size is not None and range_offset + range_size > parent_size:
+            range_size = max(0, parent_size - range_offset)
+
+        self._SetRange(range_offset, range_size)
+        self._file_object = file_object

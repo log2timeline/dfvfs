@@ -4,6 +4,7 @@
 # beyond the file size, hence it is wrapped in an instance of file_io.FileIO.
 
 import os
+import tarfile
 
 from dfvfs.file_io import file_io
 from dfvfs.resolver import resolver
@@ -11,6 +12,10 @@ from dfvfs.resolver import resolver
 
 class TARFile(file_io.FileIO):
     """File input/output (IO) object using tarfile."""
+
+    # Maximum expanded size for sparse TAR members to bound memory usage on
+    # crafted archives (1 GiB).
+    _MAXIMUM_SPARSE_SIZE = 1024 * 1024 * 1024
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
@@ -54,6 +59,18 @@ class TARFile(file_io.FileIO):
         tar_file = self._file_system.GetTARFile()
         tar_info = file_entry.GetTARInfo()
 
+        if tar_info.size < 0:
+            raise OSError(f"Invalid TAR member size: {tar_info.size:d}.")
+
+        if (
+            getattr(tar_info, "sparse", None) is not None
+            and tar_info.size > self._MAXIMUM_SPARSE_SIZE
+        ):
+            raise OSError(
+                f"Sparse TAR member size: {tar_info.size:d} exceeds maximum "
+                f"supported size: {self._MAXIMUM_SPARSE_SIZE:d}."
+            )
+
         self._tar_ext_file = tar_file.extractfile(tar_info)
 
         self._current_offset = 0
@@ -85,15 +102,18 @@ class TARFile(file_io.FileIO):
         if self._current_offset < 0:
             raise OSError("Invalid current offset value less than zero.")
 
-        if self._current_offset > self._size:
+        if self._current_offset >= self._size or size == 0:
             return b""
 
-        if size is None or self._current_offset + size > self._size:
+        if size is None or size < 0 or self._current_offset + size > self._size:
             size = self._size - self._current_offset
 
-        self._tar_ext_file.seek(self._current_offset, os.SEEK_SET)
-
-        data = self._tar_ext_file.read(size)
+        try:
+            if self._tar_ext_file.tell() != self._current_offset:
+                self._tar_ext_file.seek(self._current_offset, os.SEEK_SET)
+            data = self._tar_ext_file.read(size)
+        except (EOFError, tarfile.ReadError) as exception:
+            raise OSError(f"Unable to read TAR file with error: {exception!s}")
 
         # It is possible the that returned data size is not the same as the
         # requested data size. At this layer we don't care and this discrepancy

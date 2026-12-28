@@ -10,18 +10,7 @@ class RawResolverHelper(resolver_helper.ResolverHelper):
     """RAW storage media image resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_RAW
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return raw_file_io.RawFile(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = raw_file_io.RawFile
 
 
 manager.ResolverHelperManager.RegisterHelper(RawResolverHelper())

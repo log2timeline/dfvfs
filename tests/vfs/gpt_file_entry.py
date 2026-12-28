@@ -166,13 +166,17 @@ class GPTFileEntryTest(shared_test_lib.BaseTestCase):
         expected_sub_file_entry_names = ["p1", "p2"]
 
         sub_file_entry_names = []
+        sub_file_entry_indices = []
         for sub_file_entry in file_entry.sub_file_entries:
             sub_file_entry_names.append(sub_file_entry.name)
+            sub_file_entry_indices.append(sub_file_entry.path_spec.entry_index)
+            self.assertIsNotNone(sub_file_entry.GetParentFileEntry())
 
         self.assertEqual(len(sub_file_entry_names), len(expected_sub_file_entry_names))
         self.assertEqual(
             sorted(sub_file_entry_names), sorted(expected_sub_file_entry_names)
         )
+        self.assertEqual(sub_file_entry_indices, [0, 1])
 
     def testDataStreams(self):
         """Test the data streams functionality."""

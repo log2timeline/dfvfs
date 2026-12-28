@@ -2,6 +2,7 @@
 """Tests for the file-like object implementation using pyvshadow."""
 
 import os
+import types
 import unittest
 
 from dfvfs.file_io import vshadow_file_io
@@ -9,6 +10,7 @@ from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
 
 from tests import test_lib as shared_test_lib
 
@@ -84,6 +86,42 @@ class VShadowFileTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(errors.PathSpecError):
             file_object.Open()
+
+        # Closed-state operations raise OSError.
+        closed_file = vshadow_file_io.VShadowFile(self._resolver_context, path_spec)
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        # Store without in-volume data raises OSError.
+
+        fake_store = types.SimpleNamespace(has_in_volume_data=lambda: False)
+        fake_volume = types.SimpleNamespace(
+            number_of_stores=1, get_store=lambda _index: fake_store
+        )
+        original_open_file_system = resolver.Resolver.OpenFileSystem
+        resolver.Resolver.OpenFileSystem = classmethod(
+            lambda _cls, _path_spec, resolver_context=None: types.SimpleNamespace(
+                GetVShadowVolume=lambda: fake_volume
+            )
+        )
+        try:
+            store0_path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_VSHADOW,
+                parent=self._raw_path_spec,
+                store_index=0,
+            )
+            with self.assertRaises(OSError):
+                vshadow_file_io.VShadowFile(
+                    self._resolver_context, store0_path_spec
+                ).Open()
+        finally:
+            resolver.Resolver.OpenFileSystem = original_open_file_system
 
     def testSeek(self):
         """Test the seek functionality."""

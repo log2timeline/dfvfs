@@ -10,9 +10,16 @@ def LUKSDEOpenVolume(luksde_volume, path_spec, file_object, key_chain):
       file_object (FileIO): file-like object.
       key_chain (KeyChain): key chain.
     """
-    password = key_chain.GetCredential(path_spec, "password")
+    password = getattr(path_spec, "password", None) or key_chain.GetCredential(
+        path_spec, "password"
+    )
     if password:
-        luksde_volume.set_password(password)
+        if isinstance(password, str) and "\x00" in password:
+            raise OSError("Invalid password value.")
+        try:
+            luksde_volume.set_password(password)
+        except ValueError as exception:
+            raise OSError(exception)
 
     luksde_volume.open_file_object(file_object)
 
@@ -30,9 +37,16 @@ def LUKSDEUnlockVolume(luksde_volume, path_spec, key_chain):
     """
     is_locked = luksde_volume.is_locked()
     if is_locked:
-        password = key_chain.GetCredential(path_spec, "password")
+        password = getattr(path_spec, "password", None) or key_chain.GetCredential(
+            path_spec, "password"
+        )
         if password:
-            luksde_volume.set_password(password)
+            if isinstance(password, str) and "\x00" in password:
+                return False
+            try:
+                luksde_volume.set_password(password)
+            except ValueError:
+                return False
 
         is_locked = not luksde_volume.unlock()
 

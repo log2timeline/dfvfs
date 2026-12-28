@@ -28,8 +28,24 @@ class DataRangePathSpec(path_spec.PathSpec):
         Raises:
           ValueError: when range offset, range offset or parent are not set.
         """
-        if not range_offset or not range_size or not parent:
+        if range_offset is None or range_size is None or not parent:
             raise ValueError("Missing range offset, range size or parent value.")
+
+        if (
+            isinstance(range_offset, bool)
+            or not isinstance(range_offset, int)
+            or range_offset < 0
+        ):
+            raise ValueError(
+                f"Invalid range offset: {range_offset!s} value out of bounds."
+            )
+
+        if (
+            isinstance(range_size, bool)
+            or not isinstance(range_size, int)
+            or range_size < 0
+        ):
+            raise ValueError(f"Invalid range size: {range_size!s} value out of bounds.")
 
         super().__init__(parent=parent, **kwargs)
         self.range_offset = range_offset

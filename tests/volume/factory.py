@@ -21,9 +21,10 @@ class TestVolumeSystem(volume_system.VolumeSystem):
 class FactoryTest(unittest.TestCase):
     """Class to test the volume system factory object."""
 
+    # pylint: disable=protected-access
+
     def testVolumeSystemRegistration(self):
         """Tests the RegisterVolumeSystem and DeregisterVolumeSystem functions."""
-        # pylint: disable=protected-access
         number_of_volume_system_types = len(factory.Factory._volume_system_types)
 
         factory.Factory.RegisterVolumeSystem(TestVolumeSystem)

@@ -92,14 +92,14 @@ class VShadowFileEntry(file_entry.FileEntry):
     def name(self):
         """str: name of the file entry, which does not include the full path."""
         if self._name is None:
-            location = getattr(self.path_spec, "location", None)
-            if location is not None:
-                self._name = self._file_system.BasenamePath(location)
+            store_index = getattr(self.path_spec, "store_index", None)
+            if store_index is not None:
+                vss_store_index = store_index + 1
+                self._name = f"vss{vss_store_index:d}"
             else:
-                store_index = getattr(self.path_spec, "store_index", None)
-                if store_index is not None:
-                    vss_store_index = store_index + 1
-                    self._name = f"vss{vss_store_index:d}"
+                location = getattr(self.path_spec, "location", None)
+                if location is not None:
+                    self._name = self._file_system.BasenamePath(location)
                 else:
                     self._name = ""
 

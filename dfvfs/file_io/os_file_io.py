@@ -1,17 +1,22 @@
 """The operating system file-like object implementation."""
 
-import stat
 import os
+import stat
+import sys
 
 import pysmdev
 
 from dfvfs.file_io import file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
+from dfvfs.resolver import resolver
 
 
 class OSFile(file_io.FileIO):
     """File input/output (IO) object that uses the operating system."""
+
+    # Maximum bytes passed per read() call to pysmdev (32-bit C int limit).
+    _MAXIMUM_READ_CHUNK_SIZE = 16 * 1024 * 1024
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
@@ -22,12 +27,14 @@ class OSFile(file_io.FileIO):
         """
         super().__init__(resolver_context, path_spec)
         self._file_object = None
+        self._is_device = False
         self._size = 0
 
     def _Close(self):
         """Closes the file-like object."""
         self._file_object.close()
         self._file_object = None
+        self._is_device = False
 
     def _Open(self):
         """Opens the file-like object defined by path specification.
@@ -40,6 +47,11 @@ class OSFile(file_io.FileIO):
           PathSpecError: if the path specification is incorrect.
         """
         location = getattr(self._path_spec, "location", None)
+        if location is None:
+            raise errors.PathSpecError("Path specification missing location.")
+
+        if not isinstance(location, str) or "\x00" in location:
+            raise errors.PathSpecError("Invalid path specification location.")
 
         if self._path_spec.HasParent():
             parent_path_spec = self._path_spec.parent
@@ -48,32 +60,10 @@ class OSFile(file_io.FileIO):
                     "Unsupported path specification with parent."
                 )
 
-            mount_path_spec = self._resolver_context.GetMountPoint(
-                parent_path_spec.identifier
+            resolved_path_spec = resolver.Resolver.ResolveMountPoint(
+                self._path_spec, resolver_context=self._resolver_context
             )
-            if not mount_path_spec:
-                raise errors.MountPointError(
-                    f"No such mount point: {parent_path_spec.identifier:s}"
-                )
-
-            if (
-                mount_path_spec.type_indicator != definitions.TYPE_INDICATOR_OS
-                or mount_path_spec.parent
-            ):
-                raise errors.MountPointError(
-                    "Unsupported mount point path specification."
-                )
-
-            mount_path = mount_path_spec.location
-            if mount_path[-1] == os.path.sep:
-                mount_path = mount_path[:-1]
-
-            # Cannot use os.path.join() here since location is prefixed with a path
-            # segment separator.
-            location = "".join([mount_path, location])
-
-        if location is None:
-            raise errors.PathSpecError("Path specification missing location.")
+            location = resolver.Resolver.ResolveRealPath(resolved_path_spec.location)
 
         # Windows does not support running os.stat on device files so we use
         # libsmdev to do an initial check.
@@ -101,13 +91,23 @@ class OSFile(file_io.FileIO):
             # the stat information.
             if stat.S_ISCHR(stat_info.st_mode) or stat.S_ISBLK(stat_info.st_mode):
                 is_device = True
+            elif not stat.S_ISREG(stat_info.st_mode):
+                raise OSError(f"Unable to open non-regular file: {location:s}")
 
+        self._is_device = is_device
         if is_device:
             smdev_handle = pysmdev.handle()
             smdev_handle.open(location, mode="r")
+            succeeded = False
+            try:
+                media_size = smdev_handle.media_size
+                succeeded = True
+            finally:
+                if not succeeded:
+                    smdev_handle.close()
 
             self._file_object = smdev_handle
-            self._size = smdev_handle.media_size
+            self._size = media_size
 
         else:
             # pylint: disable=consider-using-with
@@ -140,8 +140,29 @@ class OSFile(file_io.FileIO):
         if not self._is_open:
             raise OSError("Not opened.")
 
-        if size is None:
-            size = self._size - self._file_object.tell()
+        if size == 0:
+            return b""
+
+        if size is None or size < 0:
+            if self._is_device:
+                size = max(0, self._size - self._file_object.tell())
+            else:
+                return self._file_object.read()
+
+        if self._is_device and size > self._MAXIMUM_READ_CHUNK_SIZE:
+            data_chunks = []
+            remaining = size
+            while remaining > 0:
+                chunk_size = min(remaining, self._MAXIMUM_READ_CHUNK_SIZE)
+                chunk = self._file_object.read(chunk_size)
+                if not chunk:
+                    break
+                data_chunks.append(chunk)
+                remaining -= len(chunk)
+            return b"".join(data_chunks)
+
+        if not self._is_device and size > sys.maxsize:
+            return self._file_object.read()
 
         return self._file_object.read(size)
 
@@ -165,7 +186,10 @@ class OSFile(file_io.FileIO):
         if whence not in (os.SEEK_CUR, os.SEEK_END, os.SEEK_SET):
             raise OSError("Unsupported whence.")
 
-        self._file_object.seek(offset, whence)
+        try:
+            self._file_object.seek(offset, whence)
+        except (OverflowError, ValueError) as exception:
+            raise OSError(exception)
 
     def get_offset(self):
         """Retrieves the current offset into the file-like object.

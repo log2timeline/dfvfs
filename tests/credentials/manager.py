@@ -23,9 +23,10 @@ class TestCredentials(credentials.Credentials):
 class CredentialsManagerTest(shared_test_lib.BaseTestCase):
     """Credentials manager tests."""
 
+    # pylint: disable=protected-access
+
     def testCredentialsRegistration(self):
         """Tests the DeregisterCredentials and DeregisterCredentials functions."""
-        # pylint: disable=protected-access
         test_credentials = TestCredentials()
 
         number_of_credentials = len(manager.CredentialsManager._credentials)
@@ -50,7 +51,7 @@ class CredentialsManagerTest(shared_test_lib.BaseTestCase):
         """Function to test the GetCredentials function."""
         test_path_spec = fake_path_spec.FakePathSpec(location="/fake")
         test_path_spec = apfs_container_path_spec.APFSContainerPathSpec(
-            location="/", parent=fake_path_spec
+            location="/", parent=test_path_spec
         )
 
         credentials_object = manager.CredentialsManager.GetCredentials(test_path_spec)

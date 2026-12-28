@@ -77,6 +77,8 @@ class VShadowFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding store index but
         # should have a location.
         if store_index is None:
+            if getattr(path_spec, "store_index", None) is not None:
+                return False
             location = getattr(path_spec, "location", None)
             return location is not None and location == self.LOCATION_ROOT
 
@@ -96,6 +98,8 @@ class VShadowFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding store index but
         # should have a location.
         if store_index is None:
+            if getattr(path_spec, "store_index", None) is not None:
+                return None
             location = getattr(path_spec, "location", None)
             if location is None or location != self.LOCATION_ROOT:
                 return None
@@ -132,7 +136,11 @@ class VShadowFileSystem(file_system.FileSystem):
           pyvshadow.store: a VSS store or None if not available.
         """
         store_index = vshadow_helper.VShadowPathSpecGetStoreIndex(path_spec)
-        if store_index is None:
+        if (
+            store_index is None
+            or store_index < 0
+            or store_index >= self._vshadow_volume.number_of_stores
+        ):
             return None
 
         return self._vshadow_volume.get_store(store_index)

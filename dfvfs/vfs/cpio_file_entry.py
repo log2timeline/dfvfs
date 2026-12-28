@@ -17,6 +17,8 @@ class CPIOFileEntry(file_entry.FileEntry):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_CPIO
 
+    _MAXIMUM_LINK_DATA_SIZE = 65536
+
     def __init__(
         self,
         resolver_context,
@@ -61,8 +63,8 @@ class CPIOFileEntry(file_entry.FileEntry):
         )
         self._cpio_archive_file_entry = cpio_archive_file_entry
 
-        # The stat info member st_mode can have multiple types e.g.
-        # LINK and DIRECTORY in case of a symbolic link to a directory
+        # The stat info member st_mode can have multiple types, for example
+        # LINK and DIRECTORY in case of a symbolic link to a directory.
         # dfVFS currently only supports one type so we need to check
         # for LINK first.
         mode = getattr(cpio_archive_file_entry, "mode", 0)
@@ -100,13 +102,22 @@ class CPIOFileEntry(file_entry.FileEntry):
           str: full path of the linked file entry.
         """
         if self._link is None:
+            if not self.IsLink() or self._cpio_archive_file_entry is None:
+                self._link = ""
+                return self._link
+
             cpio_archive_file = self._file_system.GetCPIOArchiveFile()
-            link_data = cpio_archive_file.ReadDataAtOffset(
-                self._cpio_archive_file_entry.data_offset,
+            link_size = min(
                 self._cpio_archive_file_entry.data_size,
+                self._MAXIMUM_LINK_DATA_SIZE,
+            )
+            link_data = cpio_archive_file.ReadDataAtOffset(
+                self._cpio_archive_file_entry.data_offset, link_size
             )
 
-            self._link = link_data.decode(cpio_archive_file.encoding)
+            self._link = link_data.decode(
+                cpio_archive_file.encoding, errors="backslashreplace"
+            )
 
         return self._link
 
@@ -116,7 +127,7 @@ class CPIOFileEntry(file_entry.FileEntry):
         Returns:
           StatAttribute: a stat attribute or None if not available.
         """
-        mode = getattr(self._cpio_archive_file_entry, "mode", 0)
+        mode = getattr(self._cpio_archive_file_entry, "mode", None)
 
         stat_attribute = attribute.StatAttribute()
         stat_attribute.group_identifier = getattr(
@@ -125,7 +136,7 @@ class CPIOFileEntry(file_entry.FileEntry):
         stat_attribute.inode_number = getattr(
             self._cpio_archive_file_entry, "inode_number", None
         )
-        stat_attribute.mode = stat.S_IMODE(mode)
+        stat_attribute.mode = stat.S_IMODE(mode) if mode is not None else None
         stat_attribute.number_of_links = getattr(
             self._cpio_archive_file_entry, "number_of_links", None
         )
@@ -157,18 +168,9 @@ class CPIOFileEntry(file_entry.FileEntry):
                     self._resolver_context,
                     self._file_system,
                     path_spec,
+                    cpio_archive_file_entry=cpio_archive_file_entry,
                     is_virtual=is_virtual,
                 )
-
-    @property
-    def name(self):
-        """str: name of the file entry, which does not include the full path."""
-        # Note that the root file entry is virtual and has no
-        # cpio_archive_file_entry.
-        if self._cpio_archive_file_entry is None:
-            return ""
-
-        return self._file_system.BasenamePath(self._cpio_archive_file_entry.path)
 
     @property
     def modification_time(self):
@@ -177,6 +179,24 @@ class CPIOFileEntry(file_entry.FileEntry):
         if timestamp is None:
             return None
         return dfdatetime_posix_time.PosixTime(timestamp=timestamp)
+
+    @property
+    def name(self):
+        """str: name of the file entry, which does not include the full path."""
+        if self._is_root:
+            return ""
+
+        location = getattr(self.path_spec, "location", None)
+        if location:
+            normalized_location = self._file_system.NormalizeLocation(location)
+            if normalized_location is not None:
+                location = normalized_location
+            return self._file_system.BasenamePath(location)
+
+        if self._cpio_archive_file_entry is not None:
+            return self._file_system.BasenamePath(self._cpio_archive_file_entry.path)
+
+        return ""
 
     @property
     def size(self):
@@ -194,15 +214,45 @@ class CPIOFileEntry(file_entry.FileEntry):
         """
         return self._cpio_archive_file_entry
 
+    def GetLinkedFileEntry(self):
+        """Retrieves the linked file entry, for example for a symbolic link.
+
+        Returns:
+          CPIOFileEntry: linked file entry or None if not available.
+        """
+        if not self.IsLink():
+            return None
+
+        link = self._GetLink()
+        if not link:
+            return None
+
+        resolved_link = self._ResolveSymbolicLinkTarget(link)
+        if not resolved_link:
+            return None
+
+        parent_path_spec = getattr(self.path_spec, "parent", None)
+        path_spec = cpio_path_spec.CPIOPathSpec(
+            location=resolved_link, parent=parent_path_spec
+        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
+
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.
 
         Returns:
           CPIOFileEntry: parent file entry or None if not available.
         """
+        if self._is_root:
+            return None
+
         location = getattr(self.path_spec, "location", None)
         if location is None:
             return None
+
+        normalized_location = self._file_system.NormalizeLocation(location)
+        if normalized_location is not None:
+            location = normalized_location
 
         parent_location = self._file_system.DirnamePath(location)
         if parent_location is None:
@@ -210,20 +260,44 @@ class CPIOFileEntry(file_entry.FileEntry):
 
         if parent_location == "":
             parent_location = self._file_system.PATH_SEPARATOR
-            is_root = True
-            is_virtual = True
-        else:
-            is_root = False
-            is_virtual = False
 
         parent_path_spec = getattr(self.path_spec, "parent", None)
         path_spec = cpio_path_spec.CPIOPathSpec(
             location=parent_location, parent=parent_path_spec
         )
-        return CPIOFileEntry(
-            self._resolver_context,
-            self._file_system,
-            path_spec,
-            is_root=is_root,
-            is_virtual=is_virtual,
+        parent_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        if (
+            parent_entry is not None
+            and not parent_entry.IsDirectory()
+            and parent_location != self._file_system.PATH_SEPARATOR
+        ):
+            directory_location = (
+                f"{parent_location:s}{self._file_system.PATH_SEPARATOR:s}"
+            )
+            directory_path_spec = cpio_path_spec.CPIOPathSpec(
+                location=directory_location, parent=parent_path_spec
+            )
+            directory_entry = self._file_system.GetFileEntryByPathSpec(
+                directory_path_spec
+            )
+            if directory_entry is not None:
+                return directory_entry
+
+        return parent_entry
+
+    def GetSubFileEntryByName(self, name, case_sensitive=True):
+        """Retrieves a sub file entry by name.
+
+        Args:
+          name (str): name of the file entry.
+          case_sensitive (Optional[bool]): True if the name is case sensitive.
+
+        Returns:
+          CPIOFileEntry: a file entry or None if not available.
+        """
+        if self.entry_type != definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            return None
+
+        return self._file_system.GetSubFileEntryByName(
+            self.path_spec, name, case_sensitive=case_sensitive
         )

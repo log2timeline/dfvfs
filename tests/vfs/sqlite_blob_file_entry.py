@@ -85,10 +85,13 @@ class SQLiteBlobFileEntryTest(shared_test_lib.BaseTestCase):
         )
         self.assertTrue(file_entry.name == ("WHERE name == 'mmssms.db'"))
 
-        file_entry = self._file_system.GetFileEntryByPathSpec(
-            self._sqlite_blob_path_spec_3
+        file_entry = sqlite_blob_file_entry.SQLiteBlobFileEntry(
+            self._resolver_context, self._file_system, self._sqlite_blob_path_spec_3
         )
         self.assertTrue(file_entry.name == "WHERE name == 4")
+        self.assertIsNone(
+            self._file_system.GetFileEntryByPathSpec(self._sqlite_blob_path_spec_3)
+        )
 
         file_entry = self._file_system.GetFileEntryByPathSpec(
             self._sqlite_blob_path_spec_directory

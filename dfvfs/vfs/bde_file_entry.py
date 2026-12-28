@@ -48,6 +48,9 @@ class BDEFileEntry(root_only_file_entry.RootOnlyFileEntry):
     def creation_time(self):
         """dfdatetime.DateTimeValues: creation time or None if not available."""
         timestamp = self._bde_volume.get_creation_time_as_integer()
+        if timestamp is None:
+            return None
+
         return dfdatetime_filetime.Filetime(timestamp=timestamp)
 
     @property

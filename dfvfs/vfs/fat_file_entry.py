@@ -116,8 +116,16 @@ class FATFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
-                yield FATFileEntry(self._resolver_context, self._file_system, path_spec)
+            for (
+                path_spec,
+                fsfat_sub_file_entry,
+            ) in self._directory.GetEntriesWithFileEntries():
+                yield FATFileEntry(
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    fsfat_file_entry=fsfat_sub_file_entry,
+                )
 
     @property
     def access_time(self):
@@ -150,11 +158,6 @@ class FATFileEntry(file_entry.FileEntry):
         )
 
     @property
-    def name(self):
-        """str: name of the file entry, which does not include the full path."""
-        return self._name
-
-    @property
     def modification_time(self):
         """dfdatetime.DateTimeValues: modification time or None if not available."""
         timestamp = self._fsfat_file_entry.get_modification_time_as_integer()
@@ -172,6 +175,11 @@ class FATFileEntry(file_entry.FileEntry):
         )
 
     @property
+    def name(self):
+        """str: name of the file entry, which does not include the full path."""
+        return self._name
+
+    @property
     def size(self):
         """int: size of the file entry in bytes or None if not available."""
         return self._fsfat_file_entry.size
@@ -185,22 +193,15 @@ class FATFileEntry(file_entry.FileEntry):
         if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
             return []
 
-        extents = []
-        for extent_index in range(self._fsfat_file_entry.number_of_extents):
-            extent_offset, extent_size, extent_flags = (
-                self._fsfat_file_entry.get_extent(extent_index)
-            )
-            if extent_flags & 0x1:
-                extent_type = definitions.EXTENT_TYPE_SPARSE
-            else:
-                extent_type = definitions.EXTENT_TYPE_DATA
+        return extent.GetExtentsFromLibyalObject(self._fsfat_file_entry)
 
-            data_stream_extent = extent.Extent(
-                extent_type=extent_type, offset=extent_offset, size=extent_size
-            )
-            extents.append(data_stream_extent)
+    def GetFATFileEntry(self):
+        """Retrieves the FAT file entry.
 
-        return extents
+        Returns:
+          pyfsfat.file_entry: FAT file entry.
+        """
+        return self._fsfat_file_entry
 
     def GetFileObject(self, data_stream_name=""):
         """Retrieves a file-like object of a specific data stream.
@@ -219,20 +220,15 @@ class FATFileEntry(file_entry.FileEntry):
             self.path_spec, resolver_context=self._resolver_context
         )
 
-    def GetFATFileEntry(self):
-        """Retrieves the FAT file entry.
-
-        Returns:
-          pyfsfat.file_entry: FAT file entry.
-        """
-        return self._fsfat_file_entry
-
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.
 
         Returns:
           FATFileEntry: parent file entry or None if not available.
         """
+        if self._is_root:
+            return None
+
         parent_location = None
 
         location = getattr(self.path_spec, "location", None)
@@ -241,12 +237,11 @@ class FATFileEntry(file_entry.FileEntry):
             if parent_location == "":
                 parent_location = self._file_system.PATH_SEPARATOR
 
+        if parent_location is None:
+            return None
+
         parent_path_spec = getattr(self.path_spec, "parent", None)
         path_spec = fat_path_spec.FATPathSpec(
             location=parent_location, parent=parent_path_spec
         )
-        is_root = bool(parent_location == self._file_system.LOCATION_ROOT)
-
-        return FATFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)

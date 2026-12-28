@@ -4,24 +4,7 @@ from dfvfs.path import zip_path_spec
 from dfvfs.vfs import directory
 
 
-class ZIPDirectory(directory.Directory):
+class ZIPDirectory(directory.ArchiveDirectory):
     """File system directory that uses zipfile."""
 
-    def _EntriesGenerator(self):
-        """Retrieves directory entries.
-
-        Since a directory can contain a vast number of entries using
-        a generator is more memory efficient.
-
-        Yields:
-          ZipPathSpec: a path specification.
-        """
-        location = getattr(self.path_spec, "location", None)
-
-        if location and location.startswith(self._file_system.PATH_SEPARATOR):
-            for path_spec_location in self._file_system.GetDirectoryEntryLocations(
-                location
-            ):
-                yield zip_path_spec.ZipPathSpec(
-                    location=path_spec_location, parent=self.path_spec.parent
-                )
+    _PATH_SPEC_CLASS = zip_path_spec.ZipPathSpec

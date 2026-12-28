@@ -20,10 +20,14 @@ class RC4Decrypter(decrypter.Decrypter):
           kwargs (dict): keyword arguments depending on the decrypter.
 
         Raises:
+          TypeError: when key is not bytes.
           ValueError: when key is not set.
         """
         if not key:
             raise ValueError("Missing key.")
+
+        if not isinstance(key, bytes):
+            raise TypeError("Unsupported key type.")
 
         super().__init__(**kwargs)
         self._rc4_context = pyfcrypto.rc4_context()
@@ -44,6 +48,17 @@ class RC4Decrypter(decrypter.Decrypter):
         """
         decrypted_data = pyfcrypto.crypt_rc4(self._rc4_context, encrypted_data)
         return decrypted_data, b""
+
+    def GetDecryptedSize(self, encrypted_size):
+        """Determines the decrypted byte size for an encrypted stream size.
+
+        Args:
+          encrypted_size (int): size of the encrypted stream in bytes.
+
+        Returns:
+          int: decrypted stream size in bytes.
+        """
+        return encrypted_size
 
 
 manager.EncryptionManager.RegisterDecrypter(RC4Decrypter)

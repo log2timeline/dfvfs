@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the file system implementation using pyfshfs."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import hfs_file_system
@@ -13,6 +15,8 @@ from tests import test_lib as shared_test_lib
 
 class HFSFileSystemTest(shared_test_lib.BaseTestCase):
     """Tests the HFS file entry."""
+
+    # pylint: disable=protected-access
 
     _IDENTIFIER_PASSWORDS_TXT = 20
 
@@ -71,6 +75,21 @@ class HFSFileSystemTest(shared_test_lib.BaseTestCase):
         result = file_system.FileEntryExistsByPathSpec(path_spec)
         self.assertFalse(result)
 
+        for bad_identifier in (
+            -1,
+            True,
+            (1 << 32) + self._IDENTIFIER_PASSWORDS_TXT,
+            (1 << 32) + file_system.ROOT_DIRECTORY_IDENTIFIER_NUMBER,
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_HFS,
+                identifier=bad_identifier,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetHFSFileEntryByPathSpec(bad_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = hfs_file_system.HFSFileSystem(
@@ -110,6 +129,20 @@ class HFSFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetFileEntryByPathSpec(path_spec)
         self.assertIsNone(file_entry)
 
+        # Missing location paired with root identifier returns None.
+        missing_with_root_identifier = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            identifier=file_system.ROOT_DIRECTORY_IDENTIFIER_NUMBER,
+            location="/bogus.txt",
+            parent=self._raw_path_spec,
+        )
+        self.assertFalse(
+            file_system.FileEntryExistsByPathSpec(missing_with_root_identifier)
+        )
+        self.assertIsNone(
+            file_system.GetFileEntryByPathSpec(missing_with_root_identifier)
+        )
+
     # TODO: add tests for GetHFSFileEntryByPathSpec function.
 
     def testGetRootFileEntry(self):
@@ -124,6 +157,46 @@ class HFSFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetRootFileEntry()
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
+
+    def testEdgeCasesAndErrors(self):
+        """Tests HFSFileSystem error handling and GetHFSFileEntryByPathSpec."""
+        file_system = hfs_file_system.HFSFileSystem(
+            self._resolver_context, self._hfs_path_spec
+        )
+        file_system.Open()
+
+        identifier_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            identifier=self._IDENTIFIER_PASSWORDS_TXT,
+            parent=self._raw_path_spec,
+        )
+        self.assertTrue(file_system.FileEntryExistsByPathSpec(identifier_path_spec))
+        self.assertIsNotNone(
+            file_system.GetHFSFileEntryByPathSpec(identifier_path_spec)
+        )
+
+        location_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        self.assertIsNotNone(file_system.GetHFSFileEntryByPathSpec(location_path_spec))
+
+        with self.assertRaises(errors.PathSpecError):
+            file_system.GetHFSFileEntryByPathSpec(types.SimpleNamespace())
+
+        def _FailVolume(*_args):
+            """Raises OSError."""
+            raise OSError("hfs io error")
+
+        file_system._fshfs_volume = types.SimpleNamespace(
+            get_file_entry_by_path=_FailVolume,
+            get_file_entry_by_identifier=_FailVolume,
+        )
+        with self.assertRaises(errors.BackEndError):
+            file_system.FileEntryExistsByPathSpec(location_path_spec)
+        with self.assertRaises(errors.BackEndError):
+            file_system.GetFileEntryByPathSpec(location_path_spec)
 
 
 if __name__ == "__main__":

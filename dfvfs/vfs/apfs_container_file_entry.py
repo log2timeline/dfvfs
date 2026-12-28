@@ -38,6 +38,8 @@ class APFSContainerFileEntry(file_entry.FileEntry):
           BackEndError: when the fsapfs volume is missing in a non-virtual
               file entry.
         """
+        if not is_virtual and volume_index is None:
+            volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
         fsapfs_volume = file_system.GetAPFSVolumeByPathSpec(path_spec)
         if not is_virtual and fsapfs_volume is None:
             raise errors.BackEndError(
@@ -51,8 +53,8 @@ class APFSContainerFileEntry(file_entry.FileEntry):
             is_root=is_root,
             is_virtual=is_virtual,
         )
-        self._name = None
         self._fsapfs_volume = fsapfs_volume
+        self._name = None
         self._volume_index = volume_index
 
         if self._is_virtual:
@@ -85,7 +87,10 @@ class APFSContainerFileEntry(file_entry.FileEntry):
         if self._directory:
             for path_spec in self._directory.entries:
                 yield APFSContainerFileEntry(
-                    self._resolver_context, self._file_system, path_spec
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    volume_index=path_spec.volume_index,
                 )
 
     # TODO: expose date and time values.
@@ -124,15 +129,6 @@ class APFSContainerFileEntry(file_entry.FileEntry):
 
         # TODO: change libfsapfs so self._fsapfs_volume.size works
         return 0
-
-    @property
-    def sub_file_entries(self):
-        """Retrieves sub file entries.
-
-        Returns:
-          generator[APFSContainerFileEntry]: sub file entries.
-        """
-        return self._GetSubFileEntries()
 
     def GetAPFSVolume(self):
         """Retrieves an APFS volume.

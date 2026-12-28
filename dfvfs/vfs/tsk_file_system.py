@@ -16,6 +16,8 @@ class TSKFileSystem(file_system.FileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_TSK
 
+    _MAXIMUM_INODE = 0xFFFFFFFFFFFFFFFF
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a file system.
 
@@ -78,11 +80,15 @@ class TSKFileSystem(file_system.FileSystem):
 
         try:
             if inode is not None:
+                if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                    return False
                 tsk_file = self._tsk_file_system.open_meta(inode=inode)
             elif location is not None:
+                if not self._IsValidLocation(location):
+                    return False
                 tsk_file = self._tsk_file_system.open(location)
 
-        except OSError:
+        except (OSError, OverflowError):
             pass
 
         return tsk_file is not None
@@ -101,11 +107,33 @@ class TSKFileSystem(file_system.FileSystem):
         inode = getattr(path_spec, "inode", None)
         location = getattr(path_spec, "location", None)
 
-        root_inode = self.GetRootInode()
-        if location == self.LOCATION_ROOT or (
-            inode is not None and root_inode is not None and inode == root_inode
+        if inode is not None and not self._IsValidIdentifier(
+            inode, self._MAXIMUM_INODE
         ):
-            tsk_file = self._tsk_file_system.open(self.LOCATION_ROOT)
+            return None
+
+        if (
+            inode is None
+            and location is not None
+            and not self._IsValidLocation(location)
+        ):
+            return None
+
+        root_inode = self.GetRootInode()
+        if inode is not None:
+            is_root = root_inode is not None and inode == root_inode
+        else:
+            is_root = location == self.LOCATION_ROOT
+
+        if is_root:
+            try:
+                tsk_file = self._tsk_file_system.open(self.LOCATION_ROOT)
+            except OSError:
+                return None
+
+            if tsk_file is None:
+                return None
+
             return tsk_file_entry.TSKFileEntry(
                 self._resolver_context, self, path_spec, tsk_file=tsk_file, is_root=True
             )
@@ -116,7 +144,7 @@ class TSKFileSystem(file_system.FileSystem):
             elif location is not None:
                 tsk_file = self._tsk_file_system.open(location)
 
-        except OSError:
+        except (OSError, OverflowError):
             pass
 
         if tsk_file is None:
@@ -205,8 +233,15 @@ class TSKFileSystem(file_system.FileSystem):
         location = getattr(path_spec, "location", None)
 
         if inode is not None:
-            tsk_file = self._tsk_file_system.open_meta(inode=inode)
+            if not self._IsValidIdentifier(inode, self._MAXIMUM_INODE):
+                return None
+            try:
+                tsk_file = self._tsk_file_system.open_meta(inode=inode)
+            except OverflowError:
+                return None
         elif location is not None:
+            if not self._IsValidLocation(location):
+                return None
             tsk_file = self._tsk_file_system.open(location)
         else:
             raise errors.PathSpecError("Path specification missing inode and location.")

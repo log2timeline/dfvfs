@@ -18,7 +18,6 @@ class FakeDirectory(directory.Directory):
         """
         location = getattr(self.path_spec, "location", None)
         if location is not None:
-            for path_spec_location in self._file_system.GetDirectoryEntryLocations(
-                location
-            ):
+            for path in self._file_system.GetChildPaths(location):
+                path_spec_location = self._file_system.JoinPath([path])
                 yield fake_path_spec.FakePathSpec(location=path_spec_location)

@@ -3,6 +3,7 @@
 
 import unittest
 
+from dfvfs.file_io import luksde_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
@@ -52,6 +53,12 @@ class LUKSDEFileWithKeyChainTest(test_lib.Ext2ImageFileTestCase):
 
         with self.assertRaises(errors.PathSpecError):
             self._TestOpenCloseLocation(path_spec)
+
+        closed_luks = luksde_file_io.LUKSDEFile(
+            self._resolver_context, self._luksde_path_spec
+        )
+        with self.assertRaises(OSError):
+            _ = closed_luks.is_locked
 
     def testSeek(self):
         """Test the seek functionality."""
@@ -103,6 +110,12 @@ class LUKSDEFileWithPathSpecCredentialsTest(test_lib.Ext2ImageFileTestCase):
 
         with self.assertRaises(errors.PathSpecError):
             self._TestOpenCloseLocation(path_spec)
+
+        closed_luks = luksde_file_io.LUKSDEFile(
+            self._resolver_context, self._luksde_path_spec
+        )
+        with self.assertRaises(OSError):
+            _ = closed_luks.is_locked
 
     def testSeek(self):
         """Test the seek functionality."""

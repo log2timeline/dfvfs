@@ -50,21 +50,43 @@ class SQLiteBlobPathSpec(path_spec.PathSpec):
         if not table_name or not column_name or not parent:
             raise ValueError("Missing table_name, column_name or parent value.")
 
-        if row_condition and (
-            not isinstance(row_condition, tuple) or len(row_condition) != 3
-        ):
-            raise ValueError(
-                (
+        if row_condition is not None:
+            if not isinstance(row_condition, tuple) or len(row_condition) != 3:
+                raise ValueError(
                     "Unsupported row_condition not a tuple in the form: "
                     "(column_name, operator, value)."
                 )
-            )
+            try:
+                hash(row_condition)
+            except TypeError as exception:
+                raise TypeError(
+                    f"Unsupported unhashable row_condition value: {exception!s}"
+                )
 
         super().__init__(parent=parent, **kwargs)
         self.column_name = column_name
         self.row_condition = row_condition
         self.row_index = row_index
         self.table_name = table_name
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Preserves the Python type of row_condition values so integer, string,
+        and bytes values do not collide in equality checks or resolver caches.
+
+        Returns:
+          tuple[str, tuple]: type indicator and typed attribute tuple.
+        """
+        typed_row_condition = None
+        if self.row_condition is not None:
+            column_name, operator, value = self.row_condition
+            typed_row_condition = (column_name, operator, type(value).__name__, value)
+
+        return (
+            self.type_indicator,
+            (self.table_name, self.column_name, self.row_index, typed_row_condition),
+        )
 
     @property
     def comparable(self):

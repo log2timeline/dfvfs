@@ -37,7 +37,7 @@ class APMDirectory(directory.Directory):
                 ):
                     apm_entry_index = partition_index + 1
                     yield apm_path_spec.APMPathSpec(
-                        entry_index=entry_index,
+                        entry_index=partition_index,
                         location=f"/p{apm_entry_index:d}",
                         parent=self.path_spec.parent,
                     )

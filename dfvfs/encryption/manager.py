@@ -41,12 +41,30 @@ class EncryptionManager:
         Raises:
           CredentialError: if the necessary credentials are missing.
         """
+        if not isinstance(encryption_method, str):
+            return None
+
         encryption_method = encryption_method.lower()
         decrypter = cls._decrypters.get(encryption_method)
         if not decrypter:
             return None
 
         return decrypter(**kwargs)
+
+    @classmethod
+    def HasDecrypter(cls, encryption_method):
+        """Determines if a decrypter is registered for the encryption method.
+
+        Args:
+          encryption_method (str): encryption method identifier.
+
+        Returns:
+          bool: True if a decrypter is registered, False otherwise.
+        """
+        return (
+            isinstance(encryption_method, str)
+            and encryption_method.lower() in cls._decrypters
+        )
 
     @classmethod
     def RegisterDecrypter(cls, decrypter):

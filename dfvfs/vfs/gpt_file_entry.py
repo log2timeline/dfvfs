@@ -36,6 +36,8 @@ class GPTFileEntry(file_entry.FileEntry):
         Raises:
           BackEndError: when GPT partition is missing for a non-virtual file entry.
         """
+        if not is_virtual and entry_index is None:
+            entry_index = file_system.GetEntryIndexByPathSpec(path_spec)
         if not is_virtual and vsgpt_partition is None:
             vsgpt_partition = file_system.GetGPTPartitionByPathSpec(path_spec)
         if not is_virtual and vsgpt_partition is None:
@@ -81,7 +83,12 @@ class GPTFileEntry(file_entry.FileEntry):
 
         if self._directory:
             for path_spec in self._directory.entries:
-                yield GPTFileEntry(self._resolver_context, self._file_system, path_spec)
+                yield GPTFileEntry(
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    entry_index=path_spec.entry_index,
+                )
 
     @property
     def name(self):

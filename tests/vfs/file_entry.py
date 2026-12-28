@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Tests for the VFS file entry interface."""
 
+import types
 import unittest
 
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
-from dfvfs.path import fake_path_spec
+from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
-from dfvfs.vfs import fake_file_system
 from dfvfs.vfs import directory
+from dfvfs.vfs import fake_file_system
 from dfvfs.vfs import file_entry
 
 from tests import test_lib as shared_test_lib
@@ -37,6 +39,26 @@ class TestFileEntry(file_entry.FileEntry):
         return iter([])
 
 
+class _RichFileEntry(TestFileEntry):
+    """FileEntry exposing synthetic data streams and sub file entries."""
+
+    # pylint: disable=abstract-method
+
+    def _GetDataStreams(self):
+        """Returns synthetic data streams."""
+        return [types.SimpleNamespace(name="StreamA")]
+
+    def _GetSubFileEntries(self):
+        """Returns synthetic sub file entries."""
+        return iter(
+            [
+                types.SimpleNamespace(name=None),
+                types.SimpleNamespace(name="SubA"),
+                types.SimpleNamespace(name="SubB"),
+            ]
+        )
+
+
 class FileEntryTest(shared_test_lib.BaseTestCase):
     """Tests the VFS file entry interface."""
 
@@ -45,7 +67,9 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         self._resolver_context = context.Context()
-        self._path_spec = fake_path_spec.FakePathSpec(location="/")
+        self._path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
 
         self._file_system = fake_file_system.FakeFileSystem(
             self._resolver_context, self._path_spec
@@ -177,6 +201,14 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
         )
 
         self.assertIsNone(test_file_entry.name)
+
+    def testNameAliases(self):
+        """Tests the name_aliases property."""
+        test_file_entry = TestFileEntry(
+            self._resolver_context, self._file_system, self._path_spec
+        )
+
+        self.assertEqual(test_file_entry.name_aliases, [])
 
     def testNumberOfAttributes(self):
         """Tests the number_of_attributes property."""
@@ -385,6 +417,51 @@ class FileEntryTest(shared_test_lib.BaseTestCase):
         )
 
         self.assertFalse(test_file_entry.IsVirtual())
+
+    def testBaseEdgeCases(self):
+        """Tests base FileEntry size, case-insensitive data streams/sub-entries, and
+        Unlock."""
+        entry = _RichFileEntry(
+            self._resolver_context, self._file_system, self._path_spec
+        )
+        self.assertIsNone(entry._GetStatAttribute())
+        self.assertIsNone(entry.size)
+        self.assertTrue(entry.Unlock())
+
+        # Case-insensitive GetDataStream and HasDataStream.
+        self.assertIsNotNone(entry.GetDataStream("streama", case_sensitive=False))
+        self.assertTrue(entry.HasDataStream("StreamA"))
+        self.assertTrue(entry.HasDataStream("streama", case_sensitive=False))
+
+        # Case-sensitive and case-insensitive GetSubFileEntryByName.
+        self.assertEqual(entry.GetSubFileEntryByName("SubA").name, "SubA")
+        self.assertEqual(
+            entry.GetSubFileEntryByName("suba", case_sensitive=False).name, "SubA"
+        )
+
+        # Relative symbolic link target requires a parent location.
+        no_location_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
+        no_location_spec.location = None
+        no_location_entry = _RichFileEntry(
+            self._resolver_context, self._file_system, no_location_spec
+        )
+        self.assertEqual(no_location_entry._ResolveSymbolicLinkTarget("target.txt"), "")
+        self.assertEqual(
+            no_location_entry._ResolveSymbolicLinkTarget("/abs/target.txt"),
+            "/abs/target.txt",
+        )
+        located_entry = _RichFileEntry(
+            self._resolver_context,
+            self._file_system,
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAKE, location="/sub/link"
+            ),
+        )
+        self.assertEqual(
+            located_entry._ResolveSymbolicLinkTarget("target.txt"), "/sub/target.txt"
+        )
 
 
 if __name__ == "__main__":

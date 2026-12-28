@@ -6,6 +6,7 @@ import unittest
 from dfvfs.lib import definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
 from dfvfs.vfs import luksde_file_system
 
 from tests import test_lib as shared_test_lib
@@ -77,6 +78,24 @@ class LUKSDEFileSystemTest(shared_test_lib.BaseTestCase):
         file_entry = file_system.GetRootFileEntry()
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
+
+        # Inline path-spec credentials are preserved on the root file entry.
+        resolver.Resolver.key_chain.Empty()
+        credential_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LUKSDE,
+            parent=self._luksde_path_spec.parent,
+            password="luksde-TEST",
+        )
+        unlocked_fs = luksde_file_system.LUKSDEFileSystem(
+            self._resolver_context, credential_path_spec
+        )
+        unlocked_fs.Open()
+        root_entry = unlocked_fs.GetRootFileEntry()
+        self.assertIsNotNone(root_entry)
+        self.assertEqual(root_entry.path_spec.password, "luksde-TEST")
+        file_object = root_entry.GetFileObject()
+        self.assertIsNotNone(file_object)
+        self.assertFalse(file_object.is_locked)
 
 
 if __name__ == "__main__":

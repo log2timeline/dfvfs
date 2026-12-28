@@ -44,6 +44,17 @@ class TSKPathSpec(path_spec.PathSpec):
         self.inode = inode
         self.location = location
 
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (
+            self.type_indicator,
+            (self.data_stream or None, self.inode, self.location),
+        )
+
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""

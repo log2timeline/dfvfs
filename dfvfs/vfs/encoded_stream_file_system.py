@@ -12,6 +12,8 @@ class EncodedStreamFileSystem(root_only_file_system.RootOnlyFileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_ENCODED_STREAM
 
+    _FILE_ENTRY_CLASS = encoded_stream_file_entry.EncodedStreamFileEntry
+
     def __init__(self, resolver_context, path_spec):
         """Initializes an encoded file system.
 
@@ -53,19 +55,6 @@ class EncodedStreamFileSystem(root_only_file_system.RootOnlyFileSystem):
             )
 
         self._encoding_method = encoding_method
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          EncodedStreamFileEntry: a file entry or None if not available.
-        """
-        return encoded_stream_file_entry.EncodedStreamFileEntry(
-            self._resolver_context, self, path_spec, is_root=True, is_virtual=True
-        )
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

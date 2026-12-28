@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """The Keramics file-like object implementation."""
 
 import os
@@ -71,12 +70,27 @@ class KeramicsFile(file_io.FileIO):
         if not self._is_open:
             raise IOError("Not opened.")
 
-        if size is None:
-            size = self._keramics_data_stream.get_size()
+        if size == 0:
+            return b""
+
+        try:
+            remaining_size = max(
+                0,
+                self._keramics_data_stream.get_size()
+                - self._keramics_data_stream.get_offset(),
+            )
+        except (OverflowError, RuntimeError, ValueError) as exception:
+            raise IOError(exception)
+
+        if remaining_size == 0:
+            return b""
+
+        if size is None or size < 0 or size > remaining_size:
+            size = remaining_size
 
         try:
             return self._keramics_data_stream.read(size)
-        except (RuntimeError, ValueError) as exception:
+        except (OverflowError, RuntimeError, ValueError) as exception:
             raise IOError(exception)
 
     def seek(self, offset, whence=os.SEEK_SET):
@@ -96,7 +110,7 @@ class KeramicsFile(file_io.FileIO):
 
         try:
             self._keramics_data_stream.seek(offset, whence)
-        except (RuntimeError, ValueError) as exception:
+        except (OverflowError, RuntimeError, ValueError) as exception:
             raise IOError(exception)
 
     def get_offset(self):

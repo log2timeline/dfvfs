@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using pyfvde."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import cs_file_entry
@@ -14,6 +16,8 @@ from tests import test_lib as shared_test_lib
 
 class CSFileEntryTest(shared_test_lib.BaseTestCase):
     """Tests the CS file entry."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -122,6 +126,17 @@ class CSFileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "cs1")
+
+        # Index takes precedence over location, matching lookup order.
+        conflicting_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CS,
+            location="/",
+            parent=self._gpt_path_spec,
+            volume_index=0,
+        )
+        conflicting_entry = self._file_system.GetFileEntryByPathSpec(conflicting_spec)
+        self.assertIsNotNone(conflicting_entry)
+        self.assertEqual(conflicting_entry.name, "cs1")
 
     def testSize(self):
         """Test the size property."""
@@ -237,6 +252,38 @@ class CSFileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
         self.assertTrue(file_entry.IsLocked())
+
+    def testEdgeCasesAndErrors(self):
+        """Tests CSFileEntry error paths, virtual properties, and Unlock."""
+        root_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CS, location="/", parent=self._gpt_path_spec
+        )
+        with self.assertRaises(errors.BackEndError):
+            cs_file_entry.CSFileEntry(
+                self._resolver_context,
+                self._file_system,
+                root_path_spec,
+                is_virtual=False,
+            )
+
+        root_entry = self._file_system.GetFileEntryByPathSpec(root_path_spec)
+        self.assertIsNone(root_entry.size)
+        self.assertFalse(root_entry.IsLocked())
+        self.assertTrue(root_entry.Unlock())
+
+        test_file_entry = cs_file_entry.CSFileEntry(
+            self._resolver_context,
+            self._file_system,
+            types.SimpleNamespace(),
+            is_virtual=True,
+        )
+        self.assertEqual(test_file_entry.name, "")
+
+        volume_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CS, parent=self._gpt_path_spec, volume_index=0
+        )
+        volume_entry = self._file_system.GetFileEntryByPathSpec(volume_path_spec)
+        self.assertIsNone(volume_entry._GetDirectory())
 
 
 if __name__ == "__main__":

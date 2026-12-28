@@ -2,15 +2,42 @@
 """Tests for the file-like object implementation using the SleuthKit (TSK)."""
 
 import os
+import types
 import unittest
+
+import pytsk3
 
 from dfvfs.file_io import tsk_file_io
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
+from dfvfs.resolver import resolver
 
 from tests.file_io import test_lib
+
+
+class _FakeIterableTSKFile:
+    """Fake pytsk3.File iterable over attributes."""
+
+    info = types.SimpleNamespace(
+        meta=types.SimpleNamespace(size=10, type=pytsk3.TSK_FS_META_TYPE_REG)
+    )
+
+    def __iter__(self):
+        return iter(
+            [
+                types.SimpleNamespace(info=None),
+                types.SimpleNamespace(
+                    info=types.SimpleNamespace(
+                        id=2,
+                        name=b"\xff\xfe",
+                        size=7,
+                        type=pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA,
+                    )
+                ),
+            ]
+        )
 
 
 class TSKFileTestExt2(test_lib.Ext2ImageFileTestCase):
@@ -133,6 +160,11 @@ class TSKFileTestExt2(test_lib.Ext2ImageFileTestCase):
         )
 
         self.assertEqual(read_buffer, expected_buffer)
+
+        # Reads exceeding _MAXIMUM_READ_CHUNK_SIZE are chunked transparently.
+        file_object.seek(0, os.SEEK_SET)
+        setattr(file_object, "_MAXIMUM_READ_CHUNK_SIZE", 16)
+        self.assertEqual(file_object.read(), expected_buffer)
 
         # TODO: add boundary scenarios.
 
@@ -309,6 +341,8 @@ class TSKFileTestHFS(test_lib.HFSImageFileTestCase):
 class TSKFileTestNTFS(test_lib.NTFSImageFileTestCase):
     """Tests the SleuthKit (TSK) file-like object on NTFS."""
 
+    # pylint: disable=protected-access
+
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         super().setUp()
@@ -384,6 +418,187 @@ class TSKFileTestNTFS(test_lib.NTFSImageFileTestCase):
         file_object = tsk_file_io.TSKFile(self._resolver_context, path_spec)
 
         self._TestReadADS(file_object)
+
+    def testEdgeCasesAndErrors(self):
+        """Tests TSKFile error handling and closed-state operations."""
+        valid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/passwords.txt",
+            parent=self._os_path_spec,
+        )
+        closed_file = tsk_file_io.TSKFile(self._resolver_context, valid_path_spec)
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        # Missing file entry raises OSError.
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/does_not_exist",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(OSError):
+            tsk_file_io.TSKFile(self._resolver_context, missing_path_spec).Open()
+
+        # Non-regular file (directory) raises OSError.
+        directory_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(OSError):
+            tsk_file_io.TSKFile(self._resolver_context, directory_path_spec).Open()
+
+        # Missing data stream raises OSError.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            data_stream="NONEXISTENT",
+            location="/passwords.txt",
+            parent=self._os_path_spec,
+        )
+        with self.assertRaises(OSError):
+            tsk_file_io.TSKFile(self._resolver_context, test_path_spec).Open()
+
+        # Synthetic pytsk3.File missing info/meta/size/type and bad UTF-8 attr name.
+        original_open_file_system = resolver.Resolver.OpenFileSystem
+        try:
+            for fake_tsk_file, expected_exception in (
+                (types.SimpleNamespace(), OSError),
+                (types.SimpleNamespace(info=types.SimpleNamespace()), OSError),
+                (
+                    types.SimpleNamespace(
+                        info=types.SimpleNamespace(meta=types.SimpleNamespace())
+                    ),
+                    OSError,
+                ),
+                (
+                    types.SimpleNamespace(
+                        info=types.SimpleNamespace(meta=types.SimpleNamespace(size=10))
+                    ),
+                    OSError,
+                ),
+            ):
+                fake_entry = types.SimpleNamespace(
+                    GetTSKFile=lambda tsk_file=fake_tsk_file: tsk_file
+                )
+                resolver.Resolver.OpenFileSystem = classmethod(
+                    lambda _cls, _path_spec, resolver_context=None, entry=fake_entry: (
+                        types.SimpleNamespace(
+                            GetFileEntryByPathSpec=lambda _path_spec: entry
+                        )
+                    )
+                )
+                with self.assertRaises(expected_exception):
+                    tsk_file_io.TSKFile(self._resolver_context, valid_path_spec).Open()
+
+            # Attribute with info=None (skipped) and attribute with invalid UTF-8
+            # name opens cleanly using backslash-escaped name matching TSKDataStream.
+            fake_entry = types.SimpleNamespace(GetTSKFile=_FakeIterableTSKFile)
+            resolver.Resolver.OpenFileSystem = classmethod(
+                lambda _cls, _path_spec, resolver_context=None: types.SimpleNamespace(
+                    GetFileEntryByPathSpec=lambda _path_spec: fake_entry
+                )
+            )
+            escaped_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK,
+                data_stream="\\xff\\xfe",
+                location="/passwords.txt",
+                parent=self._os_path_spec,
+            )
+            escaped_file = tsk_file_io.TSKFile(self._resolver_context, escaped_spec)
+            escaped_file.Open()
+            self.assertEqual(escaped_file.get_size(), 7)
+            escaped_file.close()
+
+            # Unrelated non-$DATA attribute with non-UTF-8 name does not block
+            # opening HFS "rsrc" stream.
+            class _FakeRsrcTSKFile:
+                """Fake pytsk3.File with non-UTF-8 non-DATA attr before HFS rsrc."""
+
+                info = types.SimpleNamespace(
+                    meta=types.SimpleNamespace(
+                        size=10, type=pytsk3.TSK_FS_META_TYPE_REG
+                    )
+                )
+
+                def __iter__(self):
+                    return iter(
+                        [
+                            types.SimpleNamespace(
+                                info=types.SimpleNamespace(
+                                    name=b"\xff\xfe",
+                                    type=pytsk3.TSK_FS_ATTR_TYPE_DEFAULT,
+                                )
+                            ),
+                            types.SimpleNamespace(
+                                info=types.SimpleNamespace(
+                                    id=1,
+                                    name=b"",
+                                    size=4,
+                                    type=pytsk3.TSK_FS_ATTR_TYPE_HFS_RSRC,
+                                )
+                            ),
+                        ]
+                    )
+
+            rsrc_entry = types.SimpleNamespace(GetTSKFile=_FakeRsrcTSKFile)
+            resolver.Resolver.OpenFileSystem = classmethod(
+                lambda _cls, _path_spec, resolver_context=None: types.SimpleNamespace(
+                    GetFileEntryByPathSpec=lambda _path_spec: rsrc_entry
+                )
+            )
+            rsrc_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK,
+                data_stream="rsrc",
+                location="/passwords.txt",
+                parent=self._os_path_spec,
+            )
+            rsrc_file = tsk_file_io.TSKFile(self._resolver_context, rsrc_spec)
+            rsrc_file.Open()
+            self.assertEqual(rsrc_file.get_size(), 4)
+            rsrc_file.close()
+        finally:
+            resolver.Resolver.OpenFileSystem = original_open_file_system
+
+        # Negative current_offset raises OSError in read().
+        open_file = tsk_file_io.TSKFile(self._resolver_context, valid_path_spec)
+        open_file.Open()
+        try:
+            open_file._current_offset = -1
+            with self.assertRaises(OSError):
+                open_file.read(1)
+        finally:
+            open_file.close()
+
+        # Chunked read error on a later chunk leaves _current_offset unchanged.
+        chunk_file = tsk_file_io.TSKFile(self._resolver_context, valid_path_spec)
+        chunk_file.Open()
+        try:
+            chunk_file._MAXIMUM_READ_CHUNK_SIZE = 4
+            chunk_file.seek(2, os.SEEK_SET)
+            original_tsk_file = chunk_file._tsk_file
+            chunk_calls = [0]
+
+            def _FailSecondReadRandom(offset, size, *args):
+                chunk_calls[0] += 1
+                if chunk_calls[0] == 2:
+                    raise OSError("read_random failure")
+                return original_tsk_file.read_random(offset, size, *args)
+
+            chunk_file._tsk_file = types.SimpleNamespace(
+                read_random=_FailSecondReadRandom
+            )
+            with self.assertRaises(OSError):
+                chunk_file.read(10)
+            self.assertEqual(chunk_file.get_offset(), 2)
+        finally:
+            chunk_file._tsk_file = original_tsk_file
+            chunk_file.close()
 
 
 if __name__ == "__main__":

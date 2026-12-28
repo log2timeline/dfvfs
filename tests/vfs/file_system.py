@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the VFS file system object interface."""
 
+import types
 import unittest
 
-from dfvfs.path import fake_path_spec
+from dfvfs.lib import definitions
+from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import file_system
 
@@ -27,7 +29,9 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
 
     def testInitialize(self):
         """Test the __init__ function."""
-        path_spec = fake_path_spec.FakePathSpec(location="/")
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
 
         with self.assertRaises(ValueError):
             file_system.FileSystem(self._resolver_context, path_spec)
@@ -44,7 +48,9 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
 
     def testJoinPath(self):
         """Test the join path functionality."""
-        path_spec = fake_path_spec.FakePathSpec(location="/")
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
 
         test_file_system = TestFileSystem(self._resolver_context, path_spec)
 
@@ -62,11 +68,98 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
         path = test_file_system.JoinPath(["/test1///test2", "test3"])
         self.assertEqual(path, expected_path)
 
+    def testJoinPathWithSpecialPathSegments(self):
+        """Test the join path functionality with special path segments."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
+
+        test_file_system = TestFileSystem(self._resolver_context, path_spec)
+
+        # None and empty path segments are ignored.
+        path = test_file_system.JoinPath([None, "test1", None, "test2", None])
+        self.assertEqual(path, "/test1/test2")
+
+        path = test_file_system.JoinPath(["", "test1", "", "test2", ""])
+        self.assertEqual(path, "/test1/test2")
+
+        path = test_file_system.JoinPath([None])
+        self.assertEqual(path, "/")
+
+        path = test_file_system.JoinPath([""])
+        self.assertEqual(path, "/")
+
+        path = test_file_system.JoinPath([])
+        self.assertEqual(path, "/")
+
+        # "." and ".." path segments are preserved since storage media and
+        # archive formats can contain them as literal names.
+        path = test_file_system.JoinPath([".", "test1", ".", "test2", "."])
+        self.assertEqual(path, "/./test1/./test2/.")
+
+        path = test_file_system.JoinPath(["..", "test1", "..", "test2", ".."])
+        self.assertEqual(path, "/../test1/../test2/..")
+
+    def testJoinPathFastPath(self):
+        """Test the join path fast path against the generic implementation."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
+
+        test_file_system = TestFileSystem(self._resolver_context, path_spec)
+
+        def _ReferenceJoinPath(path_segments):
+            """Joins path segments without the fast path."""
+            separator = test_file_system.PATH_SEPARATOR
+            path_segments = [
+                segment.split(separator) for segment in path_segments if segment
+            ]
+            path_segments = [
+                element for sublist in path_segments for element in sublist
+            ]
+            path_segments = list(filter(None, path_segments))
+            return "".join([separator, separator.join(path_segments)])
+
+        values = [
+            None,
+            "",
+            "/",
+            "//",
+            "a",
+            "/a",
+            "a/",
+            "/a/",
+            "/a//b",
+            "/a/b",
+            "a/b",
+            ".",
+            "/.",
+            "/./a",
+            "..",
+            "/a/..",
+            "/a b",
+            "\u00e9",
+        ]
+        for location in values:
+            for name in values:
+                self.assertEqual(
+                    test_file_system.JoinPath([location, name]),
+                    _ReferenceJoinPath([location, name]),
+                    msg=f"{location!r} {name!r}",
+                )
+
+        for segments in ([], ["a"], ["/a", "b", "c"], ["", "", ""]):
+            self.assertEqual(
+                test_file_system.JoinPath(segments), _ReferenceJoinPath(segments)
+            )
+
     # TODO: add tests for Open function.
 
     def testSplitPath(self):
         """Test the split path functionality."""
-        path_spec = fake_path_spec.FakePathSpec(location="/")
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
 
         test_file_system = TestFileSystem(self._resolver_context, path_spec)
 
@@ -80,6 +173,73 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
 
         path_segments = test_file_system.SplitPath("/test1///test2/test3")
         self.assertEqual(path_segments, expected_path_segments)
+
+    def testOpenAndPathHelpers(self):
+        """Tests FileSystem.Open errors, GetDataStreamByPathSpec,
+        GetFileObjectByPathSpec."""
+        # Missing path_spec raises ValueError; unsupported mode raises ValueError;
+        # already open raises OSError.
+        file_system_no_path_spec = TestFileSystem(self._resolver_context, None)
+        with self.assertRaises(ValueError):
+            file_system_no_path_spec.Open()
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
+        with self.assertRaises(ValueError):
+            file_system_no_path_spec.Open(path_spec=path_spec, mode="wb")
+
+        file_system_no_path_spec.Open(path_spec=path_spec)
+        with self.assertRaises(OSError):
+            file_system_no_path_spec.Open()
+
+        # GetDataStreamByPathSpec / GetFileObjectByPathSpec missing vs present.
+        self.assertIsNone(file_system_no_path_spec.GetDataStreamByPathSpec(path_spec))
+        self.assertIsNone(file_system_no_path_spec.GetFileObjectByPathSpec(path_spec))
+
+        fake_entry = types.SimpleNamespace(
+            GetDataStream=lambda name: f"ds:{name!s}",
+            GetFileObject=lambda: "file_object",
+        )
+        setattr(
+            file_system_no_path_spec,
+            "GetFileEntryByPathSpec",
+            lambda _path_spec: fake_entry,
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetDataStreamByPathSpec(path_spec), "ds:"
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetFileObjectByPathSpec(path_spec), "file_object"
+        )
+
+        # GetPathSegmentAndSuffix when base_path/path is None, doesn't match,
+        # or shares a name prefix without a path separator boundary.
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix(None, "/a"), (None, None)
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("/a", "/b"), (None, None)
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("dir", "dir2/file.txt"),
+            (None, None),
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("dir", "dirx"),
+            (None, None),
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("dir", "dir"),
+            ("", ""),
+        )
+        self.assertEqual(
+            file_system_no_path_spec.GetPathSegmentAndSuffix("dir", "dir/sub/a.txt"),
+            ("sub", "a.txt"),
+        )
+        self.assertEqual(file_system_no_path_spec.BasenamePath("/dir//"), "dir")
+        self.assertEqual(file_system_no_path_spec.DirnamePath("//file.txt"), "")
+        self.assertEqual(file_system_no_path_spec.DirnamePath("/dir//file.txt"), "/dir")
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ class APMPathSpec(path_spec.PathSpec):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_APM
 
-    def __init__(self, location=None, entry_index=None, parent=None, **kwargs):
+    def __init__(self, entry_index=None, location=None, parent=None, **kwargs):
         """Initializes a path specification.
 
         Note that the APM path specification must have a parent.
@@ -34,6 +34,14 @@ class APMPathSpec(path_spec.PathSpec):
         super().__init__(parent=parent, **kwargs)
         self.entry_index = entry_index
         self.location = location
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (self.type_indicator, (self.entry_index, self.location))
 
     @property
     def comparable(self):

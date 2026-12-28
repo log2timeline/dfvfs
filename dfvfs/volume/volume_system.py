@@ -14,7 +14,7 @@ class VolumeAttribute:
 
         Args:
           identifier (str): identifier of the attribute within the volume.
-          value : value of the attribute.
+          value (object): value of the attribute.
         """
         super().__init__()
         self.identifier = identifier
@@ -33,12 +33,12 @@ class VolumeExtent:
         Args:
           offset (int): start offset of the extent, in bytes.
           size (int): size of the extent, in bytes.
-          extent_type (Optional[str]): type of extent.
+          extent_type (Optional[int]): type of extent.
         """
         super().__init__()
+        self.extent_type = extent_type
         self.offset = offset
         self.size = size
-        self.extent_type = extent_type
 
 
 class Volume:
@@ -48,13 +48,13 @@ class Volume:
         """Initializes a volume.
 
         Args:
-          identifier (str): identifier of the attribute within the volume.
+          identifier (str): identifier of the volume.
         """
         super().__init__()
-        self.identifier = identifier
         self._attributes = {}
         self._extents = []
         self._is_parsed = False
+        self.identifier = identifier
 
     def _AddAttribute(self, attribute):
         """Adds an attribute.
@@ -76,6 +76,14 @@ class Volume:
 
         self._attributes[attribute.identifier] = attribute
 
+    def _EnsureParsed(self):
+        """Parses the volume if it has not been parsed yet."""
+        if not self._is_parsed:
+            self._attributes = {}
+            self._extents = []
+            self._Parse()
+            self._is_parsed = True
+
     @abc.abstractmethod
     def _Parse(self):
         """Extracts attributes and extents from the volume."""
@@ -87,10 +95,7 @@ class Volume:
         Returns:
           generator[VolumeAttribute]: volume attributes generator.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return iter(self._attributes.values())
 
     @property
@@ -100,10 +105,7 @@ class Volume:
         Returns:
           list[VolumeExtent]: volume extents.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return self._extents
 
     @property
@@ -113,10 +115,7 @@ class Volume:
         Returns:
           int: number of attributes.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return len(self._attributes)
 
     @property
@@ -126,10 +125,7 @@ class Volume:
         Returns:
           int: number of extents.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return len(self._extents)
 
     def GetAttribute(self, identifier):
@@ -141,14 +137,8 @@ class Volume:
         Returns:
           VolumeAttribute: volume attribute or None if not available.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
-        if identifier not in self._attributes:
-            return None
-
-        return self._attributes[identifier]
+        self._EnsureParsed()
+        return self._attributes.get(identifier)
 
     def HasExternalData(self):
         """Determines if the volume has external stored data.
@@ -159,6 +149,19 @@ class Volume:
         return False
 
 
+class FileEntryVolume(Volume):  # pylint: disable=abstract-method
+    """VFS volume backed by a file entry."""
+
+    def __init__(self, file_entry):
+        """Initializes a volume.
+
+        Args:
+          file_entry (FileEntry): file entry representing the volume.
+        """
+        super().__init__(file_entry.name)
+        self._file_entry = file_entry
+
+
 class VolumeSystem:
     """The VFS volume system interface."""
 
@@ -166,14 +169,16 @@ class VolumeSystem:
 
     VOLUME_IDENTIFIER_PREFIX = "v"
 
+    _VOLUME_CLASS = None
+
     def __init__(self):
         """Initializes a volume system."""
         super().__init__()
         self._file_system = None
         self._is_parsed = False
         self._sections = []
-        self._volumes = {}
         self._volume_identifiers = []
+        self._volumes = {}
 
     def _AddVolume(self, volume):
         """Adds a volume.
@@ -196,9 +201,36 @@ class VolumeSystem:
         self._volumes[volume.identifier] = volume
         self._volume_identifiers.append(volume.identifier)
 
-    @abc.abstractmethod
+    def _EnsureParsed(self):
+        """Parses the volume system if it has not been parsed yet."""
+        if not self._is_parsed:
+            self._sections = []
+            self._volume_identifiers = []
+            self._volumes = {}
+            self._Parse()
+            self._is_parsed = True
+
     def _Parse(self):
-        """Extracts sections and volumes from the volume system."""
+        """Extracts sections and volumes from the volume system.
+
+        Raises:
+          VolumeSystemError: if the volume system is not opened or the volume
+              class is not defined.
+        """
+        if self._file_system is None:
+            raise errors.VolumeSystemError("Volume system not opened.")
+
+        if self._VOLUME_CLASS is None:
+            raise errors.VolumeSystemError("Missing volume class.")
+
+        root_file_entry = self._file_system.GetRootFileEntry()
+        if not root_file_entry:
+            return
+
+        for sub_file_entry in root_file_entry.sub_file_entries:
+            # pylint: disable=not-callable
+            volume = self._VOLUME_CLASS(sub_file_entry)
+            self._AddVolume(volume)
 
     @property
     def number_of_sections(self):
@@ -207,10 +239,7 @@ class VolumeSystem:
         Returns:
           int: number of sections.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return len(self._sections)
 
     @property
@@ -220,10 +249,7 @@ class VolumeSystem:
         Returns:
           int: number of volumes.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return len(self._volumes)
 
     @property
@@ -233,10 +259,7 @@ class VolumeSystem:
         Returns:
           list[VolumeExtent]: sections.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return self._sections
 
     @property
@@ -246,10 +269,7 @@ class VolumeSystem:
         Returns:
           list[str]: volume identifiers.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return list(self._volume_identifiers)
 
     @property
@@ -257,12 +277,9 @@ class VolumeSystem:
         """Retrieves volumes.
 
         Returns:
-          generator(Volume): volumes generator.
+          generator[Volume]: volumes generator.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         return iter(self._volumes.values())
 
     def GetSectionByIndex(self, section_index):
@@ -274,10 +291,7 @@ class VolumeSystem:
         Returns:
           VolumeExtent: a volume extent or None if not available.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         if section_index < 0 or section_index >= len(self._sections):
             return None
 
@@ -291,13 +305,10 @@ class VolumeSystem:
               the volume system.
 
         Returns:
-          Volume: a volume.
+          Volume: a volume or None if not available.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
-        return self._volumes[volume_identifier]
+        self._EnsureParsed()
+        return self._volumes.get(volume_identifier)
 
     def GetVolumeByIndex(self, volume_index):
         """Retrieves a specific volume based on the index.
@@ -308,29 +319,35 @@ class VolumeSystem:
         Returns:
           Volume: a volume or None if not available.
         """
-        if not self._is_parsed:
-            self._Parse()
-            self._is_parsed = True
-
+        self._EnsureParsed()
         if volume_index < 0 or volume_index >= len(self._volume_identifiers):
             return None
 
         volume_identifier = self._volume_identifiers[volume_index]
         return self._volumes[volume_identifier]
 
-    def Open(self, path_spec):
+    def Open(self, path_spec, resolver_context=None):
         """Opens a volume defined by path specification.
 
         Args:
           path_spec (PathSpec): a path specification.
+          resolver_context (Optional[Context]): resolver context.
 
         Raises:
           VolumeSystemError: if the virtual file system representing the volume
               system could not be resolved.
         """
-        self._file_system = resolver.Resolver.OpenFileSystem(path_spec)
-        if self._file_system is None:
+        file_system = resolver.Resolver.OpenFileSystem(
+            path_spec, resolver_context=resolver_context
+        )
+        if file_system is None:
             raise errors.VolumeSystemError("Unable to resolve path specification.")
 
-        if self._file_system.type_indicator != self.TYPE_INDICATOR:
+        if file_system.type_indicator != self.TYPE_INDICATOR:
             raise errors.VolumeSystemError("Unsupported type indicator.")
+
+        self._file_system = file_system
+        self._is_parsed = False
+        self._sections = []
+        self._volume_identifiers = []
+        self._volumes = {}
