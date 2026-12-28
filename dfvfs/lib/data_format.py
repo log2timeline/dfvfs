@@ -78,22 +78,25 @@ class DataFormat:
           FileFormatError: if the structure cannot be read.
           ValueError: if file-like object or data type map is missing.
         """
+        if not data_type_map:
+            raise ValueError("Missing data type map.")
+
         context = None
-        data = b""
+        data = bytearray()
         last_data_size = 0
 
         data_size = data_type_map.GetSizeHint()
-        while data_size != last_data_size:
+        while data_size is not None and data_size > last_data_size:
             read_offset = file_offset + last_data_size
             read_size = data_size - last_data_size
             data_segment = self._ReadData(file_object, read_offset, read_size)
 
-            data = b"".join([data, data_segment])
+            data.extend(data_segment)
 
             try:
                 context = dtfabric_data_maps.DataTypeMapContext()
                 structure_values_object = data_type_map.MapByteStream(
-                    data, context=context
+                    bytes(data), context=context
                 )
                 return structure_values_object, data_size
 

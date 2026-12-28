@@ -34,13 +34,24 @@ class HFSPathSpec(path_spec.PathSpec):
         Raises:
           ValueError: when parent or both identifier and location are not set.
         """
-        if (not identifier and not location) or not parent:
+        if (identifier is None and not location) or not parent:
             raise ValueError("Missing identifier and location, or parent value.")
 
         super().__init__(parent=parent, **kwargs)
         self.data_stream = data_stream
         self.identifier = identifier
         self.location = location
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (
+            self.type_indicator,
+            (self.data_stream or None, self.identifier, self.location),
+        )
 
     @property
     def comparable(self):

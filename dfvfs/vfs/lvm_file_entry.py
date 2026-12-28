@@ -90,14 +90,14 @@ class LVMFileEntry(file_entry.FileEntry):
     def name(self):
         """str: name of the file entry, without the full path."""
         if self._name is None:
-            location = getattr(self.path_spec, "location", None)
-            if location is not None:
-                self._name = self._file_system.BasenamePath(location)
+            volume_index = getattr(self.path_spec, "volume_index", None)
+            if volume_index is not None:
+                lvm_volume_index = volume_index + 1
+                self._name = f"lvm{lvm_volume_index:d}"
             else:
-                volume_index = getattr(self.path_spec, "volume_index", None)
-                if volume_index is not None:
-                    lvm_volume_index = volume_index + 1
-                    self._name = f"lvm{lvm_volume_index:d}"
+                location = getattr(self.path_spec, "location", None)
+                if location is not None:
+                    self._name = self._file_system.BasenamePath(location)
                 else:
                     self._name = ""
 

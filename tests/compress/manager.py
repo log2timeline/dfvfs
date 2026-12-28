@@ -3,27 +3,29 @@
 
 import unittest
 
+from dfvfs.compression import bzip2_decompressor
 from dfvfs.compression import decompressor
 from dfvfs.compression import manager
-from dfvfs.compression import zlib_decompressor
 from dfvfs.lib import definitions
 
 from tests import test_lib as shared_test_lib
 
 
 class TestDecompressor(decompressor.Decompressor):
-    """Decompressor for testing."""
+    """Test decompressor."""
 
     COMPRESSION_METHOD = "test"
 
-    def Decompress(self, compressed_data):
+    def Decompress(self, compressed_data, max_length=None):
         """Decompresses the compressed data.
 
         Args:
           compressed_data (bytes): compressed data.
+          max_length (Optional[int]): maximum number of uncompressed bytes to
+              return.
 
         Returns:
-          tuple(bytes, bytes): uncompressed data and remaining compressed data.
+          tuple[bytes, bytes]: uncompressed data and remaining compressed data.
         """
         return b"", b""
 
@@ -31,9 +33,10 @@ class TestDecompressor(decompressor.Decompressor):
 class CompressionManagerTest(shared_test_lib.BaseTestCase):
     """Compression manager tests."""
 
+    # pylint: disable=protected-access
+
     def testDecompressorRegistration(self):
-        """Tests the DeregisterDecompressor and DeregisterDecompressor functions."""
-        # pylint: disable=protected-access
+        """Tests the RegisterDecompressor and DeregisterDecompressor functions."""
         number_of_decompressors = len(manager.CompressionManager._decompressors)
 
         manager.CompressionManager.RegisterDecompressor(TestDecompressor)
@@ -52,15 +55,25 @@ class CompressionManagerTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(KeyError):
             manager.CompressionManager.DeregisterDecompressor(TestDecompressor)
 
-    def testGetDecompressor(self):
-        """Function to test the GetDecompressor function."""
-        decompressor_object = manager.CompressionManager.GetDecompressor(
-            definitions.COMPRESSION_METHOD_ZLIB
+    def testGetAndHasDecompressor(self):
+        """Tests the GetDecompressor and HasDecompressor functions."""
+        self.assertTrue(
+            manager.CompressionManager.HasDecompressor(
+                definitions.COMPRESSION_METHOD_BZIP2
+            )
         )
-        self.assertIsInstance(decompressor_object, zlib_decompressor.ZlibDecompressor)
+        self.assertFalse(manager.CompressionManager.HasDecompressor("bogus"))
+        self.assertFalse(manager.CompressionManager.HasDecompressor(None))
+        self.assertFalse(manager.CompressionManager.HasDecompressor(123))
 
-        decompressor_object = manager.CompressionManager.GetDecompressor("bogus")
-        self.assertIsNone(decompressor_object)
+        decompressor_object = manager.CompressionManager.GetDecompressor(
+            definitions.COMPRESSION_METHOD_BZIP2
+        )
+        self.assertIsInstance(decompressor_object, bzip2_decompressor.BZIP2Decompressor)
+
+        self.assertIsNone(manager.CompressionManager.GetDecompressor("bogus"))
+        self.assertIsNone(manager.CompressionManager.GetDecompressor(None))
+        self.assertIsNone(manager.CompressionManager.GetDecompressor(123))
 
 
 if __name__ == "__main__":

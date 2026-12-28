@@ -5,8 +5,8 @@ from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import apfs_path_spec
 from dfvfs.resolver import resolver
-from dfvfs.vfs import file_system
 from dfvfs.vfs import apfs_file_entry
+from dfvfs.vfs import file_system
 
 
 class APFSFileSystem(file_system.FileSystem):
@@ -16,6 +16,8 @@ class APFSFileSystem(file_system.FileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_APFS
 
+    _MAXIMUM_IDENTIFIER = 0xFFFFFFFFFFFFFFFF
+
     def __init__(self, resolver_context, path_spec):
         """Initializes an APFS file system.
 
@@ -24,6 +26,7 @@ class APFSFileSystem(file_system.FileSystem):
           path_spec (PathSpec): a path specification.
         """
         super().__init__(resolver_context, path_spec)
+        self._apfs_container_file_system = None
         self._fsapfs_volume = None
 
     def _Close(self):
@@ -33,6 +36,7 @@ class APFSFileSystem(file_system.FileSystem):
           OSError: if the close failed.
         """
         self._fsapfs_volume = None
+        self._apfs_container_file_system = None
 
     def _Open(self, mode="rb"):
         """Opens the file system defined by path specification.
@@ -76,6 +80,7 @@ class APFSFileSystem(file_system.FileSystem):
         if is_locked:
             raise OSError("Unable to unlock volume.")
 
+        self._apfs_container_file_system = apfs_container_file_system
         self._fsapfs_volume = fsapfs_volume
 
     def FileEntryExistsByPathSpec(self, path_spec):
@@ -98,8 +103,12 @@ class APFSFileSystem(file_system.FileSystem):
 
         try:
             if location is not None:
+                if not self._IsValidLocation(location):
+                    return False
                 fsapfs_file_entry = self._fsapfs_volume.get_file_entry_by_path(location)
             elif identifier is not None:
+                if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                    return False
                 fsapfs_file_entry = self._fsapfs_volume.get_file_entry_by_identifier(
                     identifier
                 )
@@ -108,58 +117,6 @@ class APFSFileSystem(file_system.FileSystem):
             raise errors.BackEndError(exception)
 
         return fsapfs_file_entry is not None
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          APFSFileEntry: file entry or None if not available.
-
-        Raises:
-          BackEndError: if the file entry cannot be opened.
-        """
-        # Opening a file by location will ensure added time is provided when
-        # available.
-        fsapfs_file_entry = None
-        location = getattr(path_spec, "location", None)
-        identifier = getattr(path_spec, "identifier", None)
-
-        if (
-            location == self.LOCATION_ROOT
-            or identifier == self.ROOT_DIRECTORY_IDENTIFIER
-        ):
-            is_root = True
-            # Note that APFS can have a volume without a root directory.
-            fsapfs_file_entry = self._fsapfs_volume.get_root_directory()
-
-        else:
-            is_root = False
-            try:
-                if location is not None:
-                    fsapfs_file_entry = self._fsapfs_volume.get_file_entry_by_path(
-                        location
-                    )
-                elif identifier is not None:
-                    fsapfs_file_entry = (
-                        self._fsapfs_volume.get_file_entry_by_identifier(identifier)
-                    )
-
-            except OSError as exception:
-                raise errors.BackEndError(exception)
-
-        if fsapfs_file_entry is None:
-            return None
-
-        return apfs_file_entry.APFSFileEntry(
-            self._resolver_context,
-            self,
-            path_spec,
-            fsapfs_file_entry=fsapfs_file_entry,
-            is_root=is_root,
-        )
 
     def GetAPFSFileEntryByPathSpec(self, path_spec):
         """Retrieves the APFS file entry for a path specification.
@@ -180,8 +137,12 @@ class APFSFileSystem(file_system.FileSystem):
         identifier = getattr(path_spec, "identifier", None)
 
         if location is not None:
+            if not self._IsValidLocation(location):
+                return None
             fsapfs_file_entry = self._fsapfs_volume.get_file_entry_by_path(location)
         elif identifier is not None:
+            if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                return None
             fsapfs_file_entry = self._fsapfs_volume.get_file_entry_by_identifier(
                 identifier
             )
@@ -191,6 +152,71 @@ class APFSFileSystem(file_system.FileSystem):
             )
 
         return fsapfs_file_entry
+
+    def GetFileEntryByPathSpec(self, path_spec):
+        """Retrieves a file entry for a path specification.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          APFSFileEntry: file entry or None if not available.
+
+        Raises:
+          BackEndError: if the file entry cannot be opened.
+        """
+        # Opening a file by location will ensure added time is provided when
+        # available.
+        fsapfs_file_entry = None
+        location = getattr(path_spec, "location", None)
+        identifier = getattr(path_spec, "identifier", None)
+
+        if location is not None:
+            if not self._IsValidLocation(location):
+                return None
+            is_root = location == self.LOCATION_ROOT
+        elif identifier is not None:
+            if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                return None
+            is_root = identifier == self.ROOT_DIRECTORY_IDENTIFIER
+        else:
+            is_root = False
+
+        if is_root:
+            # Note that APFS can have a volume without a root directory.
+            try:
+                fsapfs_file_entry = self._fsapfs_volume.get_root_directory()
+            except OSError as exception:
+                raise errors.BackEndError(exception)
+
+        else:
+            try:
+                if location is not None:
+                    fsapfs_file_entry = self._fsapfs_volume.get_file_entry_by_path(
+                        location
+                    )
+                elif identifier is not None:
+                    if not self._IsValidIdentifier(
+                        identifier, self._MAXIMUM_IDENTIFIER
+                    ):
+                        return None
+                    fsapfs_file_entry = (
+                        self._fsapfs_volume.get_file_entry_by_identifier(identifier)
+                    )
+
+            except OSError as exception:
+                raise errors.BackEndError(exception)
+
+        if fsapfs_file_entry is None:
+            return None
+
+        return apfs_file_entry.APFSFileEntry(
+            self._resolver_context,
+            self,
+            path_spec,
+            fsapfs_file_entry=fsapfs_file_entry,
+            is_root=is_root,
+        )
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

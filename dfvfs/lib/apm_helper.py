@@ -1,5 +1,7 @@
 """Helper functions for Apple Partition Map (APM) support."""
 
+from dfvfs.lib import image_helper
+
 
 def APMPathSpecGetEntryIndex(path_spec):
     """Retrieves the entry index from the path specification.
@@ -10,21 +12,4 @@ def APMPathSpecGetEntryIndex(path_spec):
     Returns:
       int: entry index or None if not available.
     """
-    entry_index = getattr(path_spec, "entry_index", None)
-
-    if entry_index is None:
-        location = getattr(path_spec, "location", None)
-
-        if location is None or not location.startswith("/p"):
-            return None
-
-        entry_index = None
-        try:
-            entry_index = int(location[2:], 10) - 1
-        except ValueError:
-            pass
-
-        if entry_index is None or entry_index < 0:
-            return None
-
-    return entry_index
+    return image_helper.GetPathSpecIndex(path_spec, "entry_index", "/p")

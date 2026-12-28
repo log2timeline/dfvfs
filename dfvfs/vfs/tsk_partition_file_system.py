@@ -79,6 +79,11 @@ class TSKPartitionFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding TSK volume system part object but
         # should have a location.
         if tsk_vs_part is None:
+            if (
+                getattr(path_spec, "part_index", None) is not None
+                or getattr(path_spec, "start_offset", None) is not None
+            ):
+                return False
             location = getattr(path_spec, "location", None)
             return location is not None and location == self.LOCATION_ROOT
 
@@ -101,6 +106,11 @@ class TSKPartitionFileSystem(file_system.FileSystem):
         # The virtual root file has no corresponding TSK volume system part object but
         # should have a location.
         if tsk_vs_part is None:
+            if (
+                getattr(path_spec, "part_index", None) is not None
+                or getattr(path_spec, "start_offset", None) is not None
+            ):
+                return None
             if location is None or location != self.LOCATION_ROOT:
                 return None
 
@@ -108,11 +118,34 @@ class TSKPartitionFileSystem(file_system.FileSystem):
                 self._resolver_context, self, path_spec, is_root=True, is_virtual=True
             )
 
-        if location is None and partition_index is not None:
-            path_spec.location = f"/p{partition_index:d}"
+        part_index = getattr(path_spec, "part_index", None)
+        resolved_by_location = (
+            part_index is None
+            and tsk_partition.TSKPartitionLocationGetIndex(location) is not None
+        )
+        if not resolved_by_location:
+            if partition_index is not None:
+                partition_number = (
+                    tsk_partition.TSKVolumeGetPartitionIndex(
+                        self._tsk_volume, tsk_vs_part, partition_index
+                    )
+                    + 1
+                )
+                canonical_location = f"/p{partition_number:d}"
+            else:
+                canonical_location = None
+
+            if canonical_location != location:
+                path_spec = tsk_partition_path_spec.TSKPartitionPathSpec(
+                    location=canonical_location,
+                    parent=path_spec.parent,
+                    part_index=part_index,
+                    sector_size=getattr(path_spec, "sector_size", None),
+                    start_offset=getattr(path_spec, "start_offset", None),
+                )
 
         return tsk_partition_file_entry.TSKPartitionFileEntry(
-            self._resolver_context, self, path_spec
+            self._resolver_context, self, path_spec, tsk_vs_part=tsk_vs_part
         )
 
     def GetRootFileEntry(self):
@@ -122,7 +155,9 @@ class TSKPartitionFileSystem(file_system.FileSystem):
           TSKPartitionFileEntry: a file entry or None of not available.
         """
         path_spec = tsk_partition_path_spec.TSKPartitionPathSpec(
-            location=self.LOCATION_ROOT, parent=self._path_spec.parent
+            location=self.LOCATION_ROOT,
+            parent=self._path_spec.parent,
+            sector_size=getattr(self._path_spec, "sector_size", None),
         )
         return self.GetFileEntryByPathSpec(path_spec)
 

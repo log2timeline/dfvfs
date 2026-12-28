@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the file system implementation using the zipfile."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import zip_file_system
@@ -253,6 +255,50 @@ class ZIPFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertEqual(file_entry.name, "")
 
     # TODO: add tests for GetZipInfoByPathSpec function.
+
+    def testEdgeCasesAndErrors(self):
+        """Tests ZipFileSystem error handling and GetZipInfoByPathSpec."""
+        # Missing parent raises PathSpecError.
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP, location="/", parent=self._os_path_spec
+        )
+        test_path_spec.parent = None
+        with self.assertRaises(errors.PathSpecError):
+            zip_file_system.ZipFileSystem(self._resolver_context, test_path_spec).Open()
+
+        # Non-ZIP file raises BackEndError (BadZipFile).
+        non_zip_path = self._GetTestFilePath(["password.txt"])
+        self._SkipIfPathNotExists(non_zip_path)
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP,
+            location="/",
+            parent=path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_OS, location=non_zip_path
+            ),
+        )
+        with self.assertRaises(errors.BackEndError):
+            zip_file_system.ZipFileSystem(self._resolver_context, test_path_spec).Open()
+
+        file_system = zip_file_system.ZipFileSystem(
+            self._resolver_context, self._zip_path_spec
+        )
+        file_system.Open()
+
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(types.SimpleNamespace()))
+
+        with self.assertRaises(errors.PathSpecError):
+            file_system.GetZipInfoByPathSpec(types.SimpleNamespace())
+        with self.assertRaises(errors.PathSpecError):
+            file_system.GetZipInfoByPathSpec(types.SimpleNamespace(location="relative"))
+        self.assertIsNone(
+            file_system.GetZipInfoByPathSpec(
+                path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_ZIP,
+                    location="/missing",
+                    parent=self._os_path_spec,
+                )
+            )
+        )
 
 
 if __name__ == "__main__":

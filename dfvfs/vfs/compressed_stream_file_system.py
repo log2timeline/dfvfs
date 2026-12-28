@@ -12,6 +12,8 @@ class CompressedStreamFileSystem(root_only_file_system.RootOnlyFileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_COMPRESSED_STREAM
 
+    _FILE_ENTRY_CLASS = compressed_stream_file_entry.CompressedStreamFileEntry
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a compressed stream file system.
 
@@ -53,19 +55,6 @@ class CompressedStreamFileSystem(root_only_file_system.RootOnlyFileSystem):
             )
 
         self._compression_method = compression_method
-
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          CompressedStreamFileEntry: a file entry or None if not available.
-        """
-        return compressed_stream_file_entry.CompressedStreamFileEntry(
-            self._resolver_context, self, path_spec, is_root=True, is_virtual=True
-        )
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.

@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the file system implementation using the SleuthKit (TSK)."""
 
+import types
 import unittest
 
+import pytsk3
+
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import tsk_file_system
@@ -13,6 +17,8 @@ from tests import test_lib as shared_test_lib
 
 class TSKFileSystemTest(shared_test_lib.BaseTestCase):
     """Tests the SleuthKit (TSK) file system."""
+
+    # pylint: disable=protected-access
 
     _INODE_PASSWORDS_TXT = 14
 
@@ -123,6 +129,67 @@ class TSKFileSystemTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
+
+    def testEdgeCasesAndErrors(self):
+        """Tests TSKFileSystem FileEntryExistsByPathSpec, GetFsType, IsFat, and
+        errors."""
+        file_system = tsk_file_system.TSKFileSystem(
+            self._resolver_context, self._tsk_path_spec
+        )
+        file_system.Open()
+
+        # FileEntryExistsByPathSpec by location only (and missing location).
+        location_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        self.assertTrue(file_system.FileEntryExistsByPathSpec(location_path_spec))
+        self.assertFalse(file_system.IsFat())
+
+        # Root location paired with non-existent inode returns None.
+        root_loc_bad_inode = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            inode=999999,
+            location="/",
+            parent=self._raw_path_spec,
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(root_loc_bad_inode))
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(root_loc_bad_inode))
+
+        # Negative, boolean, float, and oversized inodes return False/None
+        # instead of opening inode 1 or raising OverflowError.
+        for bad_inode in (-1, True, 2.0, 0x80000000, 1 << 64):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_TSK,
+                inode=bad_inode,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            if bad_inode != 0x80000000:
+                self.assertIsNone(file_system.GetTSKFileByPathSpec(bad_spec))
+
+        # Embedded NUL bytes in location return False/None instead of ValueError.
+        nul_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            location="/a\x00b",
+            parent=self._raw_path_spec,
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(nul_spec))
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(nul_spec))
+        self.assertIsNone(file_system.GetTSKFileByPathSpec(nul_spec))
+
+        # Missing inode and location raises PathSpecError.
+        with self.assertRaises(errors.PathSpecError):
+            file_system.GetTSKFileByPathSpec(types.SimpleNamespace())
+
+        # Unopened/missing info branches in GetFsType and GetRootInode.
+        empty_file_system = tsk_file_system.TSKFileSystem(
+            self._resolver_context, self._tsk_path_spec
+        )
+        self.assertEqual(empty_file_system.GetFsType(), pytsk3.TSK_FS_TYPE_UNSUPP)
+        self.assertIsNone(empty_file_system.GetRootInode())
 
 
 if __name__ == "__main__":

@@ -18,9 +18,9 @@ class CSFileEntry(file_entry.FileEntry):
         resolver_context,
         file_system,
         path_spec,
+        fvde_logical_volume=None,
         is_root=False,
         is_virtual=False,
-        fvde_logical_volume=None,
     ):
         """Initializes a file entry.
 
@@ -28,11 +28,12 @@ class CSFileEntry(file_entry.FileEntry):
           resolver_context (Context): resolver context.
           file_system (FileSystem): file system.
           path_spec (PathSpec): path specification.
+          fvde_logical_volume (Optional[pyfvde.logical_volume]): a Core Storage
+              logical volume.
           is_root (Optional[bool]): True if the file entry is the root file entry
               of the corresponding file system.
           is_virtual (Optional[bool]): True if the file entry is a virtual file
-          fvde_logical_volume (Optional[pyfvde.logical_volume]): a Core Storage
-              logical volume.
+              entry emulated by the corresponding file system.
 
         Raises:
           BackEndError: when Core Storage logical volume is missing for
@@ -52,8 +53,8 @@ class CSFileEntry(file_entry.FileEntry):
             is_root=is_root,
             is_virtual=is_virtual,
         )
-        self._name = None
         self._fvde_logical_volume = fvde_logical_volume
+        self._name = None
 
         if self._is_virtual:
             self.entry_type = definitions.FILE_ENTRY_TYPE_DIRECTORY
@@ -88,14 +89,14 @@ class CSFileEntry(file_entry.FileEntry):
     def name(self):
         """str: name of the file entry, without the full path."""
         if self._name is None:
-            location = getattr(self.path_spec, "location", None)
-            if location is not None:
-                self._name = self._file_system.BasenamePath(location)
+            volume_index = getattr(self.path_spec, "volume_index", None)
+            if volume_index is not None:
+                cs_volume_index = volume_index + 1
+                self._name = f"cs{cs_volume_index:d}"
             else:
-                volume_index = getattr(self.path_spec, "volume_index", None)
-                if volume_index is not None:
-                    cs_volume_index = volume_index + 1
-                    self._name = f"cs{cs_volume_index:d}"
+                location = getattr(self.path_spec, "location", None)
+                if location is not None:
+                    self._name = self._file_system.BasenamePath(location)
                 else:
                     self._name = ""
 

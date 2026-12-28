@@ -16,6 +16,8 @@ class LUKSDEFileSystem(root_only_file_system.RootOnlyFileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_LUKSDE
 
+    _FILE_ENTRY_CLASS = luksde_file_entry.LUKSDEFileEntry
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a file system.
 
@@ -24,8 +26,8 @@ class LUKSDEFileSystem(root_only_file_system.RootOnlyFileSystem):
           path_spec (PathSpec): a path specification.
         """
         super().__init__(resolver_context, path_spec)
-        self._luksde_volume = None
         self._file_object = None
+        self._luksde_volume = None
 
     def _Close(self):
         """Closes the file system.
@@ -53,8 +55,6 @@ class LUKSDEFileSystem(root_only_file_system.RootOnlyFileSystem):
         if not self._path_spec.HasParent():
             raise errors.PathSpecError("Unsupported path specification without parent.")
 
-        resolver.Resolver.key_chain.ExtractCredentialsFromPathSpec(self._path_spec)
-
         luksde_volume = pyluksde.volume()
         file_object = resolver.Resolver.OpenFileObject(
             self._path_spec.parent, resolver_context=self._resolver_context
@@ -75,24 +75,14 @@ class LUKSDEFileSystem(root_only_file_system.RootOnlyFileSystem):
         """
         return self._luksde_volume
 
-    def GetFileEntryByPathSpec(self, path_spec):
-        """Retrieves a file entry for a path specification.
-
-        Args:
-          path_spec (PathSpec): path specification.
-
-        Returns:
-          LUKSDEFileEntry: file entry or None.
-        """
-        return luksde_file_entry.LUKSDEFileEntry(
-            self._resolver_context, self, path_spec, is_root=True, is_virtual=True
-        )
-
     def GetRootFileEntry(self):
         """Retrieves the root file entry.
 
         Returns:
           LUKSDEFileEntry: file entry or None.
         """
-        path_spec = luksde_path_spec.LUKSDEPathSpec(parent=self._path_spec.parent)
+        path_spec = luksde_path_spec.LUKSDEPathSpec(
+            parent=self._path_spec.parent,
+            password=getattr(self._path_spec, "password", None),
+        )
         return self.GetFileEntryByPathSpec(path_spec)

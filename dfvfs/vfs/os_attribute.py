@@ -22,8 +22,7 @@ class OSExtendedAttribute(attribute.Attribute):
         """
         super().__init__()
         self._current_offset = 0
-        self._data = xattr.getxattr(location, name)
-        self._location = location
+        self._data = xattr.getxattr(location, name, symlink=True)
         self._name = name
         self._size = len(self._data)
 
@@ -52,8 +51,11 @@ class OSExtendedAttribute(attribute.Attribute):
         Raises:
           OSError: if the read failed.
         """
-        if size is None:
-            size = self._size
+        if size == 0 or self._current_offset >= self._size:
+            return b""
+
+        if size is None or size < 0 or self._current_offset + size > self._size:
+            size = self._size - self._current_offset
 
         data = self._data[self._current_offset : self._current_offset + size]
         self._current_offset += len(data)
@@ -73,7 +75,7 @@ class OSExtendedAttribute(attribute.Attribute):
         if whence == os.SEEK_CUR:
             offset += self._current_offset
         elif whence == os.SEEK_END:
-            offset = self._size - offset
+            offset += self._size
         elif whence != os.SEEK_SET:
             raise OSError("Invalid whence")
 

@@ -15,6 +15,8 @@ from tests.file_io import test_lib
 class FATFileTest(test_lib.FAT12ImageFileTestCase):
     """Tests the file-like object implementation using pyfsfat.file_entry."""
 
+    # pylint: disable=protected-access
+
     _IDENTIFIER_ANOTHER_FILE = 0x62A0
     _IDENTIFIER_PASSWORDS_TXT = 0x1A80
 
@@ -89,6 +91,38 @@ class FATFileTest(test_lib.FAT12ImageFileTestCase):
         file_object = fat_file_io.FATFile(self._resolver_context, path_spec)
 
         self._TestRead(file_object)
+
+    def testEdgeCasesAndErrors(self):
+        """Tests FATFile error handling and closed-state operations."""
+        valid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAT,
+            location="\\passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        closed_file = fat_file_io.FATFile(self._resolver_context, valid_path_spec)
+        with self.assertRaises(OSError):
+            closed_file.read()
+        with self.assertRaises(OSError):
+            closed_file.seek(0)
+        with self.assertRaises(OSError):
+            closed_file.get_offset()
+        with self.assertRaises(OSError):
+            closed_file.get_size()
+
+        # Missing file entry raises OSError.
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAT,
+            location="\\missing.txt",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(OSError):
+            fat_file_io.FATFile(self._resolver_context, missing_path_spec).Open()
+
+        # Data stream name raises NotSupported.
+        valid_path_spec.data_stream = "ads"
+        with self.assertRaises(errors.NotSupported):
+            fat_file_io.FATFile(self._resolver_context, valid_path_spec).Open()
+        del valid_path_spec.data_stream
 
 
 if __name__ == "__main__":

@@ -1,7 +1,5 @@
 """The encrypted stream path specification implementation."""
 
-import codecs
-
 from dfvfs.lib import definitions
 from dfvfs.path import factory
 from dfvfs.path import path_spec
@@ -51,6 +49,17 @@ class EncryptedStreamPathSpec(path_spec.PathSpec):
         self.initialization_vector = initialization_vector
         self.key = key
 
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and attribute tuple.
+        """
+        return (
+            self.type_indicator,
+            (self.cipher_mode or None, self.encryption_method),
+        )
+
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""
@@ -61,16 +70,6 @@ class EncryptedStreamPathSpec(path_spec.PathSpec):
 
         if self.encryption_method:
             string_parts.append(f"encryption_method: {self.encryption_method:s}")
-
-        if self.initialization_vector:
-            initialization_vector = codecs.encode(self.initialization_vector, "hex")
-            initialization_vector = initialization_vector.decode("ascii")
-            string_parts.append(f"initialization_vector: {initialization_vector:s}")
-
-        if self.key:
-            key = codecs.encode(self.key, "hex")
-            key = key.decode("ascii")
-            string_parts.append(f"key: {key:s}")
 
         return self._GetComparable(sub_comparable_string=", ".join(string_parts))
 

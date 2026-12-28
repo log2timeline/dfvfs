@@ -91,6 +91,48 @@ class EncryptedStreamFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
 
+    def testAESInlineCredentials(self):
+        """Tests AES-CBC root file entry reading with inline credentials."""
+        test_path = self._GetTestFilePath(["syslog.aes"])
+        self._SkipIfPathNotExists(test_path)
+
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        aes_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ENCRYPTED_STREAM,
+            cipher_mode=definitions.ENCRYPTION_MODE_CBC,
+            encryption_method=definitions.ENCRYPTION_METHOD_AES,
+            initialization_vector=b"This is an IV456",
+            key=b"This is a key123",
+            parent=os_path_spec,
+        )
+
+        # Opening with inline credentials must not mutate Resolver.key_chain.
+        self.assertIsNone(
+            resolver.Resolver.key_chain.GetCredential(aes_path_spec, "key")
+        )
+
+        file_system = encrypted_stream_file_system.EncryptedStreamFileSystem(
+            self._resolver_context, aes_path_spec
+        )
+        file_system.Open()
+
+        root_entry = file_system.GetRootFileEntry()
+        self.assertIsNotNone(root_entry)
+        self.assertEqual(
+            root_entry.path_spec.cipher_mode, definitions.ENCRYPTION_MODE_CBC
+        )
+        self.assertEqual(root_entry.path_spec.key, b"This is a key123")
+
+        file_object = root_entry.GetFileObject()
+        self.assertIsNotNone(file_object)
+        data = file_object.read(32)
+        self.assertIn(b"Jan 22", data)
+        self.assertIsNone(
+            resolver.Resolver.key_chain.GetCredential(aes_path_spec, "key")
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

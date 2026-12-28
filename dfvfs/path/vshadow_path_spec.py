@@ -35,6 +35,14 @@ class VShadowPathSpec(path_spec.PathSpec):
         self.location = location
         self.store_index = store_index
 
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, tuple]: type indicator and structured attribute tuple.
+        """
+        return (self.type_indicator, (self.location, self.store_index))
+
     @property
     def comparable(self):
         """str: comparable representation of the path specification."""

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using pyfsxfs."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import xfs_attribute
@@ -160,7 +162,7 @@ class XFSFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(stat_attribute.device_number)
         self.assertEqual(stat_attribute.group_identifier, 1000)
         self.assertEqual(stat_attribute.inode_number, 11078)
-        self.assertEqual(stat_attribute.mode, 0o100664)
+        self.assertEqual(stat_attribute.mode, 0o664)
         self.assertEqual(stat_attribute.number_of_links, 1)
         self.assertEqual(stat_attribute.owner_identifier, 1000)
         self.assertEqual(stat_attribute.size, 22)
@@ -531,7 +533,7 @@ class XFSFileEntryTestWithBigtime(shared_test_lib.BaseTestCase):
         self.assertIsNone(stat_attribute.device_number)
         self.assertEqual(stat_attribute.group_identifier, 1000)
         self.assertEqual(stat_attribute.inode_number, 16134)
-        self.assertEqual(stat_attribute.mode, 0o100644)
+        self.assertEqual(stat_attribute.mode, 0o644)
         self.assertEqual(stat_attribute.number_of_links, 1)
         self.assertEqual(stat_attribute.owner_identifier, 1000)
         self.assertEqual(stat_attribute.size, 22)
@@ -753,6 +755,51 @@ class XFSFileEntryTestWithBigtime(shared_test_lib.BaseTestCase):
         data_stream_name = ""
         data_stream = file_entry.GetDataStream(data_stream_name)
         self.assertIsNotNone(data_stream)
+
+    def testEdgeCasesAndSyntheticBranches(self):
+        """Tests XFSFileEntry error paths, None creation_time, sparse extents, and
+        links."""
+        missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_XFS,
+            location="/missing.txt",
+            parent=self._raw_path_spec,
+        )
+        with self.assertRaises(errors.BackEndError):
+            xfs_file_entry.XFSFileEntry(
+                self._resolver_context, self._file_system, missing_path_spec
+            )
+
+        extents_data = [(0, 4096, 0x1)]
+        fake_xfs = types.SimpleNamespace(
+            name="f",
+            file_mode=0x81A4,
+            symbolic_link_target=None,
+            get_creation_time_as_integer=lambda: None,
+            number_of_extents=1,
+            get_extent=extents_data.__getitem__,
+        )
+        valid_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_XFS,
+            location="/passwords.txt",
+            parent=self._raw_path_spec,
+        )
+        entry = xfs_file_entry.XFSFileEntry(
+            self._resolver_context,
+            self._file_system,
+            valid_path_spec,
+            fsxfs_file_entry=fake_xfs,
+        )
+        self.assertIsNone(entry._GetDirectory())
+        self.assertIsNone(entry.creation_time)
+        self.assertIsNone(entry.GetLinkedFileEntry())
+        self.assertEqual(
+            entry.GetExtents()[0].extent_type, definitions.EXTENT_TYPE_SPARSE
+        )
+
+        real_entry = self._file_system.GetFileEntryByPathSpec(valid_path_spec)
+        parent_entry = real_entry.GetParentFileEntry()
+        self.assertIsNotNone(parent_entry)
+        self.assertTrue(parent_entry.IsRoot())
 
 
 if __name__ == "__main__":

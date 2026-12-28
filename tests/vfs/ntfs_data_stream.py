@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the data stream implementation using pyfsntfs."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
@@ -130,6 +131,21 @@ class NTFSDataStreamTest(shared_test_lib.BaseTestCase):
 
         result = test_data_stream.IsDefault()
         self.assertFalse(result)
+
+    def testGetExtentsSynthetic(self):
+        """Tests GetExtents with data and sparse extent flags."""
+        extents_data = [(0, 4096, 0x0), (4096, 4096, 0x1)]
+        fake_stream = types.SimpleNamespace(
+            name="ads",
+            get_size=lambda: 8192,
+            number_of_extents=2,
+            get_extent=extents_data.__getitem__,
+        )
+        test_data_stream = ntfs_data_stream.NTFSDataStream(None, fake_stream)
+        extents = test_data_stream.GetExtents()
+        self.assertEqual(len(extents), 2)
+        self.assertEqual(extents[0].extent_type, definitions.EXTENT_TYPE_DATA)
+        self.assertEqual(extents[1].extent_type, definitions.EXTENT_TYPE_SPARSE)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """The HFS file entry implementation."""
 
 import copy
+import stat
 
 from dfdatetime import hfs_time as dfdatetime_hfs_time
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -78,9 +79,25 @@ class HFSFileEntry(file_entry.FileEntry):
         self._fshfs_file_entry = fshfs_file_entry
         self._name = file_entry_name
 
-        self.entry_type = self._ENTRY_TYPES.get(
-            fshfs_file_entry.file_mode & 0xF000, None
-        )
+        file_mode = fshfs_file_entry.file_mode
+        if file_mode is not None:
+            self.entry_type = self._ENTRY_TYPES.get(file_mode & 0xF000, None)
+        else:
+            self.entry_type = None
+
+        if self.entry_type is None:
+            if is_root or fshfs_file_entry.number_of_sub_file_entries > 0:
+                self.entry_type = definitions.FILE_ENTRY_TYPE_DIRECTORY
+            else:
+                has_resource_fork = getattr(fshfs_file_entry, "has_resource_fork", None)
+                if (
+                    fshfs_file_entry.size is not None and fshfs_file_entry.size > 0
+                ) or (
+                    # pylint: disable=not-callable
+                    callable(has_resource_fork)
+                    and has_resource_fork()
+                ):
+                    self.entry_type = definitions.FILE_ENTRY_TYPE_FILE
 
     def _GetAttributes(self):
         """Retrieves the attributes.
@@ -153,7 +170,8 @@ class HFSFileEntry(file_entry.FileEntry):
         stat_attribute.device_number = self._fshfs_file_entry.device_number
         stat_attribute.group_identifier = self._fshfs_file_entry.group_identifier
         stat_attribute.inode_number = self._fshfs_file_entry.identifier
-        stat_attribute.mode = self._fshfs_file_entry.file_mode
+        file_mode = self._fshfs_file_entry.file_mode
+        stat_attribute.mode = stat.S_IMODE(file_mode) if file_mode is not None else None
         stat_attribute.number_of_links = self._fshfs_file_entry.number_of_links
         stat_attribute.owner_identifier = self._fshfs_file_entry.owner_identifier
         stat_attribute.size = self._fshfs_file_entry.size
@@ -171,8 +189,16 @@ class HFSFileEntry(file_entry.FileEntry):
             self._directory = self._GetDirectory()
 
         if self._directory:
-            for path_spec in self._directory.entries:
-                yield HFSFileEntry(self._resolver_context, self._file_system, path_spec)
+            for (
+                path_spec,
+                fshfs_sub_file_entry,
+            ) in self._directory.GetEntriesWithFileEntries():
+                yield HFSFileEntry(
+                    self._resolver_context,
+                    self._file_system,
+                    path_spec,
+                    fshfs_file_entry=fshfs_sub_file_entry,
+                )
 
     @property
     def access_time(self):
@@ -214,15 +240,15 @@ class HFSFileEntry(file_entry.FileEntry):
         return dfdatetime_hfs_time.HFSTime(timestamp=timestamp)
 
     @property
-    def name(self):
-        """str: name of the file entry, which does not include the full path."""
-        return self._name
-
-    @property
     def modification_time(self):
         """dfdatetime.DateTimeValues: modification time or None if not available."""
         timestamp = self._fshfs_file_entry.get_modification_time_as_integer()
         return dfdatetime_hfs_time.HFSTime(timestamp=timestamp)
+
+    @property
+    def name(self):
+        """str: name of the file entry, which does not include the full path."""
+        return self._name
 
     @property
     def size(self):
@@ -235,26 +261,18 @@ class HFSFileEntry(file_entry.FileEntry):
         Returns:
           list[Extent]: the extents.
         """
-        if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
+        # Note that pyfshfs does not expose the extents of directory entries,
+        # which are stored in the catalog file.
+        if self.entry_type == definitions.FILE_ENTRY_TYPE_FILE:
+            allocated_extent_type = definitions.EXTENT_TYPE_DATA
+        elif self.entry_type == definitions.FILE_ENTRY_TYPE_LINK:
+            allocated_extent_type = definitions.EXTENT_TYPE_SYMBOLIC_LINK
+        else:
             return []
 
-        extents = []
-        for extent_index in range(self._fshfs_file_entry.number_of_extents):
-            extent_offset, extent_size, extent_flags = (
-                self._fshfs_file_entry.get_extent(extent_index)
-            )
-
-            if extent_flags & 0x1:
-                extent_type = definitions.EXTENT_TYPE_SPARSE
-            else:
-                extent_type = definitions.EXTENT_TYPE_DATA
-
-            data_stream_extent = extent.Extent(
-                extent_type=extent_type, offset=extent_offset, size=extent_size
-            )
-            extents.append(data_stream_extent)
-
-        return extents
+        return extent.GetExtentsFromLibyalObject(
+            self._fshfs_file_entry, allocated_extent_type=allocated_extent_type
+        )
 
     def GetFileObject(self, data_stream_name=""):
         """Retrieves a file-like object of a specific data stream.
@@ -266,16 +284,23 @@ class HFSFileEntry(file_entry.FileEntry):
         Returns:
           FileIO: a file-like object or None if not available.
         """
-        if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE or (
-            data_stream_name and data_stream_name != "rsrc"
-        ):
+        if data_stream_name:
+            if data_stream_name != "rsrc":
+                return None
+            if not self._fshfs_file_entry.has_resource_fork():
+                return None
+        elif self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
             return None
 
-        # Make sure to make the changes on a copy of the path specification, so we
-        # do not alter self.path_spec.
-        path_spec = copy.deepcopy(self.path_spec)
+        path_spec = self.path_spec
         if data_stream_name:
+            # Make sure to make the changes on a shallow copy of the path
+            # specification, so we do not alter self.path_spec.
+            path_spec = copy.copy(path_spec)
             setattr(path_spec, "data_stream", data_stream_name)
+        elif getattr(path_spec, "data_stream", None):
+            path_spec = copy.copy(path_spec)
+            setattr(path_spec, "data_stream", None)
 
         return resolver.Resolver.OpenFileObject(
             path_spec, resolver_context=self._resolver_context
@@ -290,7 +315,7 @@ class HFSFileEntry(file_entry.FileEntry):
         return self._fshfs_file_entry
 
     def GetLinkedFileEntry(self):
-        """Retrieves the linked file entry, e.g. for a symbolic link.
+        """Retrieves the linked file entry, for example for a symbolic link.
 
         Returns:
           HFSFileEntry: linked file entry or None if not available.
@@ -299,14 +324,15 @@ class HFSFileEntry(file_entry.FileEntry):
         if not link:
             return None
 
+        resolved_link = self._ResolveSymbolicLinkTarget(link)
+        if not resolved_link:
+            return None
+
         parent_path_spec = getattr(self.path_spec, "parent", None)
-        path_spec = hfs_path_spec.HFSPathSpec(location=link, parent=parent_path_spec)
-
-        is_root = bool(link == self._file_system.LOCATION_ROOT)
-
-        return HFSFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
+        path_spec = hfs_path_spec.HFSPathSpec(
+            location=resolved_link, parent=parent_path_spec
         )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)
 
     def GetParentFileEntry(self):
         """Retrieves the parent file entry.
@@ -314,6 +340,9 @@ class HFSFileEntry(file_entry.FileEntry):
         Returns:
           HFSFileEntry: parent file entry or None if not available.
         """
+        if self._is_root:
+            return None
+
         parent_location = None
 
         location = getattr(self.path_spec, "location", None)
@@ -323,12 +352,17 @@ class HFSFileEntry(file_entry.FileEntry):
                 parent_location = self._file_system.PATH_SEPARATOR
 
         parent_path_spec = getattr(self.path_spec, "parent", None)
+        if parent_location is not None:
+            path_spec = hfs_path_spec.HFSPathSpec(
+                location=parent_location, parent=parent_path_spec
+            )
+            return self._file_system.GetFileEntryByPathSpec(path_spec)
+
+        parent_identifier = getattr(self._fshfs_file_entry, "parent_identifier", None)
+        if parent_identifier is None:
+            return None
+
         path_spec = hfs_path_spec.HFSPathSpec(
-            location=parent_location, parent=parent_path_spec
+            identifier=parent_identifier, parent=parent_path_spec
         )
-
-        is_root = bool(parent_location == self._file_system.LOCATION_ROOT)
-
-        return HFSFileEntry(
-            self._resolver_context, self._file_system, path_spec, is_root=is_root
-        )
+        return self._file_system.GetFileEntryByPathSpec(path_spec)

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the file entry implementation using pyvshadow."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
+from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.vfs import vshadow_file_entry
@@ -14,6 +16,8 @@ from tests import test_lib as shared_test_lib
 
 class VShadowFileEntryTest(shared_test_lib.BaseTestCase):
     """Tests the Volume Shadow Snapshot (VSS) file entry."""
+
+    # pylint: disable=protected-access
 
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
@@ -99,6 +103,17 @@ class VShadowFileEntryTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "vss2")
+
+        # Index takes precedence over location, matching lookup order.
+        conflicting_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_VSHADOW,
+            location="/",
+            parent=self._raw_path_spec,
+            store_index=1,
+        )
+        conflicting_entry = self._file_system.GetFileEntryByPathSpec(conflicting_spec)
+        self.assertIsNotNone(conflicting_entry)
+        self.assertEqual(conflicting_entry.name, "vss2")
 
     def testSize(self):
         """Test the size property."""
@@ -245,6 +260,46 @@ class VShadowFileEntryTest(shared_test_lib.BaseTestCase):
 
         data_stream = file_entry.GetDataStream("bogus")
         self.assertIsNone(data_stream)
+
+    def testEdgeCasesAndErrors(self):
+        """Tests VShadowFileEntry error paths, virtual properties, and
+        HasExternalData."""
+        root_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_VSHADOW, location="/", parent=self._raw_path_spec
+        )
+        # Non-virtual entry without store raises BackEndError.
+        with self.assertRaises(errors.BackEndError):
+            vshadow_file_entry.VShadowFileEntry(
+                self._resolver_context,
+                self._file_system,
+                root_path_spec,
+                is_virtual=False,
+            )
+
+        # Virtual entry has None creation_time, None size, False HasExternalData,
+        # and empty name when neither location nor store_index is set.
+        root_entry = self._file_system.GetFileEntryByPathSpec(root_path_spec)
+        self.assertIsNone(root_entry.creation_time)
+        self.assertIsNone(root_entry.size)
+        self.assertFalse(root_entry.HasExternalData())
+
+        test_file_entry = vshadow_file_entry.VShadowFileEntry(
+            self._resolver_context,
+            self._file_system,
+            types.SimpleNamespace(),
+            is_virtual=True,
+        )
+        self.assertEqual(test_file_entry.name, "")
+
+        # Non-virtual store entry: _GetDirectory() is None, HasExternalData() delegates.
+        store_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_VSHADOW,
+            parent=self._raw_path_spec,
+            store_index=1,
+        )
+        store_entry = self._file_system.GetFileEntryByPathSpec(store_path_spec)
+        self.assertIsNone(store_entry._GetDirectory())
+        self.assertFalse(store_entry.HasExternalData())
 
 
 if __name__ == "__main__":

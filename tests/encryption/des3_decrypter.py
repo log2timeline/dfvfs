@@ -104,6 +104,14 @@ class DES3DecrypterTestCase(test_lib.DecrypterTestCase):
         self.assertEqual(decrypted_data, b"This is ")
         self.assertEqual(remaining_encrypted_data, b"\xe4\xa4\xb3~\x80")
 
+        # Test partial block with finalize=True and ECB mode.
+        ecb_decrypter = des3_decrypter.DES3Decrypter(
+            cipher_mode=definitions.ENCRYPTION_MODE_ECB, key=self._DES3_KEY
+        )
+        decrypted_ecb, remaining_ecb = ecb_decrypter.Decrypt(b"\x00" * 5, finalize=True)
+        self.assertEqual(remaining_ecb, b"")
+        self.assertEqual(decrypted_ecb, b"")
+
 
 if __name__ == "__main__":
     unittest.main()

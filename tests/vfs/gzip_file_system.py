@@ -65,6 +65,12 @@ class GZIPFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
 
+        # Mismatched path spec type or None returns None instead of crashing.
+        self.assertIsNone(
+            file_system.GetFileEntryByPathSpec(self._gzip_path_spec.parent)
+        )
+        self.assertIsNone(file_system.GetFileEntryByPathSpec(None))
+
     def testGetRootFileEntry(self):
         """Test the get root file entry functionality."""
         file_system = gzip_file_system.GzipFileSystem(

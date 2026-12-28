@@ -30,7 +30,7 @@ class GPTDirectory(directory.Directory):
             for partition in vsgpt_volume.partitions:
                 gpt_entry_index = partition.entry_index + 1
                 yield gpt_path_spec.GPTPathSpec(
-                    entry_index=entry_index,
+                    entry_index=partition.entry_index,
                     location=f"/p{gpt_entry_index:d}",
                     parent=self.path_spec.parent,
                 )

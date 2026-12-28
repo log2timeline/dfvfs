@@ -1,6 +1,5 @@
 """The NTFS data stream implementation."""
 
-from dfvfs.lib import definitions
 from dfvfs.vfs import data_stream
 from dfvfs.vfs import extent
 
@@ -31,20 +30,4 @@ class NTFSDataStream(data_stream.DataStream):
         if not self._fsntfs_data_stream:
             return super().GetExtents()
 
-        extents = []
-        for extent_index in range(self._fsntfs_data_stream.number_of_extents):
-            extent_offset, extent_size, extent_flags = (
-                self._fsntfs_data_stream.get_extent(extent_index)
-            )
-
-            if extent_flags & 0x1:
-                extent_type = definitions.EXTENT_TYPE_SPARSE
-            else:
-                extent_type = definitions.EXTENT_TYPE_DATA
-
-            data_stream_extent = extent.Extent(
-                extent_type=extent_type, offset=extent_offset, size=extent_size
-            )
-            extents.append(data_stream_extent)
-
-        return extents
+        return extent.GetExtentsFromLibyalObject(self._fsntfs_data_stream)

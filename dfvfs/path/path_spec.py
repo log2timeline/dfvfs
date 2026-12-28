@@ -1,6 +1,10 @@
 """The Virtual File System (VFS) path specification interface."""
 
+import threading
+
 from dfvfs.lib import definitions
+
+_COMPARABLE_LOCAL = threading.local()
 
 
 class PathSpec:
@@ -30,6 +34,9 @@ class PathSpec:
             keyword_arguments = ", ".join(kwargs)
             raise ValueError(f"Unused keyword arguments: {keyword_arguments:s}.")
 
+        if parent is not None and not isinstance(parent, PathSpec):
+            raise TypeError("Unsupported parent type.")
+
         super().__init__()
         self.parent = parent
 
@@ -38,11 +45,14 @@ class PathSpec:
 
     def __eq__(self, other):
         """Determines if the path specification is equal to the other."""
-        return isinstance(other, PathSpec) and self.comparable == other.comparable
+        return (
+            isinstance(other, PathSpec)
+            and self.GetComparableTuple() == other.GetComparableTuple()
+        )
 
     def __hash__(self):
         """Returns the hash of a path specification."""
-        return hash(self.comparable)
+        return hash(self.GetComparableTuple())
 
     def _GetComparable(self, sub_comparable_string=""):
         """Retrieves the comparable representation.
@@ -57,7 +67,28 @@ class PathSpec:
         """
         string_parts = []
 
-        string_parts.append(getattr(self.parent, "comparable", ""))
+        if not getattr(_COMPARABLE_LOCAL, "skip_parent", False) and (
+            self.parent is not None
+        ):
+            ancestors = []
+            visited = {id(self)}
+            current = self.parent
+            while current is not None:
+                node_identifier = id(current)
+                if node_identifier in visited:
+                    raise ValueError("Circular path specification parent reference.")
+                visited.add(node_identifier)
+                ancestors.append(current)
+                current = getattr(current, "parent", None)
+
+            previous = getattr(_COMPARABLE_LOCAL, "skip_parent", False)
+            _COMPARABLE_LOCAL.skip_parent = True
+            try:
+                for ancestor in reversed(ancestors):
+                    string_parts.append(getattr(ancestor, "comparable", ""))
+            finally:
+                _COMPARABLE_LOCAL.skip_parent = previous
+
         string_parts.append(f"type: {self.type_indicator:s}")
 
         if sub_comparable_string:
@@ -65,6 +96,45 @@ class PathSpec:
         string_parts.append("\n")
 
         return "".join(string_parts)
+
+    def GetComparableTuple(self):
+        """Retrieves a structured, collision-resistant key for the path spec.
+
+        Unlike the flat comparable string, this tuple separates each parent
+        level and type indicator so embedded newlines in a location cannot
+        collide with a nested path specification.
+
+        Returns:
+          tuple: nested tuple representing this path specification.
+        """
+        chain = []
+        visited = set()
+        current = self
+        while current is not None:
+            node_identifier = id(current)
+            if node_identifier in visited:
+                raise ValueError("Circular path specification parent reference.")
+            visited.add(node_identifier)
+            chain.append(current)
+            current = current.parent
+
+        return tuple(node.GetOwnComparableKey() for node in reversed(chain))
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, object]: type indicator and key for this path specification
+              level without its parent chain.
+        """
+        previous = getattr(_COMPARABLE_LOCAL, "skip_parent", False)
+        _COMPARABLE_LOCAL.skip_parent = True
+        try:
+            own_comparable = self.comparable
+        finally:
+            _COMPARABLE_LOCAL.skip_parent = previous
+
+        return (self.type_indicator, own_comparable)
 
     @property
     def comparable(self):
@@ -83,17 +153,32 @@ class PathSpec:
         Returns:
           dict[str, object]: path specification attributes.
         """
-        path_spec_dict = {}
-        for attribute_name, attribute_value in self.__dict__.items():
-            if attribute_value is None:
-                continue
+        chain = []
+        visited = set()
+        current = self
+        while current is not None:
+            node_identifier = id(current)
+            if node_identifier in visited:
+                raise ValueError("Circular path specification parent reference.")
+            visited.add(node_identifier)
+            chain.append(current)
+            current = getattr(current, "parent", None)
 
-            if attribute_name == "parent":
-                attribute_value = attribute_value.CopyToDict()
+        parent_dict = None
+        for node in reversed(chain):
+            node_dict = {}
+            for attribute_name, attribute_value in node.__dict__.items():
+                if attribute_value is None:
+                    continue
 
-            path_spec_dict[attribute_name] = attribute_value
+                if attribute_name == "parent":
+                    node_dict["parent"] = parent_dict
+                else:
+                    node_dict[attribute_name] = attribute_value
 
-        return path_spec_dict
+            parent_dict = node_dict
+
+        return parent_dict
 
     def HasParent(self):
         """Determines if the path specification has a parent.
@@ -137,3 +222,29 @@ class PathSpec:
           bool: True if the path specification is the root of a volume system.
         """
         return self.IsVolumeSystem() and getattr(self, "location", None) == "/"
+
+
+class ParentOnlyPathSpec(PathSpec):
+    """Base class for path specifications that only require a parent."""
+
+    def __init__(self, parent=None, **kwargs):
+        """Initializes a path specification.
+
+        Args:
+          parent (Optional[PathSpec]): parent path specification.
+
+        Raises:
+          ValueError: when parent is not set.
+        """
+        if not parent:
+            raise ValueError("Missing parent value.")
+
+        super().__init__(parent=parent, **kwargs)
+
+    def GetOwnComparableKey(self):
+        """Retrieves a collision-resistant key for this path spec level only.
+
+        Returns:
+          tuple[str, None]: type indicator and None.
+        """
+        return (self.type_indicator, None)

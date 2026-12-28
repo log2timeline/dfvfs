@@ -5,17 +5,8 @@ from dfvfs.volume import factory
 from dfvfs.volume import volume_system
 
 
-class LVMVolume(volume_system.Volume):
+class LVMVolume(volume_system.FileEntryVolume):
     """Volume that uses pyvslvm."""
-
-    def __init__(self, file_entry):
-        """Initializes a LVM volume.
-
-        Args:
-          file_entry (LVMFileEntry): a LVM file entry.
-        """
-        super().__init__(file_entry.name)
-        self._file_entry = file_entry
 
     def _Parse(self):
         """Extracts attributes and extents from the volume."""
@@ -40,13 +31,7 @@ class LVMVolumeSystem(volume_system.VolumeSystem):
 
     VOLUME_IDENTIFIER_PREFIX = "lvm"
 
-    def _Parse(self):
-        """Extracts sections and volumes from the volume system."""
-        root_file_entry = self._file_system.GetRootFileEntry()
-
-        for sub_file_entry in root_file_entry.sub_file_entries:
-            volume = LVMVolume(sub_file_entry)
-            self._AddVolume(volume)
+    _VOLUME_CLASS = LVMVolume
 
 
 factory.Factory.RegisterVolumeSystem(LVMVolumeSystem)

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """The Keramics directory implementation."""
 
 from dfvfs.lib import errors
@@ -32,7 +31,22 @@ class KeramicsDirectory(directory.Directory):
         Raises:
           BackEndError: if the sub file entries cannot be retrieved.
         """
+        for path_spec, _ in self.GetEntriesWithFileEntries():
+            yield path_spec
+
+    def GetEntriesWithFileEntries(self):
+        """Retrieves directory entries paired with their native file entries.
+
+        Yields:
+          tuple[KeramicsPathSpec, pykeramics.VfsFileEntry]: path specification
+              and native Keramics file entry.
+
+        Raises:
+          BackEndError: if the sub file entries cannot be retrieved.
+        """
         pykeramics_location = getattr(self.path_spec, "location", None)
+        if pykeramics_location is None:
+            return
 
         try:
             number_of_sub_file_entries = (
@@ -57,4 +71,7 @@ class KeramicsDirectory(directory.Directory):
             sub_file_entry_location = pykeramics_location.new_with_parent(
                 sub_file_entry_path
             )
-            yield keramics_path_spec.KeramicsPathSpec(location=sub_file_entry_location)
+            path_spec = keramics_path_spec.KeramicsPathSpec(
+                location=sub_file_entry_location
+            )
+            yield path_spec, sub_file_entry

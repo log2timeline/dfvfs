@@ -42,6 +42,12 @@ class MountPointManagerTest(shared_test_lib.BaseTestCase):
             mount_point_path_spec = manager.MountPointManager.GetMountPoint("D")
             self.assertIsNone(mount_point_path_spec)
 
+            with self.assertRaises(KeyError):
+                manager.MountPointManager.RegisterMountPoint("C", self._qcow_path_spec)
+
+            with self.assertRaises(KeyError):
+                manager.MountPointManager.DeregisterMountPoint("D")
+
         finally:
             manager.MountPointManager.DeregisterMountPoint("C")
 
