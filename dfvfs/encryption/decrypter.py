@@ -37,6 +37,19 @@ class Decrypter:
           tuple[bytes, bytes]: decrypted data and remaining encrypted data.
         """
 
+    # pylint: disable=redundant-returns-doc,unused-argument
+    def GetDecryptedSize(self, encrypted_size):
+        """Determines the decrypted byte size for an encrypted stream size.
+
+        Args:
+          encrypted_size (int): size of the encrypted stream in bytes.
+
+        Returns:
+          int: decrypted stream size in bytes, or None if it cannot be
+              determined without decrypting the stream.
+        """
+        return None
+
 
 class BlockCipherDecrypter(Decrypter):
     """Base decrypter for block ciphers supporting CBC and ECB modes."""
@@ -148,3 +161,14 @@ class BlockCipherDecrypter(Decrypter):
                 decrypted_data = self._DecryptECB(full_blocks)
 
         return decrypted_data, remaining_encrypted_data
+
+    def GetDecryptedSize(self, encrypted_size):
+        """Determines the decrypted byte size for an encrypted stream size.
+
+        Args:
+          encrypted_size (int): size of the encrypted stream in bytes.
+
+        Returns:
+          int: decrypted stream size in bytes.
+        """
+        return (encrypted_size // self._BLOCK_SIZE) * self._BLOCK_SIZE

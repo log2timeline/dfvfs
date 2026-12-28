@@ -204,7 +204,7 @@ class APFSFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(stat_attribute.device_number)
         self.assertEqual(stat_attribute.group_identifier, 99)
         self.assertEqual(stat_attribute.inode_number, 19)
-        self.assertEqual(stat_attribute.mode, 0o100644)
+        self.assertEqual(stat_attribute.mode, 0o644)
         self.assertEqual(stat_attribute.number_of_links, 1)
         self.assertEqual(stat_attribute.owner_identifier, 99)
         self.assertEqual(stat_attribute.size, 22)

@@ -23,7 +23,11 @@ def EWFGlobPathSpec(file_system, path_spec):
     parent_path_spec = path_spec.parent
 
     parent_location = getattr(parent_path_spec, "location", None)
-    if not parent_location:
+    if (
+        not isinstance(parent_location, str)
+        or not parent_location
+        or "\x00" in parent_location
+    ):
         raise errors.PathSpecError(
             "Unsupported parent path specification without location."
         )

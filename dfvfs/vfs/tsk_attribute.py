@@ -80,6 +80,8 @@ class TSKExtendedAttribute(TSKAttribute):
     # because they are part of the file-like object interface.
     # pylint: disable=invalid-name
 
+    _MAXIMUM_READ_CHUNK_SIZE = 16 * 1024 * 1024
+
     def read(self, size=None):
         """Reads a byte string from the file input/output (IO) object.
 
@@ -102,11 +104,29 @@ class TSKExtendedAttribute(TSKAttribute):
         if size is None or size < 0 or self._current_offset + size > self._size:
             size = self._size - self._current_offset
 
-        data = self._tsk_file.read_random(
-            self._current_offset, size, self._attribute_type, self._identifier
-        )
-        self._current_offset += len(data)
-        return data
+        if size <= self._MAXIMUM_READ_CHUNK_SIZE:
+            data = self._tsk_file.read_random(
+                self._current_offset, size, self._attribute_type, self._identifier
+            )
+            self._current_offset += len(data)
+            return data
+
+        data_chunks = []
+        offset = self._current_offset
+        remaining = size
+        while remaining > 0:
+            chunk_size = min(remaining, self._MAXIMUM_READ_CHUNK_SIZE)
+            chunk = self._tsk_file.read_random(
+                offset, chunk_size, self._attribute_type, self._identifier
+            )
+            if not chunk:
+                break
+            data_chunks.append(chunk)
+            offset += len(chunk)
+            remaining -= len(chunk)
+
+        self._current_offset = offset
+        return b"".join(data_chunks)
 
     def seek(self, offset, whence=os.SEEK_SET):
         """Seeks to an offset within the file input/output (IO) object.

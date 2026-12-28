@@ -58,6 +58,8 @@ def GetExtentsFromLibyalObject(
         )
         if extent_flags & 0x1:
             extent_type = definitions.EXTENT_TYPE_SPARSE
+        elif extent_flags & 0x2:
+            extent_type = definitions.EXTENT_TYPE_COMPRESSED
         else:
             extent_type = allocated_extent_type
 

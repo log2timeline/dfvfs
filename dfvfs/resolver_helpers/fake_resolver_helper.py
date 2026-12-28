@@ -11,7 +11,7 @@ class FakeResolverHelper(resolver_helper.ResolverHelper):
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_FAKE
 
     # The fake file system resolver has no implementation and
-    # should raise RuntimeError.
+    # should raise NotSupported.
 
 
 manager.ResolverHelperManager.RegisterHelper(FakeResolverHelper())

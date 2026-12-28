@@ -11,30 +11,8 @@ class GPTResolverHelper(resolver_helper.ResolverHelper):
     """GUID Partition Table (GPT) resolver helper."""
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_GPT
-
-    def NewFileObject(self, resolver_context, path_spec):
-        """Creates a new file input/output (IO) object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileIO: file input/output (IO) object.
-        """
-        return gpt_file_io.GPTFile(resolver_context, path_spec)
-
-    def NewFileSystem(self, resolver_context, path_spec):
-        """Creates a new file system object.
-
-        Args:
-          resolver_context (Context): resolver context.
-          path_spec (PathSpec): a path specification.
-
-        Returns:
-          FileSystem: file system.
-        """
-        return gpt_file_system.GPTFileSystem(resolver_context, path_spec)
+    _FILE_OBJECT_CLASS = gpt_file_io.GPTFile
+    _FILE_SYSTEM_CLASS = gpt_file_system.GPTFileSystem
 
 
 manager.ResolverHelperManager.RegisterHelper(GPTResolverHelper())

@@ -17,6 +17,8 @@ class HFSFileSystem(file_system.FileSystem):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_HFS
 
+    _MAXIMUM_IDENTIFIER = 0xFFFFFFFF
+
     def __init__(self, resolver_context, path_spec):
         """Initializes an HFS file system.
 
@@ -34,7 +36,9 @@ class HFSFileSystem(file_system.FileSystem):
         Raises:
           OSError: if the close failed.
         """
-        self._fshfs_volume = None
+        if self._fshfs_volume is not None:
+            self._fshfs_volume.close()
+            self._fshfs_volume = None
         self._file_object = None
 
     def _Open(self, mode="rb"):
@@ -82,8 +86,12 @@ class HFSFileSystem(file_system.FileSystem):
 
         try:
             if location is not None:
+                if not self._IsValidLocation(location):
+                    return False
                 fshfs_file_entry = self._fshfs_volume.get_file_entry_by_path(location)
             elif identifier is not None:
+                if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                    return False
                 fshfs_file_entry = self._fshfs_volume.get_file_entry_by_identifier(
                     identifier
                 )
@@ -112,12 +120,15 @@ class HFSFileSystem(file_system.FileSystem):
         identifier = getattr(path_spec, "identifier", None)
 
         if location is not None:
+            if not self._IsValidLocation(location):
+                return None
             is_root = location == self.LOCATION_ROOT
+        elif identifier is not None:
+            if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                return None
+            is_root = identifier == self.ROOT_DIRECTORY_IDENTIFIER_NUMBER
         else:
-            is_root = (
-                identifier is not None
-                and identifier == self.ROOT_DIRECTORY_IDENTIFIER_NUMBER
-            )
+            is_root = False
 
         if is_root:
             try:
@@ -140,6 +151,8 @@ class HFSFileSystem(file_system.FileSystem):
             if location is not None:
                 fshfs_file_entry = self._fshfs_volume.get_file_entry_by_path(location)
             elif identifier is not None:
+                if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                    return None
                 fshfs_file_entry = self._fshfs_volume.get_file_entry_by_identifier(
                     identifier
                 )
@@ -173,8 +186,12 @@ class HFSFileSystem(file_system.FileSystem):
         identifier = getattr(path_spec, "identifier", None)
 
         if location is not None:
+            if not self._IsValidLocation(location):
+                return None
             fshfs_file_entry = self._fshfs_volume.get_file_entry_by_path(location)
         elif identifier is not None:
+            if not self._IsValidIdentifier(identifier, self._MAXIMUM_IDENTIFIER):
+                return None
             fshfs_file_entry = self._fshfs_volume.get_file_entry_by_identifier(
                 identifier
             )

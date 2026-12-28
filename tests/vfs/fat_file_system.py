@@ -71,7 +71,7 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         )
         file_system._directories_cache.clear()
         file_system._fsfat_volume = types.SimpleNamespace(
-            get_file_entry_by_path=lambda location: directory
+            close=lambda: None, get_file_entry_by_path=lambda location: directory
         )
         _, sub_file_entry_indexes = file_system._GetDirectoryByLocation("\\")
         self.assertEqual(sub_file_entry_indexes, {"file1": 1, "file2": 2})
@@ -161,6 +161,22 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         result = file_system.FileEntryExistsByPathSpec(path_spec)
         self.assertFalse(result)
 
+        for bad_identifier in (
+            -1,
+            False,
+            True,
+            float(file_system._root_directory_identifier),
+            (1 << 64) + self._IDENTIFIER_PASSWORDS_TXT,
+        ):
+            bad_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAT,
+                identifier=bad_identifier,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(bad_spec))
+            self.assertIsNone(file_system.GetFATFileEntryByPathSpec(bad_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = fat_file_system.FATFileSystem(
@@ -201,14 +217,18 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(file_entry)
 
         # Missing location paired with root identifier returns None.
-        missing_with_root_id = path_spec_factory.Factory.NewPathSpec(
+        missing_with_root_identifier = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_FAT,
             identifier=file_system._root_directory_identifier,
             location="\\bogus.txt",
             parent=self._raw_path_spec,
         )
-        self.assertFalse(file_system.FileEntryExistsByPathSpec(missing_with_root_id))
-        self.assertIsNone(file_system.GetFileEntryByPathSpec(missing_with_root_id))
+        self.assertFalse(
+            file_system.FileEntryExistsByPathSpec(missing_with_root_identifier)
+        )
+        self.assertIsNone(
+            file_system.GetFileEntryByPathSpec(missing_with_root_identifier)
+        )
 
     # TODO: add tests for GetFATFileEntryByPathSpec function.
 

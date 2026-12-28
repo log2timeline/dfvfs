@@ -573,7 +573,7 @@ class WindowsVersion2FixedVHDIFileTest(test_lib.WindowsNTFSImageFileTestCase):
                 fake_path_spec.FakePathSpec(location="/child.vhd"),
                 chain_vhdi,
             )
-            self.assertEqual(len(closed_file._parent_vhdi_files), 2)
+            self.assertEqual(len(closed_file._parent_files), 2)
 
             # Verify 3-level chain closes child -> mid -> base in order.
             close_order = []
@@ -591,7 +591,7 @@ class WindowsVersion2FixedVHDIFileTest(test_lib.WindowsNTFSImageFileTestCase):
                     close_order.append(self._label)
 
             closed_file._file_object = _TrackingVHDI("child")
-            closed_file._parent_vhdi_files = [
+            closed_file._parent_files = [
                 _TrackingVHDI("mid"),
                 _TrackingVHDI("base"),
             ]
