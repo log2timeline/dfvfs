@@ -284,7 +284,23 @@ class TSKFileEntryTestExt2(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
 
         extents = file_entry.GetExtents()
-        self.assertEqual(len(extents), 0)
+        self.assertEqual(len(extents), 1)
+        self.assertEqual(
+            extents[0].extent_type, definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+        )
+        self.assertEqual(extents[0].offset, 166912)
+        self.assertEqual(extents[0].size, 1024)
+
+        # Inline fast symbolic link has no on-disk extents.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            inode=self._INODE_A_LINK,
+            location="/a_link",
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(len(file_entry.GetExtents()), 0)
 
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
@@ -1205,6 +1221,21 @@ class TSKFileEntryTestHFSPlus(shared_test_lib.BaseTestCase):
         extents = file_entry.GetExtents()
         self.assertEqual(len(extents), 0)
 
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            inode=self._INODE_A_LINK,
+            location="/a_link",
+            parent=self._raw_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+
+        extents = file_entry.GetExtents()
+        self.assertEqual(len(extents), 1)
+        self.assertEqual(extents[0].extent_type, definitions.EXTENT_TYPE_SYMBOLIC_LINK)
+        self.assertEqual(extents[0].offset, 1134592)
+        self.assertEqual(extents[0].size, 4096)
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -1724,7 +1755,12 @@ class TSKFileEntryTestISO9660(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
 
         extents = file_entry.GetExtents()
-        self.assertEqual(len(extents), 0)
+        self.assertEqual(len(extents), 1)
+        self.assertEqual(
+            extents[0].extent_type, definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+        )
+        self.assertEqual(extents[0].offset, 49152)
+        self.assertEqual(extents[0].size, 2048)
 
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
@@ -2318,6 +2354,17 @@ class TSKFileEntryTestNTFS(shared_test_lib.BaseTestCase):
         extents = file_entry.GetExtents()
         self.assertEqual(len(extents), 0)
 
+        # Root directory has a non-resident $INDEX_ALLOCATION ($I30) attribute.
+        root_entry = self._file_system.GetRootFileEntry()
+        self.assertIsNotNone(root_entry)
+        extents = root_entry.GetExtents()
+        self.assertEqual(len(extents), 1)
+        self.assertEqual(
+            extents[0].extent_type, definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+        )
+        self.assertEqual(extents[0].offset, 544768)
+        self.assertEqual(extents[0].size, 4096)
+
     def testGetFileObjectPathSpec(self):
         """Tests the path specification used by the GetFileObject function."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
@@ -2640,7 +2687,23 @@ class TSKFileEntryTestUfs1(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
 
         extents = file_entry.GetExtents()
-        self.assertEqual(len(extents), 0)
+        self.assertEqual(len(extents), 1)
+        self.assertEqual(
+            extents[0].extent_type, definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+        )
+        self.assertEqual(extents[0].offset, 4161536)
+        self.assertEqual(extents[0].size, 4096)
+
+        # Inline fast symbolic link has no on-disk extents.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK,
+            inode=self._INODE_A_LINK,
+            location="/a_link",
+            parent=self._tsk_partition_path_spec,
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(len(file_entry.GetExtents()), 0)
 
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""

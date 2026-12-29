@@ -230,6 +230,41 @@ class TSKPartitionFileEntryTestAPM(shared_test_lib.BaseTestCase):
         data_stream = file_entry.GetDataStream("bogus")
         self.assertIsNone(data_stream)
 
+    def testGetExtents(self):
+        """Tests the GetExtents function for data and metadata parts."""
+        # Slot 002 on apm.dmg is the APM partition table (TSK_VS_PART_FLAG_META).
+        meta_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK_PARTITION,
+            part_index=2,
+            parent=self._os_path_spec,
+        )
+        meta_entry = self._file_system.GetFileEntryByPathSpec(meta_path_spec)
+        self.assertIsNotNone(meta_entry)
+        meta_extents = meta_entry.GetExtents()
+        self.assertEqual(len(meta_extents), 1)
+        self.assertEqual(
+            meta_extents[0].extent_type, definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA
+        )
+        self.assertEqual(meta_extents[0].offset, 512)
+        self.assertEqual(meta_extents[0].size, 3 * 512)
+
+        # Slot 003 (/p1) is the allocated HFS data partition.
+        data_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK_PARTITION,
+            location="/p1",
+            parent=self._os_path_spec,
+        )
+        data_entry = self._file_system.GetFileEntryByPathSpec(data_path_spec)
+        self.assertIsNotNone(data_entry)
+        data_extents = data_entry.GetExtents()
+        self.assertEqual(len(data_extents), 1)
+        self.assertEqual(data_extents[0].extent_type, definitions.EXTENT_TYPE_DATA)
+        self.assertEqual(data_extents[0].offset, 64 * 512)
+        self.assertEqual(data_extents[0].size, 8112 * 512)
+
+        root_entry = self._file_system.GetRootFileEntry()
+        self.assertEqual(root_entry.GetExtents(), [])
+
 
 class TSKPartitionFileEntryTestBSDDisklabel(shared_test_lib.BaseTestCase):
     """TSK partition file entry tests on BSD disklabel."""

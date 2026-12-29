@@ -4,6 +4,7 @@ from dfvfs.lib import apm_helper
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.vfs import apm_directory
+from dfvfs.vfs import extent
 from dfvfs.vfs import file_entry
 
 
@@ -104,6 +105,23 @@ class APMFileEntry(file_entry.FileEntry):
             return None
 
         return self._vsapm_partition.size
+
+    def GetExtents(self):
+        """Retrieves the extents.
+
+        Returns:
+          list[Extent]: the extents.
+        """
+        if self._vsapm_partition is None:
+            return []
+
+        return [
+            extent.Extent(
+                extent_type=definitions.EXTENT_TYPE_DATA,
+                offset=self._vsapm_partition.volume_offset,
+                size=self._vsapm_partition.size,
+            )
+        ]
 
     def GetAPMPartition(self):
         """Retrieves the APM partition.
