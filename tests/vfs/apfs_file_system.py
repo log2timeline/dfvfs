@@ -260,6 +260,36 @@ class APFSFileSystemTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.BackEndError):
             file_system.GetFileEntryByPathSpec(location_path_spec)
 
+    def testTimestamps(self):
+        """Tests the modification_time and unmount_time properties."""
+        file_system = apfs_file_system.APFSFileSystem(
+            self._resolver_context, self._apfs_path_spec
+        )
+        file_system.Open()
+
+        # Synthetic volume object exposing APFS nanosecond timestamps.
+        file_system._fsapfs_volume = types.SimpleNamespace(
+            get_modification_time_as_integer=lambda: 1626962851000000000,
+            get_unmount_time_as_integer=lambda: 1626962852000000000,
+        )
+        self.assertIsNotNone(file_system.modification_time)
+        self.assertEqual(
+            file_system.modification_time.CopyToDateTimeStringISO8601(),
+            "2021-07-22T14:07:31.000000000+00:00",
+        )
+        self.assertIsNotNone(file_system.unmount_time)
+        self.assertEqual(
+            file_system.unmount_time.CopyToDateTimeStringISO8601(),
+            "2021-07-22T14:07:32.000000000+00:00",
+        )
+
+        # Unset (0) and missing getters return None.
+        file_system._fsapfs_volume = types.SimpleNamespace(
+            get_modification_time_as_integer=lambda: 0
+        )
+        self.assertIsNone(file_system.modification_time)
+        self.assertIsNone(file_system.unmount_time)
+
 
 if __name__ == "__main__":
     unittest.main()

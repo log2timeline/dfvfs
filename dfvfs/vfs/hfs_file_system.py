@@ -1,5 +1,7 @@
 """The HFS file system implementation."""
 
+from dfdatetime import hfs_time as dfdatetime_hfs_time
+
 import pyfshfs
 
 from dfvfs.lib import definitions
@@ -65,6 +67,46 @@ class HFSFileSystem(file_system.FileSystem):
 
         self._file_object = file_object
         self._fshfs_volume = fshfs_volume
+
+    @property
+    def backup_time(self):
+        """dfdatetime.DateTimeValues: backup time or None if not available."""
+        # shortcut: returns None until pyfshfs exposes volume backup time.
+        return self._GetVolumeDateTimeValue(
+            self._fshfs_volume,
+            ("get_backup_time_as_integer",),
+            dfdatetime_hfs_time.HFSTime,
+        )
+
+    @property
+    def creation_time(self):
+        """dfdatetime.DateTimeValues: creation time or None if not available."""
+        # shortcut: returns None until pyfshfs exposes volume creation time.
+        return self._GetVolumeDateTimeValue(
+            self._fshfs_volume,
+            ("get_creation_time_as_integer",),
+            dfdatetime_hfs_time.HFSTime,
+        )
+
+    @property
+    def last_checked_time(self):
+        """dfdatetime.DateTimeValues: last checked time or None if not available."""
+        # shortcut: returns None until pyfshfs exposes volume checked time.
+        return self._GetVolumeDateTimeValue(
+            self._fshfs_volume,
+            ("get_checked_time_as_integer", "get_last_checked_time_as_integer"),
+            dfdatetime_hfs_time.HFSTime,
+        )
+
+    @property
+    def modification_time(self):
+        """dfdatetime.DateTimeValues: modification time or None if not available."""
+        # shortcut: returns None until pyfshfs exposes volume modification time.
+        return self._GetVolumeDateTimeValue(
+            self._fshfs_volume,
+            ("get_modification_time_as_integer",),
+            dfdatetime_hfs_time.HFSTime,
+        )
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.

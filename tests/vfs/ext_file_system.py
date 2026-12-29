@@ -199,6 +199,40 @@ class EXTFileSystemTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.BackEndError):
             file_system.GetFileEntryByPathSpec(location_path_spec)
 
+    def testTimestamps(self):
+        """Tests the EXT volume timestamp properties."""
+        file_system = ext_file_system.EXTFileSystem(
+            self._resolver_context, self._ext_path_spec
+        )
+        file_system.Open()
+
+        self.assertIsNotNone(file_system.last_mount_time)
+        self.assertEqual(
+            file_system.last_mount_time.CopyToDateTimeStringISO8601(),
+            "2021-07-22T14:07:31+00:00",
+        )
+        self.assertIsNotNone(file_system.last_written_time)
+        self.assertEqual(
+            file_system.last_written_time.CopyToDateTimeStringISO8601(),
+            "2021-07-22T14:07:32+00:00",
+        )
+        self.assertIsNotNone(file_system.modification_time)
+        self.assertEqual(
+            file_system.modification_time.CopyToDateTimeStringISO8601(),
+            "2021-07-22T14:07:32+00:00",
+        )
+
+        # Synthetic volume exposing last consistency check time.
+        file_system._fsext_volume = types.SimpleNamespace(
+            get_last_consistency_check_time_as_integer=lambda: 1626962850,
+            close=lambda: None,
+        )
+        self.assertIsNotNone(file_system.last_checked_time)
+        self.assertEqual(
+            file_system.last_checked_time.CopyToDateTimeStringISO8601(),
+            "2021-07-22T14:07:30+00:00",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

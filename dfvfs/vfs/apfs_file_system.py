@@ -1,5 +1,7 @@
 """The APFS file system implementation."""
 
+from dfdatetime import apfs_time as dfdatetime_apfs_time
+
 from dfvfs.lib import apfs_helper
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
@@ -82,6 +84,26 @@ class APFSFileSystem(file_system.FileSystem):
 
         self._apfs_container_file_system = apfs_container_file_system
         self._fsapfs_volume = fsapfs_volume
+
+    @property
+    def modification_time(self):
+        """dfdatetime.DateTimeValues: modification time or None if not available."""
+        # shortcut: returns None until pyfsapfs exposes volume modification time.
+        return self._GetVolumeDateTimeValue(
+            self._fsapfs_volume,
+            ("get_modification_time_as_integer",),
+            dfdatetime_apfs_time.APFSTime,
+        )
+
+    @property
+    def unmount_time(self):
+        """dfdatetime.DateTimeValues: unmount time or None if not available."""
+        # shortcut: returns None until pyfsapfs exposes volume unmount time.
+        return self._GetVolumeDateTimeValue(
+            self._fsapfs_volume,
+            ("get_unmount_time_as_integer",),
+            dfdatetime_apfs_time.APFSTime,
+        )
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.

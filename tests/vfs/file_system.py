@@ -241,6 +241,20 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
         self.assertEqual(file_system_no_path_spec.DirnamePath("//file.txt"), "")
         self.assertEqual(file_system_no_path_spec.DirnamePath("/dir//file.txt"), "/dir")
 
+    def testTimestampProperties(self):
+        """Tests the default volume timestamp properties."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_FAKE, location="/"
+        )
+        test_file_system = TestFileSystem(self._resolver_context, path_spec)
+        self.assertIsNone(test_file_system.backup_time)
+        self.assertIsNone(test_file_system.creation_time)
+        self.assertIsNone(test_file_system.last_checked_time)
+        self.assertIsNone(test_file_system.last_mount_time)
+        self.assertIsNone(test_file_system.last_written_time)
+        self.assertIsNone(test_file_system.modification_time)
+        self.assertIsNone(test_file_system.unmount_time)
+
 
 if __name__ == "__main__":
     unittest.main()
