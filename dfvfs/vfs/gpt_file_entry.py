@@ -2,6 +2,7 @@
 
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
+from dfvfs.vfs import extent
 from dfvfs.vfs import file_entry
 from dfvfs.vfs import gpt_directory
 
@@ -115,6 +116,23 @@ class GPTFileEntry(file_entry.FileEntry):
             return None
 
         return self._vsgpt_partition.size
+
+    def GetExtents(self):
+        """Retrieves the extents.
+
+        Returns:
+          list[Extent]: the extents.
+        """
+        if self._vsgpt_partition is None:
+            return []
+
+        return [
+            extent.Extent(
+                extent_type=definitions.EXTENT_TYPE_DATA,
+                offset=self._vsgpt_partition.volume_offset,
+                size=self._vsgpt_partition.size,
+            )
+        ]
 
     def GetGPTPartition(self):
         """Retrieves the GPT partition.

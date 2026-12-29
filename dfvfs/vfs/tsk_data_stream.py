@@ -8,12 +8,16 @@ from dfvfs.vfs import data_stream
 from dfvfs.vfs import extent
 
 
-def GetTSKAttributeExtents(file_system, tsk_attribute):
+def GetTSKAttributeExtents(
+    file_system, tsk_attribute, allocated_extent_type=definitions.EXTENT_TYPE_DATA
+):
     """Retrieves the extents of a TSK file system attribute.
 
     Args:
       file_system (TSKFileSystem): TSK file system.
       tsk_attribute (pytsk3.Attribute): TSK attribute.
+      allocated_extent_type (Optional[str]): extent type for non-sparse,
+          non-compressed extents.
 
     Returns:
       list[Extent]: extents of the TSK attribute.
@@ -49,7 +53,7 @@ def GetTSKAttributeExtents(file_system, tsk_attribute):
         elif is_compressed:
             extent_type = definitions.EXTENT_TYPE_COMPRESSED
         else:
-            extent_type = definitions.EXTENT_TYPE_DATA
+            extent_type = allocated_extent_type
 
         extent_offset = tsk_attr_run.addr * block_size
         extent_size = tsk_attr_run.len

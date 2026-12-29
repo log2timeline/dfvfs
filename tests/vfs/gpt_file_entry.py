@@ -95,6 +95,23 @@ class GPTFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.size, 65536)
 
+    def testGetExtents(self):
+        """Tests the GetExtents function."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_GPT, entry_index=0, parent=self._raw_path_spec
+        )
+        file_entry = self._file_system.GetFileEntryByPathSpec(path_spec)
+        self.assertIsNotNone(file_entry)
+
+        extents = file_entry.GetExtents()
+        self.assertEqual(len(extents), 1)
+        self.assertEqual(extents[0].extent_type, definitions.EXTENT_TYPE_DATA)
+        self.assertEqual(extents[0].offset, 1048576)
+        self.assertEqual(extents[0].size, 65536)
+
+        root_entry = self._file_system.GetRootFileEntry()
+        self.assertEqual(root_entry.GetExtents(), [])
+
     # TODO: test GetGPTPartition
 
     def testGetParentFileEntry(self):

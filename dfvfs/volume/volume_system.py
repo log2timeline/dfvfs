@@ -2,8 +2,10 @@
 
 import abc
 
+from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.resolver import resolver
+from dfvfs.vfs import extent
 
 
 class VolumeAttribute:
@@ -26,6 +28,7 @@ class VolumeExtent:
 
     EXTENT_TYPE_DATA = 0
     EXTENT_TYPE_SPARSE = 1
+    EXTENT_TYPE_METADATA = 2
 
     def __init__(self, offset, size, extent_type=EXTENT_TYPE_DATA):
         """Initializes a volume extent.
@@ -281,6 +284,23 @@ class VolumeSystem:
         """
         self._EnsureParsed()
         return iter(self._volumes.values())
+
+    def GetMetadataExtents(self):
+        """Retrieves the volume system metadata extents.
+
+        Returns:
+          list[Extent]: volume system metadata extents.
+        """
+        self._EnsureParsed()
+        return [
+            extent.Extent(
+                extent_type=definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA,
+                offset=section.offset,
+                size=section.size,
+            )
+            for section in self._sections
+            if section.extent_type == VolumeExtent.EXTENT_TYPE_METADATA
+        ]
 
     def GetSectionByIndex(self, section_index):
         """Retrieves a specific section based on the index.

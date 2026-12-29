@@ -187,6 +187,28 @@ class NTFSFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(file_entry)
         self.assertEqual(file_entry.name, "")
 
+    def testGetMetadataExtents(self):
+        """Tests the GetMetadataExtents function."""
+        file_system = ntfs_file_system.NTFSFileSystem(
+            self._resolver_context, self._ntfs_path_spec
+        )
+        file_system.Open()
+
+        metadata_extents = file_system.GetMetadataExtents()
+        self.assertTrue(metadata_extents)
+        self.assertTrue(
+            all(
+                entry_extent.extent_type == definitions.EXTENT_TYPE_FILE_SYSTEM_METADATA
+                for entry_extent in metadata_extents
+            )
+        )
+        offsets_and_sizes = {
+            (entry_extent.offset, entry_extent.size)
+            for entry_extent in metadata_extents
+        }
+        self.assertIn((0, 8192), offsets_and_sizes)
+        self.assertIn((16384, 77824), offsets_and_sizes)
+
     def testErrorBranches(self):
         """Tests NTFSFileSystem error handling."""
         file_system = ntfs_file_system.NTFSFileSystem(

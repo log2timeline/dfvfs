@@ -6,6 +6,7 @@ from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import ntfs_path_spec
 from dfvfs.resolver import resolver
+from dfvfs.vfs import extent
 from dfvfs.vfs import file_system
 from dfvfs.vfs import ntfs_file_entry
 
@@ -21,6 +22,16 @@ class NTFSFileSystem(file_system.FileSystem):
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_NTFS
 
     _MAXIMUM_MFT_ENTRY = 0x7FFFFFFF
+
+    _METADATA_FILE_LOCATIONS = (
+        "\\$MFT",
+        "\\$MFTMirr",
+        "\\$LogFile",
+        "\\$Bitmap",
+        "\\$Boot",
+        "\\$AttrDef",
+        "\\$UpCase",
+    )
 
     def __init__(self, resolver_context, path_spec):
         """Initializes a file system object.
@@ -276,6 +287,37 @@ class NTFSFileSystem(file_system.FileSystem):
                 return None
 
         return fsntfs_file_entry
+
+    def GetMetadataExtents(self):
+        """Retrieves the file system metadata extents.
+
+        Returns:
+          list[Extent]: file system metadata extents.
+        """
+        extents = []
+        for location in self._METADATA_FILE_LOCATIONS:
+            path_spec = ntfs_path_spec.NTFSPathSpec(
+                location=location, parent=self._path_spec.parent
+            )
+            file_entry = self.GetFileEntryByPathSpec(path_spec)
+            if not file_entry:
+                continue
+
+            for file_extent in file_entry.GetExtents():
+                extent_type = (
+                    definitions.EXTENT_TYPE_FILE_SYSTEM_METADATA
+                    if file_extent.extent_type == definitions.EXTENT_TYPE_DATA
+                    else file_extent.extent_type
+                )
+                extents.append(
+                    extent.Extent(
+                        extent_type=extent_type,
+                        offset=file_extent.offset,
+                        size=file_extent.size,
+                    )
+                )
+
+        return extents
 
     def GetRootFileEntry(self):
         """Retrieves the root file entry.
