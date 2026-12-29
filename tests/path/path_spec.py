@@ -23,6 +23,23 @@ class TestPathSpec(path_spec.PathSpec):
         self.attribute = "MyAttribute"
 
 
+class NonComparablePathSpec(TestPathSpec):
+    """Path specification that does not support comparison for testing."""
+
+    # pylint: disable=redundant-returns-doc
+
+    def GetComparableTuple(self):
+        """Raises AssertionError when retrieving the comparable tuple.
+
+        Returns:
+          tuple: nested tuple representing this path specification.
+
+        Raises:
+          AssertionError: always, for testing.
+        """
+        raise AssertionError("GetComparableTuple should not be called.")
+
+
 class PathSpecTest(test_lib.PathSpecTestCase):
     """Tests for the VFS path specification interface."""
 
@@ -32,6 +49,22 @@ class PathSpecTest(test_lib.PathSpecTestCase):
         """Tests the __init__ function."""
         with self.assertRaises(ValueError):
             path_spec.PathSpec()
+
+    def testEqualAndHash(self):
+        """Tests the __eq__ and __hash__ functions."""
+        test_path_spec = TestPathSpec(parent=TestPathSpec())
+        same_path_spec = TestPathSpec(parent=TestPathSpec())
+        other_path_spec = TestPathSpec()
+
+        self.assertEqual(test_path_spec, same_path_spec)
+        self.assertEqual(hash(test_path_spec), hash(same_path_spec))
+        self.assertNotEqual(test_path_spec, other_path_spec)
+        self.assertNotEqual(test_path_spec, test_path_spec.comparable)
+
+        # Comparing a path specification with itself does not need the comparable.
+        test_path_spec = NonComparablePathSpec()
+
+        self.assertEqual(test_path_spec, test_path_spec)
 
     def testEqualityAndHashPreventNewlineCollision(self):
         """Tests __eq__ and __hash__ reject newline-injected comparable collisions."""

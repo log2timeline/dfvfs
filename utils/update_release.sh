@@ -26,8 +26,14 @@ dfvfs (${VERSION}-1) unstable; urgency=low
 EOT
 
 # Regenerate the supported formats documentation.
-# TODO: generate supported formats.
-# PYTHONPATH=. ./utils/export_supported_formats.py > docs/sources/Supported-formats.md
+SUPPORTED_FORMATS="docs/sources/Supported-formats.md"
+
+if ! PYTHONPATH=. ./utils/export_supported_formats.py > "${SUPPORTED_FORMATS}.tmp"
+then
+  rm -f "${SUPPORTED_FORMATS}.tmp"
+  exit 1
+fi
+mv "${SUPPORTED_FORMATS}.tmp" "${SUPPORTED_FORMATS}"
 
 # Regenerate the API documentation.
 tox -edocs

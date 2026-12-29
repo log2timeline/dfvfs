@@ -668,6 +668,23 @@ class OSFileTest(shared_test_lib.BaseTestCase):
                     mount_context.DeregisterMountPoint("DIRECT_RAW")
                     mount_context.DeregisterMountPoint("SYMLINK_MOUNT")
 
+    def testOpenReadBufferSize(self):
+        """Tests that OSFile opens regular files with the pinned read buffer size."""
+        test_path = self._GetTestFilePath(["ext2.raw"])
+        self._SkipIfPathNotExists(test_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=test_path
+        )
+        file_object = os_file_io.OSFile(self._resolver_context, path_spec)
+        file_object.Open()
+
+        self.assertEqual(len(file_object.read(1)), 1)
+        self.assertEqual(
+            file_object._file_object.raw.tell(), os_file_io.OSFile._READ_BUFFER_SIZE
+        )
+        self.assertEqual(os_file_io.OSFile._READ_BUFFER_SIZE, 4096)
+
 
 if __name__ == "__main__":
     unittest.main()
