@@ -118,6 +118,67 @@ class ZIPDirectoryTest(shared_test_lib.BaseTestCase):
         finally:
             resolver_context.Empty()
 
+    def testEntriesGeneratorUsesArchiveIndex(self):
+        """Tests that listing a directory does not scan the archive members."""
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, mode="w") as archive:
+            # Note that a/sub/ is defined after a file in the directory and that
+            # virtual/ and virtual/deep/ are not defined.
+            for name in (
+                "a/",
+                "a/b.txt",
+                "a/sub/c.txt",
+                "a/sub/",
+                "/lead/d.txt",
+                "e.txt",
+                "virtual/deep/f.txt",
+                "virtual/deep/g.txt",
+            ):
+                archive.writestr(name, b"")
+
+        parent_path_spec = fake_path_spec.FakePathSpec(location="/index.zip")
+        file_object = fake_file_io.FakeFile(
+            self._resolver_context, parent_path_spec, buffer.getvalue()
+        )
+        file_object.Open()
+        self._resolver_context.CacheFileObject(parent_path_spec, file_object)
+
+        root_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_ZIP, location="/", parent=parent_path_spec
+        )
+        file_system = zip_file_system.ZipFileSystem(
+            self._resolver_context, root_path_spec
+        )
+        file_system.Open()
+
+        def _RaiseOnScan(*_args, **_kwargs):
+            raise AssertionError("Unexpected scan of the archive members.")
+
+        zip_file = file_system.GetZipFile()
+        zip_file.infolist = _RaiseOnScan
+        zip_file.namelist = _RaiseOnScan
+
+        for location, expected_locations in (
+            ("/", ["/a/", "/lead/", "/e.txt", "/virtual/"]),
+            ("/a", ["/a/b.txt", "/a/sub/"]),
+            ("/a/", ["/a/b.txt", "/a/sub/"]),
+            ("/a/sub", ["/a/sub/c.txt"]),
+            ("/lead", ["/lead/d.txt"]),
+            ("/virtual", ["/virtual/deep/"]),
+            ("/virtual/deep/", ["/virtual/deep/f.txt", "/virtual/deep/g.txt"]),
+            ("/none", []),
+        ):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_ZIP,
+                location=location,
+                parent=parent_path_spec,
+            )
+            directory = zip_directory.ZIPDirectory(file_system, path_spec)
+            locations = [entry.location for entry in directory.entries]
+
+            with self.subTest(location=location):
+                self.assertEqual(locations, expected_locations)
+
 
 if __name__ == "__main__":
     unittest.main()

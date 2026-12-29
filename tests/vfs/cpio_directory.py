@@ -4,8 +4,10 @@
 import types
 import unittest
 
+from dfvfs.file_io import fake_file_io
 from dfvfs.lib import definitions
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dfvfs.resolver import context
 from dfvfs.vfs import cpio_directory
 from dfvfs.vfs import cpio_file_system
@@ -94,6 +96,68 @@ class CPIODirectoryTest(shared_test_lib.BaseTestCase):
         sub_directory = cpio_directory.CPIODirectory(fake_file_system, sub_path_spec)
         sub_locations = sorted(entry.location for entry in sub_directory.entries)
         self.assertEqual(sub_locations, ["/sub/b.txt", "/sub/nested"])
+
+    def testEntriesGeneratorUsesArchiveIndex(self):
+        """Tests that listing a directory does not scan the archive members."""
+
+        def _CreateNewcEntry(path, mode=0o100644):
+            """Creates a new ASCII (newc) CPIO archive entry without data."""
+            path_data = f"{path:s}\x00".encode("ascii")
+            values = [0, mode, 0, 0, 1, 0, 0, 0, 0, 0, 0, len(path_data), 0]
+            entry_data = b"070701" + b"".join(b"%08x" % value for value in values)
+            entry_data += path_data
+            return entry_data + bytes(-len(entry_data) % 4)
+
+        # Note that f/ and f/g/ are not defined.
+        file_data = b"".join(
+            [
+                _CreateNewcEntry("a", mode=0o040755),
+                _CreateNewcEntry("a/b.txt"),
+                _CreateNewcEntry("a/c.txt"),
+                _CreateNewcEntry("f/g/d.txt"),
+                _CreateNewcEntry("e.txt"),
+                _CreateNewcEntry("TRAILER!!!", mode=0),
+            ]
+        )
+        parent_path_spec = fake_path_spec.FakePathSpec(location="/index.cpio")
+        file_object = fake_file_io.FakeFile(
+            self._resolver_context, parent_path_spec, file_data
+        )
+        file_object.Open()
+        self._resolver_context.CacheFileObject(parent_path_spec, file_object)
+
+        root_path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_CPIO, location="/", parent=parent_path_spec
+        )
+        file_system = cpio_file_system.CPIOFileSystem(
+            self._resolver_context, root_path_spec
+        )
+        file_system.Open()
+
+        def _RaiseOnScan(*_args, **_kwargs):
+            raise AssertionError("Unexpected scan of the archive members.")
+
+        cpio_archive_file = file_system.GetCPIOArchiveFile()
+        cpio_archive_file.GetFileEntries = _RaiseOnScan
+
+        for location, expected_locations in (
+            ("/", ["/a", "/f", "/e.txt"]),
+            ("/a", ["/a/b.txt", "/a/c.txt"]),
+            ("/a/", ["/a/b.txt", "/a/c.txt"]),
+            ("/f", ["/f/g"]),
+            ("/f/g", ["/f/g/d.txt"]),
+            ("/none", []),
+        ):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_CPIO,
+                location=location,
+                parent=parent_path_spec,
+            )
+            directory = cpio_directory.CPIODirectory(file_system, path_spec)
+            locations = [entry.location for entry in directory.entries]
+
+            with self.subTest(location=location):
+                self.assertEqual(locations, expected_locations)
 
 
 if __name__ == "__main__":
