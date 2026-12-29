@@ -18,6 +18,9 @@ class OSFile(file_io.FileIO):
     # Maximum bytes passed per read() call to pysmdev (32-bit C int limit).
     _MAXIMUM_READ_CHUNK_SIZE = 16 * 1024 * 1024
 
+    # Pin read buffer size to avoid Python 3.14's 128 KiB default on random seeks.
+    _READ_BUFFER_SIZE = 4096
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
 
@@ -114,6 +117,7 @@ class OSFile(file_io.FileIO):
             self._file_object = open(
                 location,
                 mode="rb",
+                buffering=self._READ_BUFFER_SIZE,
             )
             self._size = stat_info.st_size
 
