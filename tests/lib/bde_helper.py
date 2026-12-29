@@ -163,6 +163,13 @@ class BDEHelperTest(shared_test_lib.BaseTestCase):
             result = bde_helper.BDEVolumeMatchesPathSpec(bde_volume, path_spec)
             self.assertFalse(result)
 
+            # Test with a location that is not a string.
+            path_spec = bde_path_spec.BDEPathSpec(
+                location=123, parent=test_fake_path_spec
+            )
+            result = bde_helper.BDEVolumeMatchesPathSpec(bde_volume, path_spec)
+            self.assertFalse(result)
+
         finally:
             bde_volume.close()
 

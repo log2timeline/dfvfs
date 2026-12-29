@@ -46,7 +46,7 @@ class BDEFileSystemTest(shared_test_lib.BaseTestCase):
 
     def testOpenWithNonMatchingLocation(self):
         """Test the open functionality with a location that does not match."""
-        for location in ("/bde2", "/bde{00000000-0000-0000-0000-000000000000}"):
+        for location in ("/bde2", "/bde{00000000-0000-0000-0000-000000000000}", 123):
             path_spec = path_spec_factory.Factory.NewPathSpec(
                 definitions.TYPE_INDICATOR_BDE,
                 location=location,
@@ -68,6 +68,33 @@ class BDEFileSystemTest(shared_test_lib.BaseTestCase):
             path_spec, resolver_context=self._resolver_context
         )
         self.assertIsNotNone(file_system.GetRootFileEntry())
+
+    def testOpenWithNonMatchingLocationAndCachedFileSystem(self):
+        """Test the open functionality with a cached file system."""
+        # Note that the resolver context only caches a file system as long as it is
+        # referenced.
+        file_systems = []
+        for location in (None, "/bde1", "/bde{b1454b16-2fe6-4668-a9fa-ad1e84ba88db}"):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_BDE,
+                location=location,
+                parent=self._bde_path_spec.parent,
+            )
+            file_system = resolver.Resolver.OpenFileSystem(
+                path_spec, resolver_context=self._resolver_context
+            )
+            self.assertIs(self._resolver_context.GetFileSystem(path_spec), file_system)
+            file_systems.append(file_system)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_BDE,
+            location="/bde{00000000-0000-0000-0000-000000000000}",
+            parent=self._bde_path_spec.parent,
+        )
+        with self.assertRaises(errors.PathSpecError):
+            resolver.Resolver.OpenFileSystem(
+                path_spec, resolver_context=self._resolver_context
+            )
 
     def testFileEntryExistsByPathSpec(self):
         """Test the file entry exists by path specification functionality."""

@@ -147,16 +147,18 @@ class BDEFileWithLocationTest(test_lib.FAT12ImageFileTestCase):
         self._TestOpenCloseLocation(file_object)
 
         # Try open with a path specification that has a non-matching location.
-        bde_path_spec = path_spec_factory.Factory.NewPathSpec(
-            definitions.TYPE_INDICATOR_BDE,
-            location="/bde{00000000-0000-0000-0000-000000000000}",
-            parent=self._os_path_spec,
-            password=self._BDE_PASSWORD,
-        )
-        file_object = bde_file_io.BDEFile(self._resolver_context, bde_path_spec)
+        for location in ("/bde{00000000-0000-0000-0000-000000000000}", 123):
+            bde_path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_BDE,
+                location=location,
+                parent=self._os_path_spec,
+                password=self._BDE_PASSWORD,
+            )
+            file_object = bde_file_io.BDEFile(self._resolver_context, bde_path_spec)
 
-        with self.assertRaises(errors.PathSpecError):
-            file_object.Open()
+            with self.subTest(location=location):
+                with self.assertRaises(errors.PathSpecError):
+                    file_object.Open()
 
 
 class BDEFileWithPathSpecCredentialsTest(test_lib.FAT12ImageFileTestCase):

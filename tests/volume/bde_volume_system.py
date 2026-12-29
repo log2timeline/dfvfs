@@ -6,6 +6,7 @@ import unittest
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.resolver import context
 from dfvfs.resolver import resolver
 from dfvfs.volume import bde_volume_system
 
@@ -101,6 +102,19 @@ class BDEVolumeSystemTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(errors.PathSpecError):
             volume_system.Open(bde_path_spec)
+
+        # Test with a file system of the BDE volume in the resolver context.
+        resolver_context = context.Context()
+        file_system = resolver.Resolver.OpenFileSystem(
+            path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_BDE, parent=self._os_path_spec
+            ),
+            resolver_context=resolver_context,
+        )
+        self.assertIsNotNone(file_system)
+
+        with self.assertRaises(errors.PathSpecError):
+            volume_system.Open(bde_path_spec, resolver_context=resolver_context)
 
     def testIterateVolumesNotOpened(self):
         """Test the iterate volumes functionality on a volume system not opened."""

@@ -121,7 +121,7 @@ def BDEVolumeMatchesPathSpec(bde_volume, path_spec):
     if location is None:
         return True
 
-    if not location.startswith(_BDE_LOCATION_PREFIX):
+    if not isinstance(location, str) or not location.startswith(_BDE_LOCATION_PREFIX):
         return False
 
     location_suffix = location[_BDE_LOCATION_PREFIX_LENGTH:]
