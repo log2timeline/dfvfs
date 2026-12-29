@@ -71,6 +71,18 @@ class LUKSDEHelperTest(shared_test_lib.BaseTestCase):
         volume = _FakeLUKSDEVolume(locked=False, unlock_result=False)
         self.assertTrue(luksde_helper.LUKSDEUnlockVolume(volume, path_spec, key_chain))
 
+        # Embedded NUL in password raises OSError on open and returns False on unlock.
+        key_chain.SetCredential(path_spec, "password", "bad\x00pass")
+        with self.assertRaises(OSError):
+            luksde_helper.LUKSDEOpenVolume(
+                _FakeLUKSDEVolume(), path_spec, sentinel, key_chain
+            )
+        self.assertFalse(
+            luksde_helper.LUKSDEUnlockVolume(
+                _FakeLUKSDEVolume(locked=True, unlock_result=True), path_spec, key_chain
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

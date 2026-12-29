@@ -22,8 +22,9 @@ class PHDIAnalyzerHelper(analyzer_helper.AnalyzerHelper):
         """
         format_specification = specification.FormatSpecification(self.type_indicator)
 
-        # PHDI descriptor file signature.
+        # PHDI descriptor file signature (LF and CRLF XML headers).
         format_specification.AddNewSignature(b"<Parallels_disk_image ", offset=0x27)
+        format_specification.AddNewSignature(b"<Parallels_disk_image ", offset=0x28)
 
         return format_specification
 

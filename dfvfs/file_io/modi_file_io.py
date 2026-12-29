@@ -10,6 +10,8 @@ from dfvfs.resolver import resolver
 class MODIFile(file_object_io.FileObjectIO):
     """File input/output (IO) object using pymodi."""
 
+    _SIZE_METHOD_NAME = "get_media_size"
+
     def __init__(self, resolver_context, path_spec):
         """Initializes a file input/output (IO) object.
 
@@ -50,17 +52,3 @@ class MODIFile(file_object_io.FileObjectIO):
         self._sub_file_objects.append(file_object)
 
         return modi_file
-
-    def get_size(self):
-        """Retrieves the size of the file-like object.
-
-        Returns:
-          int: size of the file-like object data.
-
-        Raises:
-          OSError: if the file-like object has not been opened.
-        """
-        if not self._is_open:
-            raise OSError("Not opened.")
-
-        return self._file_object.get_media_size()

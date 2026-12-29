@@ -130,7 +130,15 @@ class SplitEWFFileTest(test_lib.Ext2ImageFileTestCase):
         ewf_file = ewf_file_io.EWFFile(resolver_context, ewf_path_spec)
         ewf_file.Open()
         try:
-            self.assertGreater(ewf_file.get_size(), 0)
+            media_size = ewf_file.get_size()
+            self.assertGreater(media_size, 0)
+            # Direct read() and read(-1) normalize to remaining bytes.
+            ewf_file.seek(media_size - 16)
+            self.assertEqual(len(ewf_file.read()), 16)
+            ewf_file.seek(media_size - 8)
+            self.assertEqual(len(ewf_file.read(-1)), 8)
+            self.assertEqual(ewf_file.read(0), b"")
+            self.assertEqual(ewf_file.read(), b"")
         finally:
             ewf_file.close()
 

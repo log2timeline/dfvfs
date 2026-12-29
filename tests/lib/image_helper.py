@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the storage media image path resolution helpers."""
 
+import types
 import unittest
 
 from dfvfs.lib import definitions
@@ -55,6 +56,19 @@ class ImageHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertIsNone(image_helper.GetPathSpecIndex(path_spec, "entry_index", "/p"))
 
+        # >4300-digit suffixes and non-string locations return None safely.
+        huge_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_APM,
+            location="/p" + ("1" * 4301),
+            parent=parent_path_spec,
+        )
+        self.assertIsNone(image_helper.GetPathSpecIndex(huge_spec, "entry_index", "/p"))
+        self.assertIsNone(
+            image_helper.GetPathSpecIndex(
+                types.SimpleNamespace(location=123), "entry_index", "/p"
+            )
+        )
+
     def testNewSiblingPathSpec(self):
         """Tests the NewSiblingPathSpec function."""
         resolver_context = context.Context()
@@ -97,6 +111,13 @@ class ImageHelperTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(errors.PathSpecError):
             image_helper.NewSiblingPathSpec(file_system, tsk_spec)
+
+        with self.assertRaises(errors.PathSpecError):
+            image_helper.NewSiblingPathSpec(
+                file_system,
+                types.SimpleNamespace(location=object()),
+                sibling_filename="other.raw",
+            )
 
         # Windows UNC, extended-length, and drive paths preserve prefixes.
         class _WindowsFakeFileSystem(fake_file_system.FakeFileSystem):

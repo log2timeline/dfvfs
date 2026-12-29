@@ -178,6 +178,36 @@ class DataRangeTest(test_lib.SyslogTestCase):
         finally:
             closed_file.close()
 
+        # Huge (>= 2^63) range_offset and range_size clamp against parent size
+        # instead of raising OverflowError in seek/read.
+        huge_offset_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_DATA_RANGE,
+            parent=os_path_spec,
+            range_offset=1 << 63,
+            range_size=10,
+        )
+        huge_offset_file = data_range_io.DataRange(
+            self._resolver_context, huge_offset_spec
+        )
+        huge_offset_file.Open()
+        try:
+            self.assertEqual(huge_offset_file.read(1), b"")
+        finally:
+            huge_offset_file.close()
+
+        huge_size_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_DATA_RANGE,
+            parent=os_path_spec,
+            range_offset=0,
+            range_size=1 << 63,
+        )
+        huge_size_file = data_range_io.DataRange(self._resolver_context, huge_size_spec)
+        huge_size_file.Open()
+        try:
+            self.assertEqual(len(huge_size_file.read()), 116)
+        finally:
+            huge_size_file.close()
+
 
 if __name__ == "__main__":
     unittest.main()

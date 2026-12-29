@@ -30,6 +30,20 @@ class EncryptedStream(stream_io.TransformStream):
         """
         return self._ENCRYPTED_DATA_BUFFER_SIZE
 
+    def _GetStreamSize(self):
+        """Determines the total size of the decrypted output stream.
+
+        Returns:
+          int: output stream size in bytes.
+        """
+        transformer = self._GetTransformer()
+        parent_size = self._file_object.get_size()
+        decrypted_size = transformer.GetDecryptedSize(parent_size)
+        if decrypted_size is not None:
+            return decrypted_size
+
+        return super()._GetStreamSize()
+
     def _GetTransformer(self):
         """Retrieves a decrypter.
 
@@ -42,7 +56,7 @@ class EncryptedStream(stream_io.TransformStream):
         credentials = resolver.Resolver.key_chain.GetCredentials(self._path_spec)
         for identifier in ("cipher_mode", "initialization_vector", "key"):
             value = getattr(self._path_spec, identifier, None)
-            if value is not None:
+            if value:
                 credentials[identifier] = value
 
         try:

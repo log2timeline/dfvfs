@@ -28,6 +28,9 @@ class MountPathSpecTest(test_lib.PathSpecTestCase):
         with self.assertRaises(ValueError):
             mount_path_spec.MountPathSpec(identifier="C", parent=path_spec)
 
+        with self.assertRaises(ValueError):
+            mount_path_spec.MountPathSpec(identifier="C", parent=0)
+
     def testComparable(self):
         """Tests the path specification comparable property."""
         path_spec = mount_path_spec.MountPathSpec(identifier="C")

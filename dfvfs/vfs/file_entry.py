@@ -103,6 +103,22 @@ class FileEntry:
 
         return self._link
 
+    def _GetStatAttribute(self):
+        """Retrieves a stat attribute.
+
+        Returns:
+          StatAttribute: a stat attribute or None if not available.
+        """
+        return None
+
+    @abc.abstractmethod
+    def _GetSubFileEntries(self):
+        """Retrieves sub file entries.
+
+        Yields:
+          FileEntry: a sub file entry.
+        """
+
     def _ResolveSymbolicLinkTarget(self, link_target):
         """Resolves a symbolic link target relative to this file entry.
 
@@ -142,22 +158,6 @@ class FileEntry:
                 path_segments.append(segment)
 
         return self._file_system.JoinPath(path_segments)
-
-    def _GetStatAttribute(self):
-        """Retrieves a stat attribute.
-
-        Returns:
-          StatAttribute: a stat attribute or None if not available.
-        """
-        return None
-
-    @abc.abstractmethod
-    def _GetSubFileEntries(self):
-        """Retrieves sub file entries.
-
-        Yields:
-          FileEntry: a sub file entry.
-        """
 
     @property
     def access_time(self):
@@ -260,6 +260,19 @@ class FileEntry:
         Returns:
           str: name of the file entry, without the full path.
         """
+
+    @property
+    def name_aliases(self):
+        """Retrieves the name aliases.
+
+        A name alias is an alternative name of the file entry in the same parent
+        directory, such as the short (8.3) name of a file entry with a long name.
+        A name alias is not considered a hard link.
+
+        Returns:
+          list[str]: name aliases of the file entry, without the full path.
+        """
+        return []
 
     @property
     def number_of_attributes(self):

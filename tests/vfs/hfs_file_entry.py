@@ -126,7 +126,7 @@ class HFSFileEntryTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(stat_attribute.device_number)
         self.assertEqual(stat_attribute.group_identifier, 20)
         self.assertEqual(stat_attribute.inode_number, 21)
-        self.assertEqual(stat_attribute.mode, 0o100644)
+        self.assertEqual(stat_attribute.mode, 0o644)
         self.assertEqual(stat_attribute.number_of_links, 1)
         self.assertEqual(stat_attribute.owner_identifier, 501)
         self.assertEqual(stat_attribute.size, 22)
@@ -683,6 +683,28 @@ class HFSFileEntryTest(shared_test_lib.BaseTestCase):
                 False,
                 None,
             ),
+            (
+                types.SimpleNamespace(
+                    name="classic_mode_zero_dir",
+                    file_mode=0,
+                    has_resource_fork=lambda: False,
+                    number_of_sub_file_entries=1,
+                    size=0,
+                ),
+                False,
+                definitions.FILE_ENTRY_TYPE_DIRECTORY,
+            ),
+            (
+                types.SimpleNamespace(
+                    name="classic_mode_zero_file",
+                    file_mode=0,
+                    has_resource_fork=lambda: False,
+                    number_of_sub_file_entries=0,
+                    size=64,
+                ),
+                False,
+                definitions.FILE_ENTRY_TYPE_FILE,
+            ),
         ):
             classic_entry = hfs_file_entry.HFSFileEntry(
                 self._resolver_context,
@@ -692,6 +714,19 @@ class HFSFileEntryTest(shared_test_lib.BaseTestCase):
                 is_root=is_root,
             )
             self.assertEqual(classic_entry.entry_type, expected_type)
+
+        # Resource fork GetFileObject('rsrc') is not blocked when entry_type is
+        # not FILE (consistent with _GetDataStreams and HFSFile).
+        rsrc_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_HFS,
+            identifier=25,
+            location="/a_directory/a_resourcefork",
+            parent=self._raw_path_spec,
+        )
+        rsrc_entry = self._file_system.GetFileEntryByPathSpec(rsrc_spec)
+        rsrc_entry.entry_type = None
+        self.assertIsNone(rsrc_entry.GetFileObject())
+        self.assertIsNotNone(rsrc_entry.GetFileObject(data_stream_name="rsrc"))
 
 
 if __name__ == "__main__":
