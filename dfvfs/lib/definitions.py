@@ -28,8 +28,11 @@ ENCRYPTION_MODE_OFB = "ofb"
 EXTENT_TYPE_COMPRESSED = "compressed"
 EXTENT_TYPE_DATA = "data"
 EXTENT_TYPE_DIRECTORY_ENTRIES = "directory_entries"
+EXTENT_TYPE_FILE_SYSTEM_METADATA = "file_system_metadata"
+EXTENT_TYPE_INLINE = "inline"
 EXTENT_TYPE_SPARSE = "sparse"
 EXTENT_TYPE_SYMBOLIC_LINK = "symbolic_link"
+EXTENT_TYPE_VOLUME_SYSTEM_METADATA = "volume_system_metadata"
 
 # The type indicator definitions.
 TYPE_INDICATOR_APFS = "APFS"

@@ -191,6 +191,63 @@ class TSKFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertEqual(empty_file_system.GetFsType(), pytsk3.TSK_FS_TYPE_UNSUPP)
         self.assertIsNone(empty_file_system.GetRootInode())
 
+    def testGetMetadataExtents(self):
+        """Tests the GetMetadataExtents function on FAT and NTFS images."""
+        fat_path = self._GetTestFilePath(["fat12.raw"])
+        self._SkipIfPathNotExists(fat_path)
+        fat_os_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=fat_path
+        )
+        fat_raw_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_RAW, parent=fat_os_spec
+        )
+        fat_tsk_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/", parent=fat_raw_spec
+        )
+        fat_fs = tsk_file_system.TSKFileSystem(self._resolver_context, fat_tsk_spec)
+        fat_fs.Open()
+
+        fat_extents = fat_fs.GetMetadataExtents()
+        self.assertEqual(
+            [
+                (entry_extent.extent_type, entry_extent.offset, entry_extent.size)
+                for entry_extent in fat_extents
+            ],
+            [
+                (definitions.EXTENT_TYPE_FILE_SYSTEM_METADATA, 0, 512),
+                (definitions.EXTENT_TYPE_FILE_SYSTEM_METADATA, 512, 3072),
+                (definitions.EXTENT_TYPE_FILE_SYSTEM_METADATA, 3584, 3072),
+            ],
+        )
+
+        ntfs_path = self._GetTestFilePath(["ntfs.raw"])
+        self._SkipIfPathNotExists(ntfs_path)
+        ntfs_os_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_OS, location=ntfs_path
+        )
+        ntfs_raw_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_RAW, parent=ntfs_os_spec
+        )
+        ntfs_tsk_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TSK, location="/", parent=ntfs_raw_spec
+        )
+        ntfs_fs = tsk_file_system.TSKFileSystem(self._resolver_context, ntfs_tsk_spec)
+        ntfs_fs.Open()
+
+        ntfs_extents = ntfs_fs.GetMetadataExtents()
+        self.assertTrue(ntfs_extents)
+        self.assertTrue(
+            all(
+                entry_extent.extent_type == definitions.EXTENT_TYPE_FILE_SYSTEM_METADATA
+                for entry_extent in ntfs_extents
+            )
+        )
+        offsets_and_sizes = {
+            (entry_extent.offset, entry_extent.size) for entry_extent in ntfs_extents
+        }
+        self.assertIn((0, 8192), offsets_and_sizes)
+        self.assertIn((16384, 73728), offsets_and_sizes)
+
 
 if __name__ == "__main__":
     unittest.main()
