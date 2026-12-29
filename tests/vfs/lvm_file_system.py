@@ -156,6 +156,12 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
 
+        # Test with a location that is not a string.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, location=123, parent=self._raw_path_spec
+        )
+        self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
+
     def testGetFileEntryByPathSpec(self):
         """Tests the GetFileEntryByPathSpec function."""
         file_system = lvm_file_system.LVMFileSystem(
@@ -224,6 +230,14 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
             definitions.TYPE_INDICATOR_LVM,
             location="/lvm{bogus}",
             parent=self._raw_path_spec,
+        )
+        file_entry = file_system.GetFileEntryByPathSpec(path_spec)
+
+        self.assertIsNone(file_entry)
+
+        # Test with a location that is not a string.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, location=123, parent=self._raw_path_spec
         )
         file_entry = file_system.GetFileEntryByPathSpec(path_spec)
 
@@ -356,6 +370,14 @@ class LVMFileSystemTest(shared_test_lib.BaseTestCase):
             definitions.TYPE_INDICATOR_LVM,
             location="/lvm{}",
             parent=self._raw_path_spec,
+        )
+
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
+        self.assertIsNone(volume_index)
+
+        # Test with a location that is not a string.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, location=123, parent=self._raw_path_spec
         )
 
         volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)

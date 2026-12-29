@@ -96,6 +96,15 @@ class LVMFileTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.PathSpecError):
             file_object.Open()
 
+        # Test with a location that is not a string.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_LVM, location=123, parent=self._raw_path_spec
+        )
+        file_object = lvm_file_io.LVMFile(self._resolver_context, path_spec)
+
+        with self.assertRaises(errors.PathSpecError):
+            file_object.Open()
+
         # Closed-state operations raise OSError.
         closed_file = lvm_file_io.LVMFile(self._resolver_context, path_spec)
         with self.assertRaises(OSError):
