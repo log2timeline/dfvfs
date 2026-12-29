@@ -545,7 +545,37 @@ class TSKFileEntry(file_entry.FileEntry):
           BackEndError: if pytsk3 returns no file system block size or data stream
               size.
         """
-        if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
+        meta = getattr(self._tsk_file.info, "meta", None)
+        meta_type = getattr(meta, "type", None)
+
+        if self.entry_type == definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            allocated_extent_type = definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+            attribute_types = (
+                pytsk3.TSK_FS_ATTR_TYPE_DEFAULT,
+                pytsk3.TSK_FS_ATTR_TYPE_NTFS_IDXALLOC,
+            )
+            allowed_names = (None, b"$I30")
+        elif self.entry_type == definitions.FILE_ENTRY_TYPE_FILE:
+            allocated_extent_type = definitions.EXTENT_TYPE_DATA
+            attribute_types = (
+                pytsk3.TSK_FS_ATTR_TYPE_DEFAULT,
+                pytsk3.TSK_FS_ATTR_TYPE_HFS_DATA,
+                pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA,
+            )
+            allowed_names = (None,)
+        elif self.entry_type == definitions.FILE_ENTRY_TYPE_LINK:
+            allocated_extent_type = definitions.EXTENT_TYPE_SYMBOLIC_LINK
+            attribute_types = (
+                pytsk3.TSK_FS_ATTR_TYPE_DEFAULT,
+                pytsk3.TSK_FS_ATTR_TYPE_HFS_DATA,
+                pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA,
+            )
+            allowed_names = (None,)
+        elif self.entry_type is None and meta_type == pytsk3.TSK_FS_META_TYPE_VIRT:
+            allocated_extent_type = definitions.EXTENT_TYPE_FILE_SYSTEM_METADATA
+            attribute_types = (pytsk3.TSK_FS_ATTR_TYPE_DEFAULT,)
+            allowed_names = (None,)
+        else:
             return []
 
         data_attribute = None
@@ -556,23 +586,33 @@ class TSKFileEntry(file_entry.FileEntry):
             attribute_name = getattr(pytsk_attribute.info, "name", None)
             attribute_type = getattr(pytsk_attribute.info, "type", None)
 
-            # The data stream is returned as a name-less attribute of type
-            # pytsk3.TSK_FS_ATTR_TYPE_DEFAULT, pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA or
-            # pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA
-            if not attribute_name and attribute_type in (
-                pytsk3.TSK_FS_ATTR_TYPE_DEFAULT,
-                pytsk3.TSK_FS_ATTR_TYPE_HFS_DATA,
-                pytsk3.TSK_FS_ATTR_TYPE_NTFS_DATA,
-            ):
+            if attribute_name in allowed_names and attribute_type in attribute_types:
                 data_attribute = pytsk_attribute
                 break
 
-        if data_attribute:
-            return tsk_data_stream.GetTSKAttributeExtents(
-                self._file_system, data_attribute
-            )
+        if not data_attribute:
+            return []
 
-        return []
+        extents = tsk_data_stream.GetTSKAttributeExtents(
+            self._file_system,
+            data_attribute,
+            allocated_extent_type=allocated_extent_type,
+        )
+
+        # pytsk3 represents inline fast symbolic links (for example on ext/UFS)
+        # as a single sparse/filler run at offset 0.
+        if (
+            self.entry_type == definitions.FILE_ENTRY_TYPE_LINK
+            and extents
+            and all(
+                entry_extent.extent_type == definitions.EXTENT_TYPE_SPARSE
+                and entry_extent.offset == 0
+                for entry_extent in extents
+            )
+        ):
+            return []
+
+        return extents
 
     def GetFileObject(self, data_stream_name=""):
         """Retrieves a file-like object of a specific data stream.
