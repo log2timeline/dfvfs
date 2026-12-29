@@ -184,6 +184,14 @@ class FileSystem:
 
         return file_entry.GetFileObject()
 
+    def GetMetadataExtents(self):
+        """Retrieves the file system metadata extents.
+
+        Returns:
+          list[Extent]: file system metadata extents.
+        """
+        return []
+
     def GetPathSegmentAndSuffix(self, base_path, path):
         """Determines the path segment and suffix of the path.
 
