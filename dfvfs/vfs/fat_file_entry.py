@@ -190,10 +190,16 @@ class FATFileEntry(file_entry.FileEntry):
         Returns:
           list[Extent]: the extents.
         """
-        if self.entry_type != definitions.FILE_ENTRY_TYPE_FILE:
+        if self.entry_type == definitions.FILE_ENTRY_TYPE_DIRECTORY:
+            allocated_extent_type = definitions.EXTENT_TYPE_DIRECTORY_ENTRIES
+        elif self.entry_type == definitions.FILE_ENTRY_TYPE_FILE:
+            allocated_extent_type = definitions.EXTENT_TYPE_DATA
+        else:
             return []
 
-        return extent.GetExtentsFromLibyalObject(self._fsfat_file_entry)
+        return extent.GetExtentsFromLibyalObject(
+            self._fsfat_file_entry, allocated_extent_type=allocated_extent_type
+        )
 
     def GetFATFileEntry(self):
         """Retrieves the FAT file entry.
