@@ -424,6 +424,30 @@ class AnalyzerTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(type_indicators, expected_type_indicators)
 
+        for file_data, expected_type_indicators in (
+            # Image with a block size of 16.
+            (
+                b"sgz\x10\x00\x00\x00gzip" + bytes(1024) + b"sgzidx",
+                [definitions.TYPE_INDICATOR_SGZIP],
+            ),
+            # File without an index.
+            (b"sgz\x00\x04\x00\x00gzip" + bytes(1024), []),
+            # File without a file header.
+            (bytes(1024) + b"sgzidx", []),
+            # File smaller than the signature of the index.
+            (b"sgz", []),
+        ):
+            resolver_context = context.Context()
+            path_spec = fake_path_spec.FakePathSpec(location="/image.sgz")
+            file_object = fake_file_io.FakeFile(resolver_context, path_spec, file_data)
+            file_object.Open()
+            resolver_context.CacheFileObject(path_spec, file_object)
+
+            type_indicators = analyzer.Analyzer.GetStorageMediaImageTypeIndicators(
+                path_spec, resolver_context=resolver_context
+            )
+            self.assertEqual(type_indicators, expected_type_indicators)
+
     def testGetStorageMediaImageTypeIndicatorsVHDI(self):
         """Tests the GetStorageMediaImageTypeIndicator function on .vhd[x] files."""
         test_file = self._GetTestFilePath(["ext2.vhd"])

@@ -57,9 +57,3 @@ members:
   type: stream
   element_data_type: byte
   number_of_elements: 6
----
-name: sgzip_index
-type: sequence
-description: SGZIP index
-element_data_type: uint64le
-number_of_elements: number_of_index_entries

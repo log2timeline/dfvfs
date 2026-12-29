@@ -2,8 +2,6 @@
 
 import os
 
-from dtfabric import errors as dtfabric_errors
-from dtfabric.runtime import data_maps as dtfabric_data_maps
 from dtfabric.runtime import fabric as dtfabric_fabric
 
 from dfvfs.compression import zlib_decompressor
@@ -47,7 +45,9 @@ class SGZIPImageFile(data_format.DataFormat):
 
     _FILE_HEADER_SIZE = _FILE_HEADER.GetSizeHint()
 
-    _INDEX = _DATA_TYPE_FABRIC.CreateDataTypeMap("sgzip_index")
+    _INDEX_ENTRY = _DATA_TYPE_FABRIC.CreateDataTypeMap("uint64le")
+
+    _INDEX_ENTRY_SIZE = _INDEX_ENTRY.GetSizeHint()
 
     _INDEX_FOOTER = _DATA_TYPE_FABRIC.CreateDataTypeMap("sgzip_index_footer")
 
@@ -65,19 +65,65 @@ class SGZIPImageFile(data_format.DataFormat):
     # Maximum supported uncompressed block size.
     _MAXIMUM_BLOCK_SIZE = 16 * 1024 * 1024
 
+    # Maximum supported compressed data size of a block. Note that the compressed
+    # data can be larger than the uncompressed data.
+    _MAXIMUM_COMPRESSED_DATA_SIZE = 2 * _MAXIMUM_BLOCK_SIZE
+
     def __init__(self):
         """Initializes a file-like object."""
         super().__init__()
-        self._block_offsets = []
         self._cached_block_data = b""
         self._cached_block_number = None
         self._current_offset = 0
         self._file_object = None
+        self._index_offset = None
         self._last_data_block_number = None
 
         self.block_size = None
         self.media_size = 0
         self.number_of_blocks = 0
+
+    def _GetCompressedDataRange(self, block_number):
+        """Determines the range of the compressed data of a block.
+
+        Note that the index can contain a large number of entries, hence only
+        the entries of the block are read.
+
+        Args:
+          block_number (int): number of the block.
+
+        Returns:
+          tuple[int, int]: offset and size of the compressed data.
+
+        Raises:
+          FileFormatError: if the index entries of the block cannot be read or are
+              not supported.
+        """
+        # An index entry contains the end offset of the compressed data of a block,
+        # relative to the compressed data of the blocks before it.
+        start_offset = 0
+        if block_number > 0:
+            start_offset = self._ReadIndexEntry(block_number - 1)
+
+        end_offset = self._ReadIndexEntry(block_number)
+
+        compressed_data_offset = (
+            self._FILE_HEADER_SIZE
+            + ((block_number + 1) * self._BLOCK_HEADER_SIZE)
+            + start_offset
+        )
+        compressed_data_size = end_offset - start_offset
+
+        if (
+            compressed_data_size < 0
+            or compressed_data_size > self._MAXIMUM_COMPRESSED_DATA_SIZE
+            or compressed_data_offset + compressed_data_size > self._index_offset
+        ):
+            raise errors.FileFormatError(
+                f"Invalid index entry: {block_number:d} value out of bounds."
+            )
+
+        return compressed_data_offset, compressed_data_size
 
     def _ReadBlock(self, block_number):
         """Reads and decompresses a block.
@@ -94,9 +140,10 @@ class SGZIPImageFile(data_format.DataFormat):
         if block_number == self._cached_block_number:
             return self._cached_block_data
 
-        compressed_data_offset, compressed_data_size = self._block_offsets[block_number]
-
         try:
+            compressed_data_offset, compressed_data_size = self._GetCompressedDataRange(
+                block_number
+            )
             compressed_data = self._ReadData(
                 self._file_object, compressed_data_offset, compressed_data_size
             )
@@ -170,15 +217,18 @@ class SGZIPImageFile(data_format.DataFormat):
         self.block_size = file_header.block_size
 
     def _ReadIndex(self, file_object, file_size):
-        """Reads the index.
+        """Reads the index footer and determines the location of the index.
 
         Args:
           file_object (FileIO): file-like object.
-          file_size (int): size of the file.
+          file_size (int): size of the file or None if not available.
 
         Raises:
-          FileFormatError: if the index cannot be read.
+          FileFormatError: if the index footer cannot be read.
         """
+        if file_size is None:
+            raise errors.FileFormatError("Unable to determine file size.")
+
         index_footer_offset = file_size - self._INDEX_FOOTER_SIZE
         if index_footer_offset < self._FILE_HEADER_SIZE:
             raise errors.FileFormatError("File too small to contain an index.")
@@ -191,7 +241,7 @@ class SGZIPImageFile(data_format.DataFormat):
             raise errors.FileFormatError("Unsupported index signature.")
 
         number_of_index_entries = index_footer.number_of_index_entries
-        index_size = number_of_index_entries * 8
+        index_size = number_of_index_entries * self._INDEX_ENTRY_SIZE
         index_offset = index_footer_offset - index_size
 
         if number_of_index_entries == 0 or index_offset < self._FILE_HEADER_SIZE:
@@ -199,42 +249,26 @@ class SGZIPImageFile(data_format.DataFormat):
                 f"Unsupported number of index entries: {number_of_index_entries:d}."
             )
 
-        index_data = self._ReadData(file_object, index_offset, index_size)
-
-        context = dtfabric_data_maps.DataTypeMapContext(
-            values={"number_of_index_entries": number_of_index_entries}
-        )
-
-        try:
-            index = self._INDEX.MapByteStream(index_data, context=context)
-        except dtfabric_errors.MappingError as exception:
-            raise errors.FileFormatError(
-                f"Unable to map index data with error: {exception!s}"
-            )
-
-        compressed_data_start_offset = 0
-        file_offset = self._FILE_HEADER_SIZE
-
-        for block_number, compressed_data_end_offset in enumerate(index):
-            if compressed_data_end_offset < compressed_data_start_offset:
-                raise errors.FileFormatError(f"Invalid index entry: {block_number:d}.")
-
-            compressed_data_size = (
-                compressed_data_end_offset - compressed_data_start_offset
-            )
-            file_offset += self._BLOCK_HEADER_SIZE
-
-            if file_offset + compressed_data_size > index_offset:
-                raise errors.FileFormatError(
-                    f"Invalid index entry: {block_number:d} value out of bounds."
-                )
-
-            self._block_offsets.append((file_offset, compressed_data_size))
-
-            compressed_data_start_offset = compressed_data_end_offset
-            file_offset += compressed_data_size
-
+        self._index_offset = index_offset
         self.number_of_blocks = number_of_index_entries
+
+    def _ReadIndexEntry(self, block_number):
+        """Reads an index entry.
+
+        Args:
+          block_number (int): number of the block.
+
+        Returns:
+          int: end offset of the compressed data of the block.
+
+        Raises:
+          FileFormatError: if the index entry cannot be read.
+        """
+        file_offset = self._index_offset + (block_number * self._INDEX_ENTRY_SIZE)
+        index_entry, _ = self._ReadStructureFromFileObject(
+            self._file_object, file_offset, self._INDEX_ENTRY
+        )
+        return index_entry
 
     def Open(self, file_object):
         """Opens the file-like object.
@@ -273,11 +307,11 @@ class SGZIPImageFile(data_format.DataFormat):
 
     def close(self):
         """Closes the file-like object."""
-        self._block_offsets = []
         self._cached_block_data = b""
         self._cached_block_number = None
         self._current_offset = 0
         self._file_object = None
+        self._index_offset = None
         self._last_data_block_number = None
 
         self.block_size = None
@@ -291,8 +325,8 @@ class SGZIPImageFile(data_format.DataFormat):
         all of the remaining data if no size was specified.
 
         Args:
-          size (Optional[int]): number of bytes to read, where None is all
-              remaining data.
+          size (Optional[int]): number of bytes to read, where None or a negative
+              value is all remaining data.
 
         Returns:
           bytes: data read.
@@ -303,14 +337,12 @@ class SGZIPImageFile(data_format.DataFormat):
         if not self._file_object:
             raise OSError("Not opened.")
 
-        if size is not None and size < 0:
-            raise OSError(f"Unsupported size value: {size!s}")
-
-        if self._current_offset >= self.media_size:
+        if size == 0 or self._current_offset >= self.media_size:
             return b""
 
-        if size is None or self._current_offset + size > self.media_size:
-            size = self.media_size - self._current_offset
+        remaining_size = self.media_size - self._current_offset
+        if size is None or size < 0 or size > remaining_size:
+            size = remaining_size
 
         data_segments = []
         while size > 0:

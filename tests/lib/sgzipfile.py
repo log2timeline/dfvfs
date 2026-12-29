@@ -17,16 +17,66 @@ from dfvfs.resolver import resolver
 from tests import test_lib as shared_test_lib
 
 
+class ReadSizeFakeFile(fake_file_io.FakeFile):
+    """Fake file-like object that keeps track of the read size for testing.
+
+    Attributes:
+      largest_read_size (int): largest number of bytes read at once.
+    """
+
+    def __init__(self, resolver_context, path_spec, file_data):
+        """Initializes a file-like object.
+
+        Args:
+          resolver_context (Context): resolver context.
+          path_spec (PathSpec): a path specification.
+          file_data (bytes): fake file data.
+        """
+        super().__init__(resolver_context, path_spec, file_data)
+        self.largest_read_size = 0
+
+    def read(self, size=None):
+        """Reads a byte string from the file-like object at the current offset.
+
+        Args:
+          size (Optional[int]): number of bytes to read, where None is all
+              remaining data.
+
+        Returns:
+          bytes: data read.
+        """
+        data = super().read(size)
+        self.largest_read_size = max(self.largest_read_size, len(data))
+        return data
+
+
+class UnknownSizeFakeFile(fake_file_io.FakeFile):
+    """Fake file-like object of which the size is not available for testing."""
+
+    # pylint: disable=redundant-returns-doc
+
+    def get_size(self):
+        """Retrieves the size of the file-like object.
+
+        Returns:
+          int: None since the size is not available.
+        """
+        return None
+
+
 class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
     """Tests a SGZIP storage media image file-like object."""
 
     _BLOCK_SIZE = 16
 
-    def _CreateFileObject(self, compressed_blocks, index=None):
+    def _CreateFileObject(
+        self, compressed_blocks, file_object_class=fake_file_io.FakeFile, index=None
+    ):
         """Creates a file-like object of a SGZIP image.
 
         Args:
           compressed_blocks (list[bytes]): zlib compressed data of the blocks.
+          file_object_class (Optional[type]): class of the file-like object.
           index (Optional[list[int]]): index entries, where None indicates
               the index entries should be determined from the blocks.
 
@@ -49,7 +99,7 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
         data_segments.append(struct.pack(f"<{len(index):d}Q", *index))
         data_segments.extend([struct.pack("<I", len(index)), b"sgzidx"])
 
-        file_object = fake_file_io.FakeFile(
+        file_object = file_object_class(
             context.Context(),
             fake_path_spec.FakePathSpec(location="/image.sgz"),
             b"".join(data_segments),
@@ -150,6 +200,38 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
             with self.assertRaises(OSError):
                 test_file.Open(self._CreateFileObject([block, block], index=index))
 
+    def testOpenLargeIndex(self):
+        """Test the Open and read functions do not read the entire index at once."""
+        blocks = [zlib.compress(b"A" * 16), zlib.compress(b"B" * 16)] * 500
+        file_object = self._CreateFileObject(blocks, file_object_class=ReadSizeFakeFile)
+
+        test_file = sgzipfile.SGZIPImageFile()
+        test_file.Open(file_object)
+
+        try:
+            self.assertEqual(test_file.number_of_blocks, 1000)
+            self.assertEqual(test_file.read(), (b"A" * 16 + b"B" * 16) * 500)
+
+            test_file.seek(16 * 501)
+            self.assertEqual(test_file.read(17), b"B" * 16 + b"A")
+
+        finally:
+            test_file.close()
+
+        self.assertLess(file_object.largest_read_size, 64)
+
+    def testOpenUnknownSize(self):
+        """Test the Open function with a file of which the size is not available."""
+        file_object = self._CreateFileObject(
+            [zlib.compress(b"A" * 16)], file_object_class=UnknownSizeFakeFile
+        )
+        test_file = sgzipfile.SGZIPImageFile()
+
+        with self.assertRaisesRegex(OSError, "Unable to determine file size"):
+            test_file.Open(file_object)
+
+        self.assertIsNone(test_file.block_size)
+
     def testReadInvalidBlock(self):
         """Test the read functionality with an invalid block."""
         first_block = zlib.compress(b"A" * 16)
@@ -178,6 +260,40 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
 
             finally:
                 test_file.close()
+
+    def testReadInvalidIndex(self):
+        """Test the read functionality with an invalid index entry."""
+        block = zlib.compress(b"A" * 16)
+        size = len(block)
+
+        # The index entry of the second block is out of bounds.
+        file_object = self._CreateFileObject(
+            [block] * 4, index=[size, size * 100, size * 3, size * 4]
+        )
+        test_file = sgzipfile.SGZIPImageFile()
+        test_file.Open(file_object)
+
+        try:
+            self.assertEqual(test_file.get_size(), 64)
+            self.assertEqual(test_file.read(16), b"A" * 16)
+
+            for offset in (16, 32):
+                test_file.seek(offset)
+                with self.assertRaisesRegex(OSError, "Invalid index entry"):
+                    test_file.read(16)
+
+            test_file.seek(48)
+            self.assertEqual(test_file.read(16), b"A" * 16)
+
+        finally:
+            test_file.close()
+
+        # Test with a compressed data size that is not supported.
+        test_file = sgzipfile.SGZIPImageFile()
+        setattr(test_file, "_MAXIMUM_COMPRESSED_DATA_SIZE", size - 1)
+
+        with self.assertRaisesRegex(OSError, "Invalid index entry"):
+            test_file.Open(self._CreateFileObject([block]))
 
     def testSeek(self):
         """Test the seek functionality."""
@@ -254,8 +370,14 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
             self.assertEqual(data[-10:], b"times ---\n")
 
             # Read all remaining data.
+            for size in (None, -1):
+                test_file.seek(1237, os.SEEK_SET)
+                self.assertEqual(test_file.read(size), b"times ---\n")
+
+            # Read no data.
             test_file.seek(1237, os.SEEK_SET)
-            self.assertEqual(test_file.read(), b"times ---\n")
+            self.assertEqual(test_file.read(0), b"")
+            self.assertEqual(test_file.get_offset(), 1237)
 
         finally:
             test_file.close()

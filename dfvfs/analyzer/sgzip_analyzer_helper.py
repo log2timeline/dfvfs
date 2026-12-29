@@ -1,8 +1,9 @@
 """The SGZIP format analyzer helper implementation."""
 
+import os
+
 from dfvfs.analyzer import analyzer
 from dfvfs.analyzer import analyzer_helper
-from dfvfs.analyzer import specification
 from dfvfs.lib import definitions
 
 
@@ -13,20 +14,37 @@ class SGZIPAnalyzerHelper(analyzer_helper.AnalyzerHelper):
 
     TYPE_INDICATOR = definitions.TYPE_INDICATOR_SGZIP
 
-    def GetFormatSpecification(self):
-        """Retrieves the format specification.
+    _FILE_SIGNATURE = b"sgz"
+
+    _INDEX_SIGNATURE = b"sgzidx"
+
+    def AnalyzeFileObject(self, file_object):
+        """Determines if a file-like object contains a SGZIP image.
+
+        Note that a format specification is not used, since pysigscan fails to scan
+        any file if the signature of the index footer, at offset -6, is combined with
+        the signatures at offset -512 of other formats.
+
+        Args:
+          file_object (FileIO): file-like object.
 
         Returns:
-          FormatSpecification: format specification or None if the format cannot
-              be defined by a specification object.
+          str: type indicator if the file-like object contains a supported format
+              or None otherwise.
         """
-        format_specification = specification.FormatSpecification(self.type_indicator)
+        file_size = file_object.get_size()
+        if file_size is None or file_size < len(self._INDEX_SIGNATURE):
+            return None
 
-        # SGZIP signature and the least significant byte of the block size,
-        # which is 0 since the block size is a multiple of 1024.
-        format_specification.AddNewSignature(b"sgz\x00", offset=0)
+        file_object.seek(0, os.SEEK_SET)
+        if file_object.read(len(self._FILE_SIGNATURE)) != self._FILE_SIGNATURE:
+            return None
 
-        return format_specification
+        file_object.seek(file_size - len(self._INDEX_SIGNATURE), os.SEEK_SET)
+        if file_object.read(len(self._INDEX_SIGNATURE)) != self._INDEX_SIGNATURE:
+            return None
+
+        return self.type_indicator
 
 
 analyzer.Analyzer.RegisterHelper(SGZIPAnalyzerHelper())
