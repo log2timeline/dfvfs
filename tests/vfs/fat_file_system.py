@@ -54,11 +54,26 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         self.assertEqual(fsfat_file_entry.name, "a_directory")
         self.assertIn("another_file", sub_file_entry_indexes)
 
-        fsfat_file_entry, sub_file_entry_indexes = file_system._GetDirectoryByLocation(
-            "\\bogus"
+        self.assertIsNone(file_system._GetDirectoryByLocation("\\bogus"))
+
+        # Test with a file entry that is not a directory.
+        self.assertIsNone(file_system._GetDirectoryByLocation("\\passwords.txt"))
+        self.assertNotIn("\\passwords.txt", file_system._directories_cache)
+
+        # Test with a directory that has too many entries to cache the names.
+        file_system._directories_cache.clear()
+        setattr(file_system, "_MAXIMUM_CACHED_DIRECTORY_ENTRIES", 1)
+
+        directory = file_system._GetDirectoryByLocation("\\")
+        self.assertEqual(directory, (None, {}))
+        self.assertEqual(file_system._directories_cache, {"\\": directory})
+
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(
+            "\\a_directory\\another_file"
         )
-        self.assertIsNone(fsfat_file_entry)
-        self.assertEqual(sub_file_entry_indexes, {})
+        self.assertEqual(fsfat_file_entry.name, "another_file")
+
+        setattr(file_system, "_MAXIMUM_CACHED_DIRECTORY_ENTRIES", 65536)
 
         # Test with a file entry that cannot be read.
         def _GetSubFileEntry(index):
@@ -67,7 +82,9 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
             return types.SimpleNamespace(name=f"file{index:d}")
 
         directory = types.SimpleNamespace(
-            get_sub_file_entry=_GetSubFileEntry, number_of_sub_file_entries=3
+            file_attribute_flags=None,
+            get_sub_file_entry=_GetSubFileEntry,
+            number_of_sub_file_entries=3,
         )
         file_system._directories_cache.clear()
         file_system._fsfat_volume = types.SimpleNamespace(
@@ -125,6 +142,23 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
 
         file_system._Close()
         self.assertEqual(len(file_system._directories_cache), 0)
+
+    def testLookupWithDeepLocation(self):
+        """Tests the lookup functions with a location with many path segments."""
+        file_system = fat_file_system.FATFileSystem(
+            self._resolver_context, self._fat_path_spec
+        )
+        file_system.Open()
+
+        for location in ("\\a" * 2000, "\\a_directory" + "\\a" * 2000):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAT,
+                location=location,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
+            self.assertIsNone(file_system.GetFATFileEntryByPathSpec(path_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(path_spec))
 
     def testOpenAndClose(self):
         """Test the open and close functionality."""

@@ -22,6 +22,10 @@ class FATFileSystem(file_system.FileSystem):
 
     _MAXIMUM_IDENTIFIER = 0xFFFFFFFFFFFFFFFF
 
+    # Maximum number of entries of a directory of which the names are cached, which
+    # is the maximum of a FAT-32 directory. An exFAT directory can be larger.
+    _MAXIMUM_CACHED_DIRECTORY_ENTRIES = 65536
+
     # Maximum number of directories of which the names are cached.
     _MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES = 16
 
@@ -54,36 +58,45 @@ class FATFileSystem(file_system.FileSystem):
         """Retrieves a directory and the indexes of its sub file entries.
 
         Args:
-          location (str): location of the directory.
+          location (str): location of the directory, without empty path segments.
 
         Returns:
-          tuple[pyfsfat.file_entry, dict[str, int]]: FAT file entry of the directory,
-              or None if not available, and indexes of the sub file entries per name.
+          tuple[pyfsfat.file_entry, dict[str, int]]: FAT file entry of the directory
+              and indexes of the sub file entries per name, or None if the directory
+              is not available. The FAT file entry is None and the indexes are empty
+              if the directory has too many sub file entries.
         """
+        # Determine which directories in the path are not cached.
+        locations = []
+        while location not in self._directories_cache:
+            locations.append(location)
+            if location == self.LOCATION_ROOT:
+                break
+            parent_location, _, _ = location.rpartition(self.PATH_SEPARATOR)
+            location = parent_location or self.LOCATION_ROOT
+
         directory = self._directories_cache.get(location)
         if directory:
             self._directories_cache.move_to_end(location)
-            return directory
 
-        fsfat_file_entry = self._GetFATFileEntryByLocation(location)
-        if fsfat_file_entry is None:
-            return None, {}
+        while locations:
+            location = locations.pop()
+            if directory:
+                fsfat_file_entry = self._GetSubFileEntryByLocation(directory, location)
+            else:
+                fsfat_file_entry = self._fsfat_volume.get_file_entry_by_path(location)
 
-        sub_file_entry_indexes = {}
-        for index in range(fsfat_file_entry.number_of_sub_file_entries):
-            try:
-                sub_file_entry = fsfat_file_entry.get_sub_file_entry(index)
-                sub_file_entry_indexes.setdefault(sub_file_entry.name, index)
-            except OSError:
-                # A file entry that cannot be read must not prevent access to the
-                # other file entries in the directory.
-                continue
+            if fsfat_file_entry is None:
+                return None
 
-        if len(self._directories_cache) >= self._MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES:
-            self._directories_cache.popitem(last=False)
+            file_attribute_flags = fsfat_file_entry.file_attribute_flags
+            if file_attribute_flags is not None and not (
+                file_attribute_flags & pyfsfat.file_attribute_flags.DIRECTORY
+            ):
+                return None
 
-        directory = (fsfat_file_entry, sub_file_entry_indexes)
-        self._directories_cache[location] = directory
+            directory = self._ReadDirectory(location, fsfat_file_entry)
+
         return directory
 
     def _GetFATFileEntryByLocation(self, location):
@@ -101,19 +114,36 @@ class FATFileSystem(file_system.FileSystem):
         parent_location, _, name = location.rpartition(self.PATH_SEPARATOR)
         # Note that a location with an empty path segment is not supported.
         if (
-            name
-            and location.startswith(self.PATH_SEPARATOR)
-            and not parent_location.endswith(self.PATH_SEPARATOR)
+            not name
+            or not location.startswith(self.PATH_SEPARATOR)
+            or self.PATH_SEPARATOR * 2 in location
         ):
-            fsfat_file_entry, sub_file_entry_indexes = self._GetDirectoryByLocation(
-                parent_location or self.LOCATION_ROOT
-            )
-            if fsfat_file_entry is None:
-                return None
+            return self._fsfat_volume.get_file_entry_by_path(location)
 
-            sub_file_entry_index = sub_file_entry_indexes.get(name)
-            if sub_file_entry_index is not None:
-                return fsfat_file_entry.get_sub_file_entry(sub_file_entry_index)
+        directory = self._GetDirectoryByLocation(parent_location or self.LOCATION_ROOT)
+        if directory is None:
+            return None
+
+        return self._GetSubFileEntryByLocation(directory, location)
+
+    def _GetSubFileEntryByLocation(self, directory, location):
+        """Retrieves the FAT file entry of a sub file entry of a directory.
+
+        Args:
+          directory (tuple[pyfsfat.file_entry, dict[str, int]]): FAT file entry of
+              the directory and indexes of the sub file entries per name, as returned
+              by _GetDirectoryByLocation.
+          location (str): location of the sub file entry.
+
+        Returns:
+          pyfsfat.file_entry: FAT file entry or None if not available.
+        """
+        fsfat_file_entry, sub_file_entry_indexes = directory
+        _, _, name = location.rpartition(self.PATH_SEPARATOR)
+
+        sub_file_entry_index = sub_file_entry_indexes.get(name)
+        if sub_file_entry_index is not None:
+            return fsfat_file_entry.get_sub_file_entry(sub_file_entry_index)
 
         # The location can differ in case or contain a short file name.
         return self._fsfat_volume.get_file_entry_by_path(location)
@@ -151,6 +181,43 @@ class FATFileSystem(file_system.FileSystem):
         self._fsfat_volume = fsfat_volume
         if fsfat_root_directory is not None:
             self._root_directory_identifier = fsfat_root_directory.identifier
+
+    def _ReadDirectory(self, location, fsfat_file_entry):
+        """Reads and caches the names of the sub file entries of a directory.
+
+        Args:
+          location (str): location of the directory.
+          fsfat_file_entry (pyfsfat.file_entry): FAT file entry of the directory.
+
+        Returns:
+          tuple[pyfsfat.file_entry, dict[str, int]]: FAT file entry of the directory
+              and indexes of the sub file entries per name. The FAT file entry is None
+              and the indexes are empty if the directory has too many sub file
+              entries.
+        """
+        sub_file_entry_indexes = {}
+
+        number_of_sub_file_entries = fsfat_file_entry.number_of_sub_file_entries
+        if number_of_sub_file_entries > self._MAXIMUM_CACHED_DIRECTORY_ENTRIES:
+            # Note that the FAT file entry keeps all of its sub file entries in memory.
+            fsfat_file_entry = None
+            number_of_sub_file_entries = 0
+
+        for index in range(number_of_sub_file_entries):
+            try:
+                sub_file_entry = fsfat_file_entry.get_sub_file_entry(index)
+                sub_file_entry_indexes.setdefault(sub_file_entry.name, index)
+            except OSError:
+                # A file entry that cannot be read must not prevent access to the
+                # other file entries in the directory.
+                continue
+
+        if len(self._directories_cache) >= self._MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES:
+            self._directories_cache.popitem(last=False)
+
+        directory = (fsfat_file_entry, sub_file_entry_indexes)
+        self._directories_cache[location] = directory
+        return directory
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.
