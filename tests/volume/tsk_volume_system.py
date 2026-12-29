@@ -75,6 +75,18 @@ class TSKVolumeSystemTestAPM(shared_test_lib.BaseTestCase):
         volume = volume_system.GetVolumeByIndex(9)
         self.assertIsNone(volume)
 
+        metadata_extents = volume_system.GetMetadataExtents()
+        self.assertEqual(
+            [
+                (entry_extent.extent_type, entry_extent.offset, entry_extent.size)
+                for entry_extent in metadata_extents
+            ],
+            [
+                (definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA, 512, 63 * 512),
+                (definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA, 512, 3 * 512),
+            ],
+        )
+
 
 class TSKVolumeSystemTestGPT(shared_test_lib.BaseTestCase):
     """Tests the SleuthKit (TSK) volume system on GPT."""
@@ -144,6 +156,19 @@ class TSKVolumeSystemTestGPT(shared_test_lib.BaseTestCase):
 
         volume = volume_system.GetVolumeByIndex(9)
         self.assertIsNone(volume)
+
+        metadata_extents = volume_system.GetMetadataExtents()
+        self.assertEqual(
+            [
+                (entry_extent.extent_type, entry_extent.offset, entry_extent.size)
+                for entry_extent in metadata_extents
+            ],
+            [
+                (definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA, 0, 512),
+                (definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA, 512, 512),
+                (definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA, 1024, 32 * 512),
+            ],
+        )
 
 
 class TSKVolumeSystemTestMBR(shared_test_lib.BaseTestCase):
@@ -215,6 +240,19 @@ class TSKVolumeSystemTestMBR(shared_test_lib.BaseTestCase):
 
         volume = volume_system.GetVolumeByIndex(9)
         self.assertIsNone(volume)
+
+        metadata_extents = volume_system.GetMetadataExtents()
+        self.assertEqual(
+            [
+                (entry_extent.extent_type, entry_extent.offset, entry_extent.size)
+                for entry_extent in metadata_extents
+            ],
+            [
+                (definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA, 0, 512),
+                (definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA, 130 * 512, 8062 * 512),
+                (definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA, 130 * 512, 512),
+            ],
+        )
 
     def testBytesPerSectorAndEmptyRoot(self):
         """Tests bytes_per_sector parsing, sector_size override, and None root."""

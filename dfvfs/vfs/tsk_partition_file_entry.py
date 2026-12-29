@@ -3,6 +3,7 @@
 from dfvfs.lib import definitions
 from dfvfs.lib import errors
 from dfvfs.lib import tsk_partition
+from dfvfs.vfs import extent
 from dfvfs.vfs import file_entry
 from dfvfs.vfs import tsk_partition_directory
 
@@ -120,6 +121,37 @@ class TSKPartitionFileEntry(file_entry.FileEntry):
         ) or tsk_partition.TSKVolumeGetBytesPerSector(self._tsk_volume)
 
         return number_of_sectors * bytes_per_sector
+
+    def GetExtents(self):
+        """Retrieves the extents.
+
+        Returns:
+          list[Extent]: the extents.
+        """
+        if self._tsk_vs_part is None:
+            return []
+
+        start_sector = tsk_partition.TSKVsPartGetStartSector(self._tsk_vs_part)
+        number_of_sectors = tsk_partition.TSKVsPartGetNumberOfSectors(self._tsk_vs_part)
+        if start_sector is None or number_of_sectors is None:
+            return []
+
+        bytes_per_sector = getattr(
+            self.path_spec, "sector_size", None
+        ) or tsk_partition.TSKVolumeGetBytesPerSector(self._tsk_volume)
+
+        if tsk_partition.TSKVsPartIsMetadata(self._tsk_vs_part):
+            extent_type = definitions.EXTENT_TYPE_VOLUME_SYSTEM_METADATA
+        else:
+            extent_type = definitions.EXTENT_TYPE_DATA
+
+        return [
+            extent.Extent(
+                extent_type=extent_type,
+                offset=start_sector * bytes_per_sector,
+                size=number_of_sectors * bytes_per_sector,
+            )
+        ]
 
     # pylint: disable=redundant-returns-doc
     def GetParentFileEntry(self):

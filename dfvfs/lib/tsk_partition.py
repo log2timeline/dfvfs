@@ -348,3 +348,26 @@ def TSKVsPartIsAllocated(tsk_vs_part):
         )
 
     return is_allocated
+
+
+def TSKVsPartIsMetadata(tsk_vs_part):
+    """Determines if the TSK volume system part object is metadata.
+
+    Args:
+      tsk_vs_part (pytsk3.TSK_VS_PART_INFO): TSK volume system part information.
+
+    Returns:
+      bool: True if the volume system part is metadata, False otherwise.
+    """
+    tsk_vs_part_flags = getattr(tsk_vs_part, "flags", None)
+    if tsk_vs_part_flags is not None and (
+        tsk_vs_part_flags & pytsk3.TSK_VS_PART_FLAG_META
+    ):
+        return True
+
+    tsk_vs = getattr(tsk_vs_part, "vs", None)
+    tsk_vs_vstype = getattr(tsk_vs, "vstype", pytsk3.TSK_VS_TYPE_UNSUPP)
+    if tsk_vs_vstype == pytsk3.TSK_VS_TYPE_MAC:
+        return getattr(tsk_vs_part, "desc", None) == b"Apple_partition_map"
+
+    return False

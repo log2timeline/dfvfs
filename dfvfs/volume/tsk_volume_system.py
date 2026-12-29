@@ -107,9 +107,15 @@ class TSKVolumeSystem(volume_system.VolumeSystem):
                 volume = TSKVolume(sub_file_entry, self._bytes_per_sector)
                 self._AddVolume(volume)
 
+            if tsk_partition.TSKVsPartIsMetadata(tsk_vs_part):
+                extent_type = volume_system.VolumeExtent.EXTENT_TYPE_METADATA
+            else:
+                extent_type = volume_system.VolumeExtent.EXTENT_TYPE_DATA
+
             volume_extent = volume_system.VolumeExtent(
                 start_sector * self._bytes_per_sector,
                 number_of_sectors * self._bytes_per_sector,
+                extent_type=extent_type,
             )
 
             self._sections.append(volume_extent)
