@@ -83,6 +83,7 @@ except ImportError:
     pass
 
 from dfvfs.resolver_helpers import os_resolver_helper
+from dfvfs.resolver_helpers import overlay_resolver_helper
 
 try:
     from dfvfs.resolver_helpers import phdi_resolver_helper

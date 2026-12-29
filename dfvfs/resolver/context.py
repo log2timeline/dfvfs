@@ -160,6 +160,16 @@ class Context:
         if base_identifier is not None:
             entries.append(("__base__", base_identifier))
         for node, get_own_comparable_key in reversed(chain):
+            if node.type_indicator == definitions.TYPE_INDICATOR_OVERLAY:
+                overlay_key = (
+                    getattr(node, "location", None),
+                    self._GetOverlayLayersKey(
+                        node, visited_mount_points=visited_mount_points
+                    ),
+                )
+                entries.append((node.type_indicator, overlay_key))
+                continue
+
             type_indicator, own_key = get_own_comparable_key()
             if self._GetCredentialAttributeNames(node):
                 credential_digest = self._GetCredentialDigest(node)
@@ -184,6 +194,8 @@ class Context:
 
         if path_spec.type_indicator == definitions.TYPE_INDICATOR_KERAMICS:
             extra_values = (self._GetKeramicsRootKey(path_spec),)
+        elif path_spec.type_indicator == definitions.TYPE_INDICATOR_OVERLAY:
+            extra_values = self._GetOverlayLayersKey(path_spec)
         else:
             extra_attribute_names = self._FILE_SYSTEM_CACHE_ATTRIBUTES.get(
                 path_spec.type_indicator, ()
@@ -200,6 +212,36 @@ class Context:
                 extra_values += (self._GetCredentialDigest(path_spec),)
 
         return (parent_identifier, path_spec.type_indicator, extra_values)
+
+    def _GetOverlayLayersKey(self, path_spec, visited_mount_points=None):
+        """Determines a cache key identifying the layers of an overlay path spec.
+
+        Args:
+          path_spec (PathSpec): overlay path specification.
+          visited_mount_points (Optional[set[str]]): mount point identifiers
+              already visited while resolving mount chains.
+
+        Returns:
+          tuple: hashable identifier for the overlay upper and lower layers.
+        """
+        base_visited = set(visited_mount_points) if visited_mount_points else set()
+        upper_path_spec = getattr(path_spec, "upper_path_spec", None)
+        lower_path_specs = getattr(path_spec, "lower_path_specs", None) or ()
+
+        upper_key = (
+            self._GetFileObjectCacheIdentifier(
+                upper_path_spec, visited_mount_points=set(base_visited)
+            )
+            if upper_path_spec is not None
+            else None
+        )
+        lower_keys = tuple(
+            self._GetFileObjectCacheIdentifier(
+                layer_path_spec, visited_mount_points=set(base_visited)
+            )
+            for layer_path_spec in lower_path_specs
+        )
+        return (upper_key, lower_keys)
 
     def _GetKeramicsRootKey(self, path_spec):
         """Determines a cache key identifying the Keramics file system root.

@@ -10,6 +10,7 @@ from dfvfs.path import encrypted_stream_path_spec
 from dfvfs.path import gpt_path_spec
 from dfvfs.path import keramics_path_spec
 from dfvfs.path import os_path_spec
+from dfvfs.path import overlay_path_spec
 from dfvfs.path import qcow_path_spec
 from dfvfs.path import raw_path_spec
 from dfvfs.path import sqlite_blob_path_spec
@@ -249,6 +250,43 @@ class JsonPathSpecSerializerTest(shared_test_lib.BaseTestCase):
         )
         with self.assertRaises(ValueError):
             serializer.JsonPathSpecSerializer.ReadSerialized(deep_json)
+
+        # OverlayPathSpec with shared backing image round-trips cleanly.
+        lower_spec = tsk_path_spec.TSKPathSpec(
+            location="/lower", parent=self._qcow_path_spec
+        )
+        upper_spec = tsk_path_spec.TSKPathSpec(
+            location="/upper", parent=self._qcow_path_spec
+        )
+        overlay_spec = overlay_path_spec.OverlayPathSpec(
+            location="/c.txt",
+            lower_path_specs=[lower_spec],
+            upper_path_spec=upper_spec,
+        )
+        serialized_overlay = serializer.JsonPathSpecSerializer.WriteSerialized(
+            overlay_spec
+        )
+        restored_overlay = serializer.JsonPathSpecSerializer.ReadSerialized(
+            serialized_overlay
+        )
+        self.assertEqual(restored_overlay, overlay_spec)
+        self.assertEqual(restored_overlay.upper_path_spec, upper_spec)
+        self.assertEqual(restored_overlay.lower_path_specs, (lower_spec,))
+
+        # Invalid upper_path_spec or lower_path_specs JSON raises TypeError.
+        bad_upper_json = (
+            '{"__type__":"PathSpec","type_indicator":"OVERLAY",'
+            '"location":"/a","upper_path_spec":"not_a_spec"}'
+        )
+        with self.assertRaises(TypeError):
+            serializer.JsonPathSpecSerializer.ReadSerialized(bad_upper_json)
+
+        bad_lower_json = (
+            '{"__type__":"PathSpec","type_indicator":"OVERLAY",'
+            '"location":"/a","lower_path_specs":["not_a_spec"]}'
+        )
+        with self.assertRaises(TypeError):
+            serializer.JsonPathSpecSerializer.ReadSerialized(bad_lower_json)
 
 
 if __name__ == "__main__":
