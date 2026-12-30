@@ -109,6 +109,16 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(list(file_system._directories_cache), ["\\", "\\a_directory"])
 
+        # A file entry in a cached directory is not opened by path.
+        fsfat_volume = file_system._fsfat_volume
+        file_system._fsfat_volume = types.SimpleNamespace(
+            close=lambda: None, get_file_entry_by_path=lambda location: None
+        )
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(location)
+        file_system._fsfat_volume = fsfat_volume
+        self.assertIsNotNone(fsfat_file_entry)
+        self.assertEqual(fsfat_file_entry.name, "another_file")
+
         # File entries are not shared, since these have a current offset.
         other_fsfat_file_entry = file_system._GetFATFileEntryByLocation(location)
         self.assertIsNot(fsfat_file_entry, other_fsfat_file_entry)
