@@ -138,7 +138,7 @@ class CPIODirectoryTest(shared_test_lib.BaseTestCase):
             raise AssertionError("Unexpected scan of the archive members.")
 
         cpio_archive_file = file_system.GetCPIOArchiveFile()
-        cpio_archive_file.GetFileEntries = _RaiseOnScan
+        setattr(cpio_archive_file, "GetFileEntries", _RaiseOnScan)
 
         for location, expected_locations in (
             ("/", ["/a", "/f", "/e.txt"]),
