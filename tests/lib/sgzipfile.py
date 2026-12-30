@@ -70,7 +70,13 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
     _BLOCK_SIZE = 16
 
     def _CreateFileObject(
-        self, compressed_blocks, file_object_class=fake_file_io.FakeFile, index=None
+        self,
+        compressed_blocks,
+        file_object_class=fake_file_io.FakeFile,
+        index=None,
+        block_size=_BLOCK_SIZE,
+        compression_method=b"gzip",
+        index_signature=b"sgzidx",
     ):
         """Creates a file-like object of a SGZIP image.
 
@@ -79,11 +85,15 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
           file_object_class (Optional[type]): class of the file-like object.
           index (Optional[list[int]]): index entries, where None indicates
               the index entries should be determined from the blocks.
+          block_size (Optional[int]): block size in the file header.
+          compression_method (Optional[bytes]): compression method in the file
+              header.
+          index_signature (Optional[bytes]): signature in the index footer.
 
         Returns:
           FakeFile: file-like object of the SGZIP image.
         """
-        data_segments = [b"sgz", struct.pack("<I", self._BLOCK_SIZE), b"gzip"]
+        data_segments = [b"sgz", struct.pack("<I", block_size), compression_method]
         block_end_offsets = []
         block_end_offset = 0
         for compressed_data in compressed_blocks:
@@ -97,7 +107,7 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
             index = block_end_offsets
 
         data_segments.append(struct.pack(f"<{len(index):d}Q", *index))
-        data_segments.extend([struct.pack("<I", len(index)), b"sgzidx"])
+        data_segments.extend([struct.pack("<I", len(index)), index_signature])
 
         file_object = file_object_class(
             context.Context(),
@@ -182,6 +192,51 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(test_file.block_size)
         self.assertEqual(test_file.media_size, 0)
         self.assertEqual(test_file.number_of_blocks, 0)
+
+    def testOpenInvalidHeaderOrFooter(self):
+        """Test the Open function with an invalid file header or index footer."""
+        block = zlib.compress(b"A" * 16)
+
+        for arguments, error_message in (
+            ({"block_size": 0}, "Unsupported block size: 0"),
+            ({"block_size": 16 * 1024 * 1024 + 1}, "Unsupported block size: 16777217"),
+            ({"compression_method": b"lzma"}, "Unsupported compression method"),
+            ({"index_signature": b"sgzidy"}, "Unsupported index signature"),
+        ):
+            test_file = sgzipfile.SGZIPImageFile()
+
+            with self.assertRaisesRegex(OSError, error_message):
+                test_file.Open(self._CreateFileObject([block], **arguments))
+
+            self.assertIsNone(test_file.block_size)
+
+        # Test with a file that only contains a file header.
+        file_object = fake_file_io.FakeFile(
+            context.Context(),
+            fake_path_spec.FakePathSpec(location="/image.sgz"),
+            self._CreateFileObject([block]).read(11),
+        )
+        file_object.Open()
+
+        test_file = sgzipfile.SGZIPImageFile()
+
+        with self.assertRaisesRegex(OSError, "File too small to contain an index"):
+            test_file.Open(file_object)
+
+    def testOpenMaximumBlockSize(self):
+        """Test the Open function with the maximum supported block size."""
+        file_object = self._CreateFileObject(
+            [zlib.compress(b"A" * 16)], block_size=16 * 1024 * 1024
+        )
+        test_file = sgzipfile.SGZIPImageFile()
+        test_file.Open(file_object)
+
+        try:
+            self.assertEqual(test_file.block_size, 16 * 1024 * 1024)
+            self.assertEqual(test_file.read(), b"A" * 16)
+
+        finally:
+            test_file.close()
 
     def testOpenInvalidIndex(self):
         """Test the Open function with invalid index entries."""
