@@ -89,6 +89,7 @@ within a BitLocker encrypted volume.
 
 **Attribute name** | **Description**
 --- | ---
+location | The location of the BDE volume, which is "/bde1" or "/bde{GUID}", where GUID is the volume identifier (optional)
 password | The password to unlock the BitLocker volume
 parent | The parent path specification
 recovery_password | The recovery password to unlock the BitLocker volume
