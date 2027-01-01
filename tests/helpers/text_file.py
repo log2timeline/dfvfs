@@ -179,6 +179,36 @@ class TextFileTest(shared_test_lib.BaseTestCase):
         offset = text_file_object.get_offset()
         self.assertEqual(offset, 24)
 
+    def testReadlineOddSizeUTF16(self):
+        """Test that a size limit does not cut a UTF-16 code unit in half."""
+        data = "ab\ncd\nefgh\n".encode("utf-16-le")
+
+        text_file_object = text_file.TextFile(
+            TestFileObject(data), encoding="utf-16-le"
+        )
+
+        # An odd size limit is rounded down to a code-unit multiple, so
+        # reading with such a limit still reconstructs the whole text.
+        lines = []
+        while True:
+            line = text_file_object.readline(size=5)
+            if not line:
+                break
+            lines.append(line)
+
+        self.assertEqual("".join(lines), "ab\ncd\nefgh\n")
+
+        # The limit cuts at a code-unit boundary.
+        data = "abcdefgh\n".encode("utf-16-le")
+        text_file_object = text_file.TextFile(
+            TestFileObject(data), encoding="utf-16-le"
+        )
+        self.assertEqual(text_file_object.readline(size=1), "")
+        self.assertEqual(text_file_object.get_offset(), 0)
+        line = text_file_object.readline(size=5)
+        self.assertEqual(line, "ab")
+        self.assertEqual(text_file_object.get_offset(), 4)
+
     def testReadlineMultipleLines(self):
         """Test the readline() function on multiple lines."""
         test_path = self._GetTestFilePath(["password.txt"])
