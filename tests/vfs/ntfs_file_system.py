@@ -272,6 +272,31 @@ class NTFSFileSystemTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.BackEndError):
             file_system.GetFileEntryByPathSpec(location_path_spec)
 
+    def testTimestamps(self):
+        """Tests the NTFS volume timestamp properties."""
+        file_system = ntfs_file_system.NTFSFileSystem(
+            self._resolver_context, self._ntfs_path_spec
+        )
+        file_system.Open()
+
+        self.assertIsNotNone(file_system.creation_time)
+        self.assertEqual(
+            file_system.creation_time.CopyToDateTimeStringISO8601(),
+            "2019-08-31T10:22:59.0000000+00:00",
+        )
+        self.assertIsNotNone(file_system.modification_time)
+        self.assertEqual(
+            file_system.modification_time.CopyToDateTimeStringISO8601(),
+            "2019-08-31T10:22:59.0000000+00:00",
+        )
+
+        # Unopened or failing $Volume retrieval returns None.
+        unopened_fs = ntfs_file_system.NTFSFileSystem(
+            self._resolver_context, self._ntfs_path_spec
+        )
+        self.assertIsNone(unopened_fs.creation_time)
+        self.assertIsNone(unopened_fs.modification_time)
+
 
 if __name__ == "__main__":
     unittest.main()
