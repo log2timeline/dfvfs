@@ -1,5 +1,7 @@
 """The NTFS file system implementation."""
 
+from dfdatetime import filetime as dfdatetime_filetime
+
 import pyfsntfs
 
 from dfvfs.lib import definitions
@@ -14,6 +16,7 @@ from dfvfs.vfs import ntfs_file_entry
 class NTFSFileSystem(file_system.FileSystem):
     """File system that uses pyfsntfs."""
 
+    MFT_ENTRY_VOLUME = 3
     MFT_ENTRY_ROOT_DIRECTORY = 5
 
     LOCATION_ROOT = "\\"
@@ -80,6 +83,44 @@ class NTFSFileSystem(file_system.FileSystem):
 
         self._file_object = file_object
         self._fsntfs_volume = fsntfs_volume
+
+    def _GetVolumeFileEntry(self):
+        """Retrieves the $Volume MFT entry.
+
+        Returns:
+          pyfsntfs.file_entry: $Volume file entry or None if not available.
+        """
+        if self._fsntfs_volume is None:
+            return None
+
+        try:
+            return self._fsntfs_volume.get_file_entry(self.MFT_ENTRY_VOLUME)
+        except OSError:
+            return None
+
+    @property
+    def creation_time(self):
+        """dfdatetime.DateTimeValues: creation time or None if not available."""
+        # $VOLUME_INFORMATION and $VOLUME_NAME carry no timestamps; derive
+        # volume timestamps from $Volume's $STANDARD_INFORMATION attribute.
+        volume_file_entry = self._GetVolumeFileEntry()
+        if volume_file_entry is None:
+            return None
+        return self._GetVolumeDateTimeValue(
+            volume_file_entry.get_creation_time_as_integer,
+            dfdatetime_filetime.Filetime,
+        )
+
+    @property
+    def modification_time(self):
+        """dfdatetime.DateTimeValues: modification time or None if not available."""
+        volume_file_entry = self._GetVolumeFileEntry()
+        if volume_file_entry is None:
+            return None
+        return self._GetVolumeDateTimeValue(
+            volume_file_entry.get_modification_time_as_integer,
+            dfdatetime_filetime.Filetime,
+        )
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.

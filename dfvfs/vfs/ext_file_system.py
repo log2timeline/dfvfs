@@ -1,5 +1,7 @@
 """The EXT file system implementation."""
 
+from dfdatetime import posix_time as dfdatetime_posix_time
+
 import pyfsext
 
 from dfvfs.lib import definitions
@@ -65,6 +67,31 @@ class EXTFileSystem(file_system.FileSystem):
 
         self._file_object = file_object
         self._fsext_volume = fsext_volume
+
+    @property
+    def last_mount_time(self):
+        """dfdatetime.DateTimeValues: last mount time or None if not available."""
+        if self._fsext_volume is None:
+            return None
+        return self._GetVolumeDateTimeValue(
+            self._fsext_volume.get_last_mount_time_as_integer,
+            dfdatetime_posix_time.PosixTime,
+        )
+
+    @property
+    def last_written_time(self):
+        """dfdatetime.DateTimeValues: last written time or None if not available."""
+        if self._fsext_volume is None:
+            return None
+        return self._GetVolumeDateTimeValue(
+            self._fsext_volume.get_last_written_time_as_integer,
+            dfdatetime_posix_time.PosixTime,
+        )
+
+    @property
+    def modification_time(self):
+        """dfdatetime.DateTimeValues: modification time or None if not available."""
+        return self.last_written_time
 
     def FileEntryExistsByPathSpec(self, path_spec):
         """Determines if a file entry for a path specification exists.

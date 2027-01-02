@@ -15,6 +15,7 @@ class Context:
     _DEFAULT_KEY_CHAIN = None
 
     _FILE_SYSTEM_CACHE_ATTRIBUTES = {
+        definitions.TYPE_INDICATOR_BDE: ("location",),
         definitions.TYPE_INDICATOR_COMPRESSED_STREAM: ("compression_method",),
         definitions.TYPE_INDICATOR_DATA_RANGE: ("range_offset", "range_size"),
         definitions.TYPE_INDICATOR_ENCODED_STREAM: ("encoding_method",),
