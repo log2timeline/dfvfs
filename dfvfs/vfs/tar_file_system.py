@@ -42,16 +42,17 @@ class TARFileSystem(file_system.ArchiveFileSystem):
         self._tar_file = None
         self._file_object = None
 
-    def _GetTARInfoByLocation(self, location):
+    def _GetTARInfoByLocation(self, location, archive_path=None):
         """Retrieves the TAR info for a normalized location.
 
         Args:
           location (str): path location starting with '/'.
+          archive_path (Optional[str]): path as stored in the TAR archive.
 
         Returns:
           tarfile.TarInfo: TAR info or None if not available.
         """
-        return self._GetArchiveMemberByLocation(location)
+        return self._GetArchiveMemberByLocation(location, archive_path=archive_path)
 
     @classmethod
     def _IsArchiveMemberDirectory(cls, member):
@@ -100,6 +101,7 @@ class TARFileSystem(file_system.ArchiveFileSystem):
 
         children_by_directory = {}
         directory_paths = set()
+        members_by_archive_path = {}
         members_by_path = {}
 
         try:
@@ -122,12 +124,16 @@ class TARFileSystem(file_system.ArchiveFileSystem):
                 tar_info,
                 is_directory,
                 self._IsArchiveMemberDirectory,
+                members_by_archive_path=members_by_archive_path,
             )
 
         self._file_object = file_object
         self._tar_file = tar_file
         self._FinalizeArchiveIndex(
-            children_by_directory, directory_paths, members_by_path
+            children_by_directory,
+            directory_paths,
+            members_by_path,
+            members_by_archive_path=members_by_archive_path,
         )
 
     def GetTARFile(self):
@@ -160,4 +166,5 @@ class TARFileSystem(file_system.ArchiveFileSystem):
         if len(location) == 1:
             return None
 
-        return self._GetTARInfoByLocation(location)
+        archive_path = getattr(path_spec, "archive_path", None)
+        return self._GetTARInfoByLocation(location, archive_path=archive_path)

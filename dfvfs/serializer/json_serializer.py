@@ -42,6 +42,7 @@ class _PathSpecJsonDecoder(json.JSONDecoder):
 
     _STRING_PROPERTY_NAMES = frozenset(
         [
+            "archive_path",
             "cipher_mode",
             "column_name",
             "compression_method",

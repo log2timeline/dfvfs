@@ -342,15 +342,19 @@ class ArchiveFileSystem(FileSystem):
         """
         super().__init__(resolver_context, path_spec)
         self._children_by_directory = {}
+        self._directory_entry_specs = {}
         self._directory_paths = set()
         self._file_object = None
+        self._members_by_archive_path = {}
         self._members_by_path = {}
         self.encoding = encoding
 
     def _ClearArchiveIndex(self):
         """Clears the in-memory archive index."""
         self._children_by_directory = {}
+        self._directory_entry_specs = {}
         self._directory_paths = set()
+        self._members_by_archive_path = {}
         self._members_by_path = {}
 
     def _FinalizeArchiveIndex(
@@ -359,6 +363,7 @@ class ArchiveFileSystem(FileSystem):
         directory_paths,
         members_by_path,
         trailing_slash_for_directories=False,
+        members_by_archive_path=None,
     ):
         """Finalizes the in-memory archive directory and member lookup maps.
 
@@ -374,40 +379,86 @@ class ArchiveFileSystem(FileSystem):
               to archive member objects.
           trailing_slash_for_directories (Optional[bool]): True if directory
               entries should end with '/'.
+          members_by_archive_path (Optional[dict[str, dict[str, object]]]):
+              mapping of normalized locations to ordered raw archive path maps.
         """
         separator = self.PATH_SEPARATOR
         finalized_children = {}
+        finalized_entry_specs = {}
         for parent_directory, children in children_by_directory.items():
             entries = []
+            entry_specs = []
             for child_location in children:
-                member = members_by_path.get(child_location)
                 is_dir = child_location in directory_paths
-                has_non_dir_member = member is not None and (
-                    not self._IsArchiveMemberDirectory(member)
-                )
+                if members_by_archive_path is not None:
+                    location_members = members_by_archive_path.get(child_location)
+                    non_dir_paths = []
+                    dir_archive_path = None
+                    if location_members:
+                        for raw_path, raw_member in location_members.items():
+                            if self._IsArchiveMemberDirectory(raw_member):
+                                dir_archive_path = raw_path
+                            else:
+                                non_dir_paths.append(raw_path)
 
-                if has_non_dir_member and is_dir:
-                    entries.append(child_location)
-                    entries.append(f"{child_location:s}{separator:s}")
-                elif is_dir:
-                    if trailing_slash_for_directories:
-                        entries.append(f"{child_location:s}{separator:s}")
+                    if non_dir_paths and is_dir:
+                        for raw_path in non_dir_paths:
+                            entries.append(child_location)
+                            entry_specs.append((child_location, raw_path))
+                        dir_location = f"{child_location:s}{separator:s}"
+                        entries.append(dir_location)
+                        entry_specs.append((dir_location, dir_archive_path))
+                    elif is_dir:
+                        dir_location = (
+                            f"{child_location:s}{separator:s}"
+                            if trailing_slash_for_directories
+                            else child_location
+                        )
+                        entries.append(dir_location)
+                        entry_specs.append((dir_location, dir_archive_path))
+                    else:
+                        for raw_path in non_dir_paths:
+                            entries.append(child_location)
+                            entry_specs.append((child_location, raw_path))
+                else:
+                    member = members_by_path.get(child_location)
+                    has_non_dir_member = member is not None and (
+                        not self._IsArchiveMemberDirectory(member)
+                    )
+
+                    if has_non_dir_member and is_dir:
+                        dir_location = f"{child_location:s}{separator:s}"
+                        entries.append(child_location)
+                        entries.append(dir_location)
+                        entry_specs.append((child_location, None))
+                        entry_specs.append((dir_location, None))
+                    elif is_dir:
+                        dir_location = (
+                            f"{child_location:s}{separator:s}"
+                            if trailing_slash_for_directories
+                            else child_location
+                        )
+                        entries.append(dir_location)
+                        entry_specs.append((dir_location, None))
                     else:
                         entries.append(child_location)
-                else:
-                    entries.append(child_location)
+                        entry_specs.append((child_location, None))
 
             finalized_children[parent_directory] = entries
+            finalized_entry_specs[parent_directory] = entry_specs
 
         self._children_by_directory = finalized_children
+        self._directory_entry_specs = finalized_entry_specs
         self._directory_paths = directory_paths
+        self._members_by_archive_path = members_by_archive_path or {}
         self._members_by_path = members_by_path
 
-    def _GetArchiveMemberByLocation(self, location):
+    def _GetArchiveMemberByLocation(self, location, archive_path=None):
         """Retrieves the archive member for a normalized location.
 
         Args:
           location (str): path location starting with '/'.
+          archive_path (Optional[str]): path as stored in the archive.
 
         Returns:
           object: archive member or None if not available.
@@ -415,6 +466,22 @@ class ArchiveFileSystem(FileSystem):
         normalized_location = self.NormalizeLocation(location)
         if normalized_location in (None, self.LOCATION_ROOT):
             return None
+
+        if archive_path is not None:
+            if not isinstance(archive_path, str):
+                return None
+
+            location_members = self._members_by_archive_path.get(normalized_location)
+            if not location_members:
+                return None
+
+            member = location_members.get(archive_path)
+            if location.endswith(self.PATH_SEPARATOR):
+                if member is not None and self._IsArchiveMemberDirectory(member):
+                    return member
+                return None
+
+            return member
 
         if location.endswith(self.PATH_SEPARATOR):
             if normalized_location not in self._directory_paths:
@@ -436,6 +503,7 @@ class ArchiveFileSystem(FileSystem):
         member,
         is_directory,
         is_member_directory,
+        members_by_archive_path=None,
     ):
         """Indexes a single archive member into the directory and lookup maps.
 
@@ -454,6 +522,8 @@ class ArchiveFileSystem(FileSystem):
           is_directory (bool): True if the member represents a directory.
           is_member_directory (callable): predicate returning True if an
               existing indexed member represents a directory.
+          members_by_archive_path (Optional[dict[str, dict[str, object]]]):
+              mapping of normalized locations to ordered raw archive path maps.
         """
         path_segments = self._NormalizeArchivePathSegments(member_path)
         if not path_segments:
@@ -495,6 +565,17 @@ class ArchiveFileSystem(FileSystem):
             existing_member is None or is_member_directory(existing_member)
         ):
             members_by_path[normalized_location] = member
+
+        if members_by_archive_path is not None:
+            location_members = members_by_archive_path.setdefault(
+                normalized_location, {}
+            )
+            existing_archive_member = location_members.get(member_path)
+            if not is_directory or (
+                existing_archive_member is None
+                or is_member_directory(existing_archive_member)
+            ):
+                location_members[member_path] = member
 
         children_by_directory.setdefault(parent_directory, {}).setdefault(
             normalized_location, None
@@ -560,6 +641,13 @@ class ArchiveFileSystem(FileSystem):
         if normalized_location == self.LOCATION_ROOT:
             return True
 
+        archive_path = getattr(path_spec, "archive_path", None)
+        if archive_path is not None:
+            return (
+                self._GetArchiveMemberByLocation(location, archive_path=archive_path)
+                is not None
+            )
+
         if location.endswith(self.PATH_SEPARATOR):
             return normalized_location in self._directory_paths
 
@@ -583,6 +671,22 @@ class ArchiveFileSystem(FileSystem):
 
         return self._children_by_directory.get(normalized_location, [])
 
+    def GetDirectoryEntrySpecs(self, location):
+        """Retrieves direct child locations and archive paths for a directory.
+
+        Args:
+          location (str): directory location starting with '/'.
+
+        Returns:
+          list[tuple[str, Optional[str]]]: direct child locations and raw
+              archive paths.
+        """
+        normalized_location = self.NormalizeLocation(location)
+        if normalized_location is None:
+            return []
+
+        return self._directory_entry_specs.get(normalized_location, [])
+
     def GetFileEntryByPathSpec(self, path_spec):
         """Retrieves a file entry for a path specification.
 
@@ -604,6 +708,20 @@ class ArchiveFileSystem(FileSystem):
             # pylint: disable=not-callable
             return self._FILE_ENTRY_CLASS(
                 self._resolver_context, self, path_spec, is_root=True, is_virtual=True
+            )
+
+        archive_path = getattr(path_spec, "archive_path", None)
+        if archive_path is not None:
+            member = self._GetArchiveMemberByLocation(
+                location, archive_path=archive_path
+            )
+            if member is None:
+                return None
+
+            kwargs = {self._FILE_ENTRY_MEMBER_ARGUMENT: member}
+            # pylint: disable=not-callable
+            return self._FILE_ENTRY_CLASS(
+                self._resolver_context, self, path_spec, **kwargs
             )
 
         if location.endswith(self.PATH_SEPARATOR):

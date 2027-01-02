@@ -132,6 +132,19 @@ class ArchiveDirectory(Directory):
         location = getattr(self.path_spec, "location", None)
 
         if location and location.startswith(self._file_system.PATH_SEPARATOR):
+            get_entry_specs = getattr(self._file_system, "GetDirectoryEntrySpecs", None)
+            if callable(get_entry_specs):
+                for path_spec_location, archive_path in get_entry_specs(location):
+                    kwargs = {
+                        "location": path_spec_location,
+                        "parent": self.path_spec.parent,
+                    }
+                    if archive_path is not None:
+                        kwargs["archive_path"] = archive_path
+                    # pylint: disable=not-callable
+                    yield self._PATH_SPEC_CLASS(**kwargs)
+                return
+
             for path_spec_location in self._file_system.GetDirectoryEntries(location):
                 # pylint: disable=not-callable
                 yield self._PATH_SPEC_CLASS(
@@ -146,5 +159,8 @@ class ArchiveDirectory(Directory):
         """
         location = getattr(self.path_spec, "location", None)
         if location and location.startswith(self._file_system.PATH_SEPARATOR):
+            get_entry_specs = getattr(self._file_system, "GetDirectoryEntrySpecs", None)
+            if callable(get_entry_specs):
+                return len(get_entry_specs(location))
             return len(self._file_system.GetDirectoryEntries(location))
         return 0

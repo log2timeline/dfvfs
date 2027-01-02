@@ -41,16 +41,17 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
         self._zip_file = None
         self._file_object = None
 
-    def _GetZipInfoByLocation(self, location):
+    def _GetZipInfoByLocation(self, location, archive_path=None):
         """Retrieves the ZIP info for a normalized location.
 
         Args:
           location (str): path location starting with '/'.
+          archive_path (Optional[str]): path as stored in the ZIP archive.
 
         Returns:
           zipfile.ZipInfo: ZIP info or None if not available.
         """
-        return self._GetArchiveMemberByLocation(location)
+        return self._GetArchiveMemberByLocation(location, archive_path=archive_path)
 
     @classmethod
     def _IsArchiveMemberDirectory(cls, member):
@@ -95,6 +96,7 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
 
         children_by_directory = {}
         directory_paths = set()
+        members_by_archive_path = {}
         members_by_path = {}
 
         for zip_info in self._zip_file.infolist():
@@ -117,6 +119,7 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
                 zip_info,
                 is_directory,
                 self._IsArchiveMemberDirectory,
+                members_by_archive_path=members_by_archive_path,
             )
 
         self._FinalizeArchiveIndex(
@@ -124,6 +127,7 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
             directory_paths,
             members_by_path,
             trailing_slash_for_directories=True,
+            members_by_archive_path=members_by_archive_path,
         )
 
     def GetZipFile(self):
@@ -156,4 +160,5 @@ class ZipFileSystem(file_system.ArchiveFileSystem):
         if len(location) == 1:
             return None
 
-        return self._GetZipInfoByLocation(location)
+        archive_path = getattr(path_spec, "archive_path", None)
+        return self._GetZipInfoByLocation(location, archive_path=archive_path)
