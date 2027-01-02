@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the file system implementation using pyfsfat."""
 
+import os
 import types
 import unittest
 
@@ -39,6 +40,135 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
     def tearDown(self):
         """Cleans up the needed objects used throughout the test."""
         self._resolver_context.Empty()
+
+    def testInternalGetDirectoryByLocation(self):
+        """Tests the _GetDirectoryByLocation function."""
+        file_system = fat_file_system.FATFileSystem(
+            self._resolver_context, self._fat_path_spec
+        )
+        file_system.Open()
+
+        fsfat_file_entry, sub_file_entry_indexes = file_system._GetDirectoryByLocation(
+            "\\a_directory"
+        )
+        self.assertEqual(fsfat_file_entry.name, "a_directory")
+        self.assertIn("another_file", sub_file_entry_indexes)
+
+        self.assertIsNone(file_system._GetDirectoryByLocation("\\bogus"))
+
+        # Test with a file entry that is not a directory.
+        self.assertIsNone(file_system._GetDirectoryByLocation("\\passwords.txt"))
+        self.assertNotIn("\\passwords.txt", file_system._directories_cache)
+
+        # Test with a directory that has too many entries to cache the names.
+        file_system._directories_cache.clear()
+        setattr(file_system, "_MAXIMUM_CACHED_DIRECTORY_ENTRIES", 1)
+
+        directory = file_system._GetDirectoryByLocation("\\")
+        self.assertEqual(directory, (None, {}))
+        self.assertEqual(file_system._directories_cache, {"\\": directory})
+
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(
+            "\\a_directory\\another_file"
+        )
+        self.assertEqual(fsfat_file_entry.name, "another_file")
+
+        setattr(file_system, "_MAXIMUM_CACHED_DIRECTORY_ENTRIES", 65536)
+
+        # Test with a file entry that cannot be read.
+        def _GetSubFileEntry(index):
+            if index == 0:
+                raise OSError("Unable to retrieve sub file entry")
+            return types.SimpleNamespace(name=f"file{index:d}")
+
+        directory = types.SimpleNamespace(
+            file_attribute_flags=None,
+            get_sub_file_entry=_GetSubFileEntry,
+            number_of_sub_file_entries=3,
+        )
+        file_system._directories_cache.clear()
+        file_system._fsfat_volume = types.SimpleNamespace(
+            close=lambda: None, get_file_entry_by_path=lambda location: directory
+        )
+        _, sub_file_entry_indexes = file_system._GetDirectoryByLocation("\\")
+        self.assertEqual(sub_file_entry_indexes, {"file1": 1, "file2": 2})
+
+    def testInternalGetFATFileEntryByLocation(self):
+        """Tests the _GetFATFileEntryByLocation function."""
+        file_system = fat_file_system.FATFileSystem(
+            self._resolver_context, self._fat_path_spec
+        )
+        file_system.Open()
+
+        location = "\\a_directory\\another_file"
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(location)
+        self.assertEqual(fsfat_file_entry.name, "another_file")
+        self.assertEqual(
+            fsfat_file_entry.identifier,
+            file_system.GetFATVolume().get_file_entry_by_path(location).identifier,
+        )
+        self.assertEqual(list(file_system._directories_cache), ["\\", "\\a_directory"])
+
+        # A file entry in a cached directory is not opened by path.
+        fsfat_volume = file_system._fsfat_volume
+        file_system._fsfat_volume = types.SimpleNamespace(
+            close=lambda: None, get_file_entry_by_path=lambda location: None
+        )
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(location)
+        file_system._fsfat_volume = fsfat_volume
+        self.assertIsNotNone(fsfat_file_entry)
+        self.assertEqual(fsfat_file_entry.name, "another_file")
+
+        # File entries are not shared, since these have a current offset.
+        other_fsfat_file_entry = file_system._GetFATFileEntryByLocation(location)
+        self.assertIsNot(fsfat_file_entry, other_fsfat_file_entry)
+        fsfat_file_entry.seek_offset(4, os.SEEK_SET)
+        self.assertEqual(other_fsfat_file_entry.get_offset(), 0)
+
+        # A location that differs in case is not in the cache.
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(
+            "\\A_DIRECTORY\\ANOTHER_FILE"
+        )
+        self.assertEqual(fsfat_file_entry.identifier, other_fsfat_file_entry.identifier)
+
+        for location in (
+            "\\a_directory\\bogus",
+            "\\bogus\\another_file",
+            "\\passwords.txt\\bogus",
+            "\\\\passwords.txt",
+            "\\a_directory\\\\another_file",
+        ):
+            self.assertIsNone(file_system._GetFATFileEntryByLocation(location))
+
+        # Test with a cache of a single directory.
+        setattr(file_system, "_MAXIMUM_NUMBER_OF_CACHED_DIRECTORIES", 1)
+        file_system._directories_cache.clear()
+
+        fsfat_file_entry = file_system._GetFATFileEntryByLocation(
+            "\\a_directory\\another_file"
+        )
+        self.assertEqual(fsfat_file_entry.name, "another_file")
+        self.assertEqual(list(file_system._directories_cache), ["\\a_directory"])
+
+        file_system._Close()
+        self.assertEqual(len(file_system._directories_cache), 0)
+
+    def testLookupWithDeepLocation(self):
+        """Tests the lookup functions with a location with many path segments."""
+        file_system = fat_file_system.FATFileSystem(
+            self._resolver_context, self._fat_path_spec
+        )
+        file_system.Open()
+
+        for location in ("\\a" * 2000, "\\a_directory" + "\\a" * 2000):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAT,
+                location=location,
+                parent=self._raw_path_spec,
+            )
+            self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
+            self.assertIsNone(file_system.GetFATFileEntryByPathSpec(path_spec))
+            self.assertIsNone(file_system.GetFileEntryByPathSpec(path_spec))
 
     def testOpenAndClose(self):
         """Test the open and close functionality."""
@@ -194,6 +324,8 @@ class FATFileSystemTest(shared_test_lib.BaseTestCase):
             get_file_entry_by_path=_FailVolume,
             get_file_entry_by_identifier=_FailVolume,
         )
+        file_system._directories_cache.clear()
+
         with self.assertRaises(errors.BackEndError):
             file_system.FileEntryExistsByPathSpec(location_path_spec)
         with self.assertRaises(errors.BackEndError):
