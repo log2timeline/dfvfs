@@ -79,6 +79,40 @@ class FakeDirectoryTest(shared_test_lib.BaseTestCase):
         entries = list(directory.entries)
         self.assertEqual(len(entries), 0)
 
+    def testEntriesGeneratorWithEntries(self):
+        """Tests the _EntriesGenerator function on directories that have entries."""
+        # Note that "/ab" shares its prefix with "/a".
+        file_system = fake_file_system.FakeFileSystem(
+            self._resolver_context, self._fake_path_spec
+        )
+        for path, file_entry_type in (
+            ("/a", definitions.FILE_ENTRY_TYPE_DIRECTORY),
+            ("/a/b.txt", definitions.FILE_ENTRY_TYPE_FILE),
+            ("/a/c", definitions.FILE_ENTRY_TYPE_DIRECTORY),
+            ("/a/c/d.txt", definitions.FILE_ENTRY_TYPE_FILE),
+            ("/ab", definitions.FILE_ENTRY_TYPE_DIRECTORY),
+            ("/ab/f.txt", definitions.FILE_ENTRY_TYPE_FILE),
+            ("/e.txt", definitions.FILE_ENTRY_TYPE_FILE),
+        ):
+            file_system.AddFileEntry(path, file_entry_type=file_entry_type)
+
+        for location, expected_locations in (
+            ("/", ["/a", "/ab", "/e.txt"]),
+            ("/a", ["/a/b.txt", "/a/c"]),
+            ("/a/", ["/a/b.txt", "/a/c"]),
+            ("/a/c", ["/a/c/d.txt"]),
+            ("/ab", ["/ab/f.txt"]),
+            ("/none", []),
+        ):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                definitions.TYPE_INDICATOR_FAKE, location=location
+            )
+            directory = fake_directory.FakeDirectory(file_system, path_spec)
+            locations = [entry.location for entry in directory.entries]
+
+            with self.subTest(location=location):
+                self.assertEqual(locations, expected_locations)
+
 
 if __name__ == "__main__":
     unittest.main()
