@@ -112,8 +112,6 @@ class BDEFileWithLocationTest(test_lib.FAT12ImageFileTestCase):
 
     _BDE_PASSWORD = "bde-TEST"
 
-    _IDENTIFIER_PASSWORDS_TXT = 8
-
     def setUp(self):
         """Sets up the needed objects used throughout the test."""
         super().setUp()
