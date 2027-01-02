@@ -18,10 +18,11 @@ from tests import test_lib as shared_test_lib
 
 
 class ReadSizeFakeFile(fake_file_io.FakeFile):
-    """Fake file-like object that keeps track of the read size for testing.
+    """Fake file-like object that keeps track of the reads for testing.
 
     Attributes:
       largest_read_size (int): largest number of bytes read at once.
+      number_of_reads (int): number of times data was read.
     """
 
     def __init__(self, resolver_context, path_spec, file_data):
@@ -34,6 +35,7 @@ class ReadSizeFakeFile(fake_file_io.FakeFile):
         """
         super().__init__(resolver_context, path_spec, file_data)
         self.largest_read_size = 0
+        self.number_of_reads = 0
 
     def read(self, size=None):
         """Reads a byte string from the file-like object at the current offset.
@@ -47,6 +49,7 @@ class ReadSizeFakeFile(fake_file_io.FakeFile):
         """
         data = super().read(size)
         self.largest_read_size = max(self.largest_read_size, len(data))
+        self.number_of_reads += 1
         return data
 
 
@@ -192,6 +195,47 @@ class SGZIPImageFileTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(test_file.block_size)
         self.assertEqual(test_file.media_size, 0)
         self.assertEqual(test_file.number_of_blocks, 0)
+
+    def testOpenEmptyBlocks(self):
+        """Test the Open function with empty blocks at the end of the file."""
+        block = zlib.compress(b"A" * 16)
+        empty_block = zlib.compress(b"")
+
+        for compressed_blocks, expected_data in (
+            ([empty_block], b""),
+            ([block], b"A" * 16),
+            ([block, empty_block], b"A" * 16),
+        ):
+            with self.subTest(number_of_blocks=len(compressed_blocks)):
+                test_file = sgzipfile.SGZIPImageFile()
+                test_file.Open(self._CreateFileObject(compressed_blocks))
+
+                try:
+                    self.assertEqual(test_file.get_size(), len(expected_data))
+                    self.assertEqual(test_file.read(), expected_data)
+
+                finally:
+                    test_file.close()
+
+        for compressed_blocks in (
+            [empty_block] * 2,
+            [block] + [empty_block] * 2,
+            [block] + [empty_block] * 1000,
+        ):
+            with self.subTest(number_of_blocks=len(compressed_blocks)):
+                file_object = self._CreateFileObject(
+                    compressed_blocks, file_object_class=ReadSizeFakeFile
+                )
+                test_file = sgzipfile.SGZIPImageFile()
+
+                with self.assertRaisesRegex(OSError, "multiple empty blocks"):
+                    test_file.Open(file_object)
+
+                self.assertIsNone(test_file.block_size)
+                self.assertEqual(test_file.number_of_blocks, 0)
+
+                # Only the last 2 blocks should be read.
+                self.assertLess(file_object.number_of_reads, 16)
 
     def testOpenInvalidHeaderOrFooter(self):
         """Test the Open function with an invalid file header or index footer."""

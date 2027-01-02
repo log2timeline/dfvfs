@@ -16,7 +16,18 @@ class SGZIPAnalyzerHelper(analyzer_helper.AnalyzerHelper):
 
     _FILE_SIGNATURE = b"sgz"
 
+    _COMPRESSION_METHOD = b"gzip"
+
     _INDEX_SIGNATURE = b"sgzidx"
+
+    _FILE_HEADER_SIZE = 11
+
+    _INDEX_ENTRY_SIZE = 8
+
+    _INDEX_FOOTER_SIZE = 10
+
+    # An image contains at least a file header, an index entry and an index footer.
+    _MINIMUM_FILE_SIZE = _FILE_HEADER_SIZE + _INDEX_ENTRY_SIZE + _INDEX_FOOTER_SIZE
 
     def AnalyzeFileObject(self, file_object):
         """Determines if a file-like object contains a SGZIP image.
@@ -33,11 +44,15 @@ class SGZIPAnalyzerHelper(analyzer_helper.AnalyzerHelper):
               or None otherwise.
         """
         file_size = file_object.get_size()
-        if file_size is None or file_size < len(self._INDEX_SIGNATURE):
+        if file_size is None or file_size < self._MINIMUM_FILE_SIZE:
             return None
 
         file_object.seek(0, os.SEEK_SET)
-        if file_object.read(len(self._FILE_SIGNATURE)) != self._FILE_SIGNATURE:
+        file_header = file_object.read(self._FILE_HEADER_SIZE)
+        if not file_header.startswith(self._FILE_SIGNATURE):
+            return None
+
+        if not file_header.endswith(self._COMPRESSION_METHOD):
             return None
 
         file_object.seek(file_size - len(self._INDEX_SIGNATURE), os.SEEK_SET)

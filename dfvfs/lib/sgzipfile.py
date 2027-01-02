@@ -270,6 +270,32 @@ class SGZIPImageFile(data_format.DataFormat):
         )
         return index_entry
 
+    def _ReadMediaSize(self):
+        """Reads the last blocks to determine the media size.
+
+        Note that the media size is not stored in the file and that only the last
+        block can be empty.
+
+        Raises:
+          FileFormatError: if the last 2 blocks are empty.
+          OSError: if a block cannot be read or decompressed.
+        """
+        block_number = self.number_of_blocks - 1
+        block_data = self._ReadBlock(block_number)
+
+        if not block_data and block_number > 0:
+            block_number -= 1
+            block_data = self._ReadBlock(block_number)
+
+            if not block_data:
+                raise errors.FileFormatError(
+                    "Unsupported multiple empty blocks at end of file."
+                )
+
+        if block_data:
+            self._last_data_block_number = block_number
+            self.media_size = (block_number * self.block_size) + len(block_data)
+
     def Open(self, file_object):
         """Opens the file-like object.
 
@@ -288,14 +314,7 @@ class SGZIPImageFile(data_format.DataFormat):
 
             self._file_object = file_object
 
-            # The media size is not stored in the file and is determined from
-            # the size of the last block that contains data.
-            for block_number in range(self.number_of_blocks - 1, -1, -1):
-                block_data = self._ReadBlock(block_number)
-                if block_data:
-                    self._last_data_block_number = block_number
-                    self.media_size = (block_number * self.block_size) + len(block_data)
-                    break
+            self._ReadMediaSize()
 
         except (errors.FileFormatError, OSError) as exception:
             self.close()
