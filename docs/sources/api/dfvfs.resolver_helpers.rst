@@ -228,6 +228,14 @@ dfvfs.resolver\_helpers.resolver\_helper module
    :show-inheritance:
    :undoc-members:
 
+dfvfs.resolver\_helpers.sgzip\_resolver\_helper module
+------------------------------------------------------
+
+.. automodule:: dfvfs.resolver_helpers.sgzip_resolver_helper
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 dfvfs.resolver\_helpers.sqlite\_blob\_resolver\_helper module
 -------------------------------------------------------------
 

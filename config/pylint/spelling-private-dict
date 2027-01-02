@@ -123,6 +123,7 @@ pybde
 pycrypto
 pyewf
 pyewf's
+pyflag
 pyfsapfs
 pyfsntfs
 pyfvde
@@ -151,6 +152,10 @@ schemas
 sdist
 seekable
 serializer
+sgz
+sgzidx
+sgzip
+sgzipfile
 sizehint
 sleuthkit
 sourcescannode

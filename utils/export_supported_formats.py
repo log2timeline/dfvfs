@@ -148,6 +148,10 @@ class SupportedFormatsGenerator:
                     requirements=["pyqcow"],
                     type_indicators=[definitions.TYPE_INDICATOR_QCOW],
                 ),
+                DataFormatDescriptor(
+                    "Seekable GZIP (SGZIP) image format as used by PyFlag",
+                    type_indicators=[definitions.TYPE_INDICATOR_SGZIP],
+                ),
                 DataFormatDescriptor("Storage Media device", requirements=["pysmdev"]),
                 DataFormatDescriptor(
                     "(split) Storage Media RAW",
