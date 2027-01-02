@@ -496,6 +496,112 @@ class TARFileSystemTest(shared_test_lib.BaseTestCase):
         finally:
             resolver_context.Empty()
 
+    def testLookupsUseArchiveIndex(self):
+        """Tests that lookups and listings do not scan the archive members."""
+        tar_buffer = io.BytesIO()
+        with tarfile.open(fileobj=tar_buffer, mode="w") as archive:
+            # Note that a/sub/, virtual/ and virtual/deep/ are not defined.
+            for member_name, member_type in (
+                ("a/", tarfile.DIRTYPE),
+                ("a/b.txt", tarfile.REGTYPE),
+                ("a/sub/c.txt", tarfile.REGTYPE),
+                ("e.txt", tarfile.REGTYPE),
+                ("virtual/deep/f.txt", tarfile.REGTYPE),
+            ):
+                tar_info = tarfile.TarInfo(name=member_name)
+                tar_info.type = member_type
+                archive.addfile(tar_info)
+
+        tar_parent = fake_path_spec.FakePathSpec(location="/index.tar")
+        tar_file_object = fake_file_io.FakeFile(
+            self._resolver_context, tar_parent, tar_buffer.getvalue()
+        )
+        tar_file_object.Open()
+        self._resolver_context.CacheFileObject(tar_parent, tar_file_object)
+
+        tar_root = path_spec_factory.Factory.NewPathSpec(
+            definitions.TYPE_INDICATOR_TAR, location="/", parent=tar_parent
+        )
+        file_system = tar_file_system.TARFileSystem(self._resolver_context, tar_root)
+        file_system.Open()
+
+        def _RaiseOnScan(*_args, **_kwargs):
+            raise AssertionError("Unexpected scan of the archive members.")
+
+        tar_file = file_system.GetTARFile()
+        tar_file.getmember = _RaiseOnScan
+        tar_file.getmembers = _RaiseOnScan
+        tar_file.getnames = _RaiseOnScan
+
+        for location, expected_locations in (
+            ("/", ["/a", "/e.txt", "/virtual"]),
+            ("/a", ["/a/b.txt", "/a/sub"]),
+            ("/a/", ["/a/b.txt", "/a/sub"]),
+            ("/virtual", ["/virtual/deep"]),
+            ("/virtual/deep/", ["/virtual/deep/f.txt"]),
+            ("/none", []),
+        ):
+            with self.subTest(location=location):
+                self.assertEqual(
+                    file_system.GetDirectoryEntries(location), expected_locations
+                )
+
+        for location, member_name, is_directory in (
+            ("/a", "a", True),
+            ("/a/", "a", True),
+            ("/a/b.txt", "a/b.txt", False),
+            ("/virtual", None, True),
+            ("/virtual/deep", None, True),
+            ("/virtual/deep/", None, True),
+            ("/virtual/deep/f.txt", "virtual/deep/f.txt", False),
+        ):
+            with self.subTest(location=location):
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_TAR, location=location, parent=tar_parent
+                )
+                self.assertTrue(file_system.FileEntryExistsByPathSpec(path_spec))
+
+                tar_info = file_system.GetTARInfoByPathSpec(path_spec)
+                self.assertEqual(getattr(tar_info, "name", None), member_name)
+
+                file_entry = file_system.GetFileEntryByPathSpec(path_spec)
+                self.assertIsNotNone(file_entry)
+                self.assertEqual(file_entry.IsDirectory(), is_directory)
+                self.assertEqual(file_entry.IsVirtual(), member_name is None)
+
+        for location in ("/none", "/none/", "/a/none"):
+            with self.subTest(location=location):
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_TAR, location=location, parent=tar_parent
+                )
+                self.assertFalse(file_system.FileEntryExistsByPathSpec(path_spec))
+                self.assertIsNone(file_system.GetTARInfoByPathSpec(path_spec))
+                self.assertIsNone(file_system.GetFileEntryByPathSpec(path_spec))
+
+        for location, expected_sub_file_entries in (
+            ("/", [("a", False), ("e.txt", False), ("virtual", True)]),
+            ("/a", [("b.txt", False), ("sub", True)]),
+            ("/virtual", [("deep", True)]),
+        ):
+            with self.subTest(location=location):
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    definitions.TYPE_INDICATOR_TAR, location=location, parent=tar_parent
+                )
+                file_entry = file_system.GetFileEntryByPathSpec(path_spec)
+                sub_file_entries = [
+                    (sub_file_entry.name, sub_file_entry.IsVirtual())
+                    for sub_file_entry in file_entry.sub_file_entries
+                ]
+                self.assertEqual(sub_file_entries, expected_sub_file_entries)
+
+                for name, is_virtual in expected_sub_file_entries:
+                    sub_file_entry = file_entry.GetSubFileEntryByName(name)
+                    self.assertIsNotNone(sub_file_entry)
+                    self.assertEqual(sub_file_entry.name, name)
+                    self.assertEqual(sub_file_entry.IsVirtual(), is_virtual)
+
+                self.assertIsNone(file_entry.GetSubFileEntryByName("none"))
+
 
 if __name__ == "__main__":
     unittest.main()
