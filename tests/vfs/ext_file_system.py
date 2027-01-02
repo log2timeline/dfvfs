@@ -222,16 +222,13 @@ class EXTFileSystemTest(shared_test_lib.BaseTestCase):
             "2021-07-22T14:07:32+00:00",
         )
 
-        # Synthetic volume exposing last consistency check time.
-        file_system._fsext_volume = types.SimpleNamespace(
-            get_last_consistency_check_time_as_integer=lambda: 1626962850,
-            close=lambda: None,
+        # Unopened file system returns None.
+        unopened_fs = ext_file_system.EXTFileSystem(
+            self._resolver_context, self._ext_path_spec
         )
-        self.assertIsNotNone(file_system.last_checked_time)
-        self.assertEqual(
-            file_system.last_checked_time.CopyToDateTimeStringISO8601(),
-            "2021-07-22T14:07:30+00:00",
-        )
+        self.assertIsNone(unopened_fs.last_mount_time)
+        self.assertIsNone(unopened_fs.last_written_time)
+        self.assertIsNone(unopened_fs.modification_time)
 
 
 if __name__ == "__main__":

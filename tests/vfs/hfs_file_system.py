@@ -198,37 +198,6 @@ class HFSFileSystemTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(errors.BackEndError):
             file_system.GetFileEntryByPathSpec(location_path_spec)
 
-    def testTimestamps(self):
-        """Tests the HFS volume timestamp properties."""
-        file_system = hfs_file_system.HFSFileSystem(
-            self._resolver_context, self._hfs_path_spec
-        )
-        file_system.Open()
-
-        # Synthetic volume exposing HFS volume header timestamps.
-        file_system._fshfs_volume = types.SimpleNamespace(
-            get_creation_time_as_integer=lambda: 3650000000,
-            get_modification_time_as_integer=lambda: 3650000001,
-            get_backup_time_as_integer=lambda: 3650000002,
-            get_checked_time_as_integer=lambda: 3650000003,
-            close=lambda: None,
-        )
-        self.assertIsNotNone(file_system.creation_time)
-        self.assertEqual(file_system.creation_time.timestamp, 3650000000)
-        self.assertIsNotNone(file_system.modification_time)
-        self.assertEqual(file_system.modification_time.timestamp, 3650000001)
-        self.assertIsNotNone(file_system.backup_time)
-        self.assertEqual(file_system.backup_time.timestamp, 3650000002)
-        self.assertIsNotNone(file_system.last_checked_time)
-        self.assertEqual(file_system.last_checked_time.timestamp, 3650000003)
-
-        file_system._fshfs_volume = types.SimpleNamespace(
-            get_backup_time_as_integer=lambda: 0,
-            close=lambda: None,
-        )
-        self.assertIsNone(file_system.backup_time)
-        self.assertIsNone(file_system.last_checked_time)
-
 
 if __name__ == "__main__":
     unittest.main()

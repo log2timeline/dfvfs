@@ -4,6 +4,8 @@
 import types
 import unittest
 
+from dfdatetime import posix_time as dfdatetime_posix_time
+
 from dfvfs.lib import definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
@@ -242,7 +244,7 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
         self.assertEqual(file_system_no_path_spec.DirnamePath("/dir//file.txt"), "/dir")
 
     def testTimestampProperties(self):
-        """Tests the default volume timestamp properties."""
+        """Tests the default volume timestamp properties and helper."""
         path_spec = path_spec_factory.Factory.NewPathSpec(
             definitions.TYPE_INDICATOR_FAKE, location="/"
         )
@@ -254,6 +256,29 @@ class FileSystemTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(test_file_system.last_written_time)
         self.assertIsNone(test_file_system.modification_time)
         self.assertIsNone(test_file_system.unmount_time)
+
+        def _RaiseOSError():
+            """Raises OSError."""
+            raise OSError("read error")
+
+        # pylint: disable=protected-access
+        date_time = test_file_system._GetVolumeDateTimeValue(
+            lambda: 1626962851, dfdatetime_posix_time.PosixTime
+        )
+        self.assertIsNotNone(date_time)
+        self.assertEqual(
+            date_time.CopyToDateTimeStringISO8601(), "2021-07-22T14:07:31+00:00"
+        )
+        self.assertIsNone(
+            test_file_system._GetVolumeDateTimeValue(
+                lambda: 0, dfdatetime_posix_time.PosixTime
+            )
+        )
+        self.assertIsNone(
+            test_file_system._GetVolumeDateTimeValue(
+                _RaiseOSError, dfdatetime_posix_time.PosixTime
+            )
+        )
 
 
 if __name__ == "__main__":

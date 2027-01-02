@@ -88,34 +88,26 @@ class FileSystem:
         """
 
     @classmethod
-    def _GetVolumeDateTimeValue(cls, volume_object, method_names, date_time_class):
-        """Retrieves a date and time value from a backing volume object.
+    def _GetVolumeDateTimeValue(cls, getter, date_time_class):
+        """Retrieves a date and time value from a volume timestamp getter.
 
         Args:
-          volume_object (object): backing volume object.
-          method_names (tuple[str, ...]): candidate getter method names.
+          getter (callable): getter returning an integer timestamp.
           date_time_class (type): dfdatetime DateTimeValues subclass.
 
         Returns:
           dfdatetime.DateTimeValues: date and time value or None if not
               available.
         """
-        if volume_object is None:
+        try:
+            timestamp = getter()
+        except OSError:
             return None
 
-        for method_name in method_names:
-            getter = getattr(volume_object, method_name, None)
-            if callable(getter):
-                try:
-                    # pylint: disable=not-callable
-                    timestamp = getter()
-                except OSError:
-                    return None
-                if not timestamp:
-                    return None
-                return date_time_class(timestamp=timestamp)
+        if not timestamp:
+            return None
 
-        return None
+        return date_time_class(timestamp=timestamp)
 
     @classmethod
     def _IsValidIdentifier(cls, value, maximum_value):

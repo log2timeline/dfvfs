@@ -103,18 +103,22 @@ class NTFSFileSystem(file_system.FileSystem):
         """dfdatetime.DateTimeValues: creation time or None if not available."""
         # $VOLUME_INFORMATION and $VOLUME_NAME carry no timestamps; derive
         # volume timestamps from $Volume's $STANDARD_INFORMATION attribute.
+        volume_file_entry = self._GetVolumeFileEntry()
+        if volume_file_entry is None:
+            return None
         return self._GetVolumeDateTimeValue(
-            self._GetVolumeFileEntry(),
-            ("get_creation_time_as_integer",),
+            volume_file_entry.get_creation_time_as_integer,
             dfdatetime_filetime.Filetime,
         )
 
     @property
     def modification_time(self):
         """dfdatetime.DateTimeValues: modification time or None if not available."""
+        volume_file_entry = self._GetVolumeFileEntry()
+        if volume_file_entry is None:
+            return None
         return self._GetVolumeDateTimeValue(
-            self._GetVolumeFileEntry(),
-            ("get_modification_time_as_integer",),
+            volume_file_entry.get_modification_time_as_integer,
             dfdatetime_filetime.Filetime,
         )
 

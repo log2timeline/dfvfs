@@ -69,33 +69,22 @@ class EXTFileSystem(file_system.FileSystem):
         self._fsext_volume = fsext_volume
 
     @property
-    def last_checked_time(self):
-        """dfdatetime.DateTimeValues: last checked time or None if not available."""
-        # shortcut: returns None until pyfsext exposes superblock check time.
-        return self._GetVolumeDateTimeValue(
-            self._fsext_volume,
-            (
-                "get_last_consistency_check_time_as_integer",
-                "get_last_checked_time_as_integer",
-            ),
-            dfdatetime_posix_time.PosixTime,
-        )
-
-    @property
     def last_mount_time(self):
         """dfdatetime.DateTimeValues: last mount time or None if not available."""
+        if self._fsext_volume is None:
+            return None
         return self._GetVolumeDateTimeValue(
-            self._fsext_volume,
-            ("get_last_mount_time_as_integer",),
+            self._fsext_volume.get_last_mount_time_as_integer,
             dfdatetime_posix_time.PosixTime,
         )
 
     @property
     def last_written_time(self):
         """dfdatetime.DateTimeValues: last written time or None if not available."""
+        if self._fsext_volume is None:
+            return None
         return self._GetVolumeDateTimeValue(
-            self._fsext_volume,
-            ("get_last_written_time_as_integer",),
+            self._fsext_volume.get_last_written_time_as_integer,
             dfdatetime_posix_time.PosixTime,
         )
 
