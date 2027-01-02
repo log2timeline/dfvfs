@@ -1,5 +1,7 @@
 """The BDE file system implementation."""
 
+import copy
+
 import pybde
 
 from dfvfs.lib import bde_helper
@@ -64,8 +66,39 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
             bde_volume, self._path_spec, file_object, resolver.Resolver.key_chain
         )
 
+        # Note that the resolver context caches file systems per location, hence a
+        # location that does not match cannot be resolved to a cached file system.
+        if not bde_helper.BDEVolumeMatchesPathSpec(bde_volume, self._path_spec):
+            bde_volume.close()
+            raise errors.PathSpecError(
+                "Path specification location does not match BDE volume."
+            )
+
         self._bde_volume = bde_volume
         self._file_object = file_object
+
+    def FileEntryExistsByPathSpec(self, path_spec):
+        """Determines if a file entry for a path specification exists.
+
+        Args:
+          path_spec (PathSpec): path specification.
+
+        Returns:
+          bool: True if the file entry exists.
+        """
+        if (
+            path_spec is None
+            or getattr(path_spec, "type_indicator", None) != self.type_indicator
+            or not bde_helper.BDEVolumeMatchesPathSpec(self._bde_volume, path_spec)
+        ):
+            return False
+
+        # The location can be an alias of that of the file system, such as "/bde1"
+        # and "/bde{GUID}", and was already compared with the BDE volume.
+        path_spec = copy.copy(path_spec)
+        path_spec.location = self._path_spec.location
+
+        return super().FileEntryExistsByPathSpec(path_spec)
 
     def GetBDEVolume(self):
         """Retrieves the BDE volume.
@@ -82,6 +115,7 @@ class BDEFileSystem(root_only_file_system.RootOnlyFileSystem):
           BDEFileEntry: file entry or None.
         """
         path_spec = bde_path_spec.BDEPathSpec(
+            location=self._path_spec.location,
             parent=self._path_spec.parent,
             password=getattr(self._path_spec, "password", None),
             recovery_password=getattr(self._path_spec, "recovery_password", None),

@@ -39,10 +39,45 @@ class FileSystem:
             self._Close()
 
     @property
+    def backup_time(self):
+        """dfdatetime.DateTimeValues: backup time or None if not available."""
+        return None
+
+    @property
+    def creation_time(self):
+        """dfdatetime.DateTimeValues: creation time or None if not available."""
+        return None
+
+    @property
+    def last_checked_time(self):
+        """dfdatetime.DateTimeValues: last checked time or None if not available."""
+        return None
+
+    @property
+    def last_mount_time(self):
+        """dfdatetime.DateTimeValues: last mount time or None if not available."""
+        return None
+
+    @property
+    def last_written_time(self):
+        """dfdatetime.DateTimeValues: last written time or None if not available."""
+        return None
+
+    @property
+    def modification_time(self):
+        """dfdatetime.DateTimeValues: modification time or None if not available."""
+        return None
+
+    @property
     def type_indicator(self):
         """str: type indicator."""
         # pylint: disable=no-member
         return self.TYPE_INDICATOR
+
+    @property
+    def unmount_time(self):
+        """dfdatetime.DateTimeValues: unmount time or None if not available."""
+        return None
 
     @abc.abstractmethod
     def _Close(self):
@@ -51,6 +86,28 @@ class FileSystem:
         Raises:
           OSError: if the close failed.
         """
+
+    @classmethod
+    def _GetVolumeDateTimeValue(cls, getter, date_time_class):
+        """Retrieves a date and time value from a volume timestamp getter.
+
+        Args:
+          getter (callable): getter returning an integer timestamp.
+          date_time_class (type): dfdatetime DateTimeValues subclass.
+
+        Returns:
+          dfdatetime.DateTimeValues: date and time value or None if not
+              available.
+        """
+        try:
+            timestamp = getter()
+        except OSError:
+            return None
+
+        if not timestamp:
+            return None
+
+        return date_time_class(timestamp=timestamp)
 
     @classmethod
     def _IsValidIdentifier(cls, value, maximum_value):
