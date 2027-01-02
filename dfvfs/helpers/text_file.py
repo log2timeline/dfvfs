@@ -203,6 +203,11 @@ class TextFile:
         if size is not None and size > self.MAXIMUM_READ_BUFFER_SIZE:
             raise ValueError("Invalid size value exceeds maximum.")
 
+        # A size limit must not cut a code unit of a multi-byte encoding in
+        # half, so reduce the maximum byte size to a code-unit multiple.
+        if size is not None and self._code_unit_size > 1:
+            size = size - (size % self._code_unit_size)
+
         if size == 0:
             return ""
 
