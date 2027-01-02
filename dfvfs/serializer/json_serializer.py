@@ -165,6 +165,22 @@ class _PathSpecJsonDecoder(json.JSONDecoder):
             ):
                 raise TypeError("Invalid parent path specification.")
 
+        if "upper_path_spec" in json_dict:
+            upper_path_spec = json_dict["upper_path_spec"]
+            if upper_path_spec is not None and not isinstance(
+                upper_path_spec, path_spec.PathSpec
+            ):
+                raise TypeError("Invalid upper_path_spec value.")
+
+        if "lower_path_specs" in json_dict:
+            lower_path_specs = json_dict["lower_path_specs"]
+            if lower_path_specs is not None:
+                if not isinstance(lower_path_specs, list) or not all(
+                    isinstance(layer_path_spec, path_spec.PathSpec)
+                    for layer_path_spec in lower_path_specs
+                ):
+                    raise TypeError("Invalid lower_path_specs value.")
+
         for property_name in self._STRING_PROPERTY_NAMES:
             if property_name in json_dict:
                 property_value = json_dict[property_name]
@@ -373,6 +389,14 @@ class _PathSpecJsonEncoder(json.JSONEncoder):
                         json_dict[property_name] = [
                             self._EncodeValue(value) for value in property_value
                         ]
+                    elif property_name == "lower_path_specs":
+                        if property_value:
+                            json_dict[property_name] = [
+                                self.default(layer_path_spec)
+                                for layer_path_spec in property_value
+                            ]
+                    elif property_name == "upper_path_spec":
+                        json_dict[property_name] = self.default(property_value)
                     else:
                         json_dict[property_name] = self._EncodeValue(property_value)
 
@@ -391,28 +415,59 @@ class JsonPathSpecSerializer(serializer.PathSpecSerializer):
     _MAXIMUM_PARENT_DEPTH = _MAXIMUM_PARENT_DEPTH
 
     @classmethod
-    def _CheckParentDepth(cls, path_spec_object):
+    def _CheckParentDepth(cls, path_spec_object, depth=0, active_ancestors=None):
         """Verifies that a path specification parent chain is within bounds.
 
         Args:
           path_spec_object (PathSpec): a path specification.
+          depth (Optional[int]): current nesting depth.
+          active_ancestors (Optional[set[int]]): active ancestor object ids
+              for cycle detection.
 
         Raises:
           ValueError: if the parent nesting depth exceeds _MAXIMUM_PARENT_DEPTH
               or contains a circular reference.
         """
-        depth = 0
-        visited = set()
+        if active_ancestors is None:
+            active_ancestors = set()
+
+        chain = []
         current = path_spec_object
-        while current is not None:
-            node_identifier = id(current)
-            if node_identifier in visited:
-                raise ValueError("Circular path specification parent reference.")
-            visited.add(node_identifier)
-            depth += 1
-            if depth > cls._MAXIMUM_PARENT_DEPTH:
-                raise ValueError("Maximum path specification nesting depth exceeded.")
-            current = getattr(current, "parent", None)
+        current_depth = depth
+        try:
+            while current is not None:
+                node_identifier = id(current)
+                if node_identifier in active_ancestors:
+                    raise ValueError("Circular path specification parent reference.")
+                active_ancestors.add(node_identifier)
+                chain.append(node_identifier)
+                current_depth += 1
+                if current_depth > cls._MAXIMUM_PARENT_DEPTH:
+                    raise ValueError(
+                        "Maximum path specification nesting depth exceeded."
+                    )
+
+                upper_path_spec = getattr(current, "upper_path_spec", None)
+                if upper_path_spec is not None:
+                    cls._CheckParentDepth(
+                        upper_path_spec,
+                        depth=current_depth,
+                        active_ancestors=active_ancestors,
+                    )
+
+                lower_path_specs = getattr(current, "lower_path_specs", None)
+                if lower_path_specs:
+                    for layer_path_spec in lower_path_specs:
+                        cls._CheckParentDepth(
+                            layer_path_spec,
+                            depth=current_depth,
+                            active_ancestors=active_ancestors,
+                        )
+
+                current = getattr(current, "parent", None)
+        finally:
+            for node_identifier in chain:
+                active_ancestors.discard(node_identifier)
 
     @classmethod
     def ReadSerialized(

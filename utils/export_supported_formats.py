@@ -279,6 +279,10 @@ class SupportedFormatsGenerator:
                     ],
                 ),
                 DataFormatDescriptor(
+                    "OverlayFS",
+                    type_indicators=[definitions.TYPE_INDICATOR_OVERLAY],
+                ),
+                DataFormatDescriptor(
                     "UFS version 1, 2",
                     requirements=["pytsk3"],
                     type_indicators=[definitions.TYPE_INDICATOR_TSK],

@@ -19,6 +19,7 @@ class Factory:
             "inode",
             "key",
             "location",
+            "lower_path_specs",
             "mft_attribute",
             "mft_entry",
             "part_index",
@@ -33,6 +34,7 @@ class Factory:
             "startup_key",
             "store_index",
             "table_name",
+            "upper_path_spec",
             "volume_index",
         ]
     )

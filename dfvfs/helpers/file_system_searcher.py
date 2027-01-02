@@ -647,6 +647,32 @@ class FindSpec:
 
                 location_segments = normalized_location[len(normalized_mount_point) :]
 
+            elif path_spec.type_indicator == definitions.TYPE_INDICATOR_OVERLAY:
+                if getattr(path_spec, "upper_path_spec", None) != getattr(
+                    mount_point, "upper_path_spec", None
+                ) or getattr(path_spec, "lower_path_specs", ()) != getattr(
+                    mount_point, "lower_path_specs", ()
+                ):
+                    raise ValueError(
+                        "File entry path specification does not match mount point."
+                    )
+                if mount_point_segments is None:
+                    mount_point_segments = file_system.SplitPath(mount_point.location)
+                normalized_location = NormalizePathSegments(location_segments)
+                normalized_mount_point = NormalizePathSegments(mount_point_segments)
+                if (
+                    normalized_location is None
+                    or normalized_mount_point is None
+                    or normalized_location[: len(normalized_mount_point)]
+                    != normalized_mount_point
+                ):
+                    raise ValueError(
+                        "File entry path specification location not inside "
+                        "mount point."
+                    )
+
+                location_segments = normalized_location[len(normalized_mount_point) :]
+
         if len(location_segments) != self._number_of_location_segments:
             return False
 
@@ -738,7 +764,11 @@ class FileSystemSearcher:
         if (
             (
                 mount_point.IsSystemLevel()
-                or mount_point.type_indicator == definitions.TYPE_INDICATOR_KERAMICS
+                or mount_point.type_indicator
+                in (
+                    definitions.TYPE_INDICATOR_KERAMICS,
+                    definitions.TYPE_INDICATOR_OVERLAY,
+                )
             )
             and file_system.type_indicator == mount_point.type_indicator
             and getattr(mount_point, "location", None)
@@ -871,9 +901,13 @@ class FileSystemSearcher:
         if path_spec_factory.Factory.IsSystemLevelTypeIndicator(
             self._file_system.type_indicator
         ) or (
-            self._file_system.type_indicator == definitions.TYPE_INDICATOR_KERAMICS
+            self._file_system.type_indicator
+            in (
+                definitions.TYPE_INDICATOR_KERAMICS,
+                definitions.TYPE_INDICATOR_OVERLAY,
+            )
             and getattr(self._mount_point, "type_indicator", None)
-            == definitions.TYPE_INDICATOR_KERAMICS
+            == self._file_system.type_indicator
         ):
             file_entry = self._file_system.GetFileEntryByPathSpec(self._mount_point)
         else:
@@ -947,6 +981,36 @@ class FileSystemSearcher:
             path_segments = GetKeramicsRelativePathSegments(
                 self._file_system, path_spec, self._mount_point, path_segments
             )
+        elif self._file_system.type_indicator == definitions.TYPE_INDICATOR_OVERLAY:
+            if (
+                getattr(path_spec, "type_indicator", None)
+                != definitions.TYPE_INDICATOR_OVERLAY
+                or getattr(self._mount_point, "type_indicator", None)
+                != definitions.TYPE_INDICATOR_OVERLAY
+                or getattr(path_spec, "upper_path_spec", None)
+                != getattr(self._mount_point, "upper_path_spec", None)
+                or getattr(path_spec, "lower_path_specs", ())
+                != getattr(self._mount_point, "lower_path_specs", ())
+            ):
+                raise errors.PathSpecError(
+                    "Path specification does not contain mount point."
+                )
+
+            mount_point_path_segments = NormalizePathSegments(
+                self._file_system.SplitPath(self._mount_point.location)
+            )
+            normalized_path_segments = NormalizePathSegments(path_segments)
+            if (
+                normalized_path_segments is None
+                or mount_point_path_segments is None
+                or normalized_path_segments[: len(mount_point_path_segments)]
+                != mount_point_path_segments
+            ):
+                raise errors.PathSpecError(
+                    "Path specification does not contain mount point."
+                )
+
+            path_segments = normalized_path_segments[len(mount_point_path_segments) :]
         else:
             if (
                 getattr(path_spec, "type_indicator", None)
