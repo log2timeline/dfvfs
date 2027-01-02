@@ -2,7 +2,6 @@
 
 from dfvfs.file_io import file_object_io
 from dfvfs.lib import errors
-from dfvfs.lib import lvm_helper
 from dfvfs.resolver import resolver
 
 
@@ -41,16 +40,16 @@ class LVMFile(file_object_io.FileObjectIO):
           OSError: if the file-like object could not be opened.
           PathSpecError: if the path specification is incorrect.
         """
-        volume_index = lvm_helper.LVMPathSpecGetVolumeIndex(path_spec)
+        file_system = resolver.Resolver.OpenFileSystem(
+            path_spec, resolver_context=self._resolver_context
+        )
+        volume_index = file_system.GetVolumeIndexByPathSpec(path_spec)
         if volume_index is None:
             raise errors.PathSpecError(
                 "Unable to retrieve volume index from path specification."
             )
 
-        self._file_system = resolver.Resolver.OpenFileSystem(
-            path_spec, resolver_context=self._resolver_context
-        )
-        vslvm_volume_group = self._file_system.GetLVMVolumeGroup()
+        vslvm_volume_group = file_system.GetLVMVolumeGroup()
 
         if (
             volume_index < 0
@@ -61,4 +60,5 @@ class LVMFile(file_object_io.FileObjectIO):
                 f"path specification."
             )
 
+        self._file_system = file_system
         return vslvm_volume_group.get_logical_volume(volume_index)
